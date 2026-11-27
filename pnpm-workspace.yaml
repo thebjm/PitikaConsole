@@ -1,0 +1,17 @@
+packages:
+  - apps/*
+  - packages/*
+  - tests
+
+# Exact versions only: `pnpm add` writes "1.2.3", never "^1.2.3".
+saveExact: true
+
+# Only these dependencies may run install scripts (esbuild fetches its native binary; used by tsx).
+allowBuilds:
+  esbuild: true
+
+# pnpm holds back releases younger than its minimum release age. These two were newer than that
+# window when the lockfile was created; remove the entries once they age past it.
+minimumReleaseAgeExclude:
+  - "@eslint/config-array@0.23.7"
+  - eslint@10.16.0

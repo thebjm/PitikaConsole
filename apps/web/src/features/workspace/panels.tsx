@@ -1,0 +1,68 @@
+import { useQuery } from "@tanstack/react-query";
+import { apiClient, queryKeys } from "../../lib/api";
+import { useControlChannelStore } from "../../stores/controlChannel";
+
+const PROTOCOLS = [
+  { name: "SSH + SFTP", phase: 2 },
+  { name: "RDP, VNC, Telnet (guacd)", phase: 3 },
+  { name: "Web UIs (reverse proxy)", phase: 4 },
+  { name: "Services: systemd, Windows, Docker", phase: 5 },
+];
+
+export function WelcomePanel() {
+  return (
+    <div className="h-full overflow-y-auto p-6 text-slate-700 dark:text-slate-300">
+      <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">PitikaConsole</h1>
+      <p className="mt-2 max-w-prose text-sm">
+        One browser tab for every device you manage. Sessions open here as sub-tabs: drag a tab to
+        split the view, or close it when you are done.
+      </p>
+      <h2 className="mt-6 text-sm font-semibold text-slate-900 dark:text-slate-100">Roadmap</h2>
+      <ul className="mt-2 space-y-1 text-sm">
+        {PROTOCOLS.map((item) => (
+          <li key={item.name} className="flex gap-2">
+            <span className="w-16 shrink-0 text-slate-500">Phase {item.phase}</span>
+            <span>{item.name}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-6 max-w-prose text-xs text-slate-500">
+        Use PitikaConsole only for devices you own or are authorized to manage.
+      </p>
+    </div>
+  );
+}
+
+export function ServerPanel() {
+  const health = useQuery({
+    queryKey: queryKeys.health,
+    queryFn: ({ signal }) => apiClient.getHealth(signal),
+  });
+  const channel = useControlChannelStore((state) => state.status);
+  const latency = useControlChannelStore((state) => state.latencyMs);
+
+  return (
+    <div className="h-full overflow-y-auto p-6 text-sm text-slate-700 dark:text-slate-300">
+      <h1 className="text-base font-semibold text-slate-900 dark:text-slate-100">Server</h1>
+      <dl className="mt-3 grid max-w-md grid-cols-[auto_1fr] gap-x-6 gap-y-1">
+        <dt className="text-slate-500">Address</dt>
+        <dd>{apiClient.baseUrl === "" ? "Same origin" : apiClient.baseUrl}</dd>
+        <dt className="text-slate-500">Health</dt>
+        <dd>
+          {health.isPending ? "Checking…" : health.isSuccess ? health.data.status : "Unreachable"}
+        </dd>
+        <dt className="text-slate-500">Version</dt>
+        <dd>{health.data?.version ?? "—"}</dd>
+        <dt className="text-slate-500">API</dt>
+        <dd>{health.data?.apiVersion ?? "—"}</dd>
+        <dt className="text-slate-500">Uptime</dt>
+        <dd>{health.data ? `${Math.floor(health.data.uptimeSeconds)} s` : "—"}</dd>
+        <dt className="text-slate-500">Live channel</dt>
+        <dd>
+          {channel}
+          {latency !== null ? ` (${latency} ms)` : ""}
+        </dd>
+      </dl>
+    </div>
+  );
+}

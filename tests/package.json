@@ -1,0 +1,17 @@
+{
+  "name": "@pitikaconsole/tests",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Repository-level tests: deployment invariants now, dockerized integration and e2e later.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
+  }
+}

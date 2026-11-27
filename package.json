@@ -1,0 +1,33 @@
+{
+  "name": "pitikaconsole",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted, local-first remote access hub: SSH, RDP, VNC, Telnet, web UIs and services in one browser tab.",
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=22.22.2",
+    "pnpm": ">=12.23.0"
+  },
+  "scripts": {
+    "build:shared": "pnpm --filter @pitikaconsole/shared build",
+    "dev": "pnpm build:shared && pnpm --parallel --filter @pitikaconsole/server --filter @pitikaconsole/web dev",
+    "build": "pnpm -r build",
+    "start": "pnpm --filter @pitikaconsole/server start",
+    "lint": "pnpm build:shared && eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "typecheck": "pnpm build:shared && pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "audit:deps": "pnpm audit --audit-level=high"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.8",
+    "globals": "17.14.0",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

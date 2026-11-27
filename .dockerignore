@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+.git
+.github
+.env
+.env.*
+**/*.db
+**/*.sqlite
+data
+vault
+recordings
+deploy/data
+docs
+*.log
