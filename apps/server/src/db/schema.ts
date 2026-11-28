@@ -137,6 +137,28 @@ export const connections = sqliteTable(
 );
 
 /**
+ * Trusted SSH host keys (trust on first use). One key per host:port, like OpenSSH known_hosts;
+ * device_id records which inventory device it was first seen for (informational, the lookup is
+ * by host and port so a jump host given inline is covered too).
+ */
+export const sshHostKeys = sqliteTable(
+  "ssh_host_keys",
+  {
+    id: text("id").primaryKey(),
+    host: text("host").notNull(),
+    port: integer("port").notNull(),
+    deviceId: text("device_id").references(() => devices.id, { onDelete: "set null" }),
+    algorithm: text("algorithm").notNull(),
+    /** Raw public key blob (SSH wire format), base64. */
+    keyBase64: text("key_base64").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    createdAt: text("created_at").notNull(),
+    lastSeenAt: text("last_seen_at").notNull(),
+  },
+  (table) => [uniqueIndex("ssh_host_keys_target").on(table.host, table.port)],
+);
+
+/**
  * Append-only. user_id and device_id are deliberately not foreign keys: rows must survive the
  * deletion of the device they mention, and triggers (see the migrations) reject UPDATE and DELETE.
  */
@@ -169,3 +191,4 @@ export type DeviceRow = typeof devices.$inferSelect;
 export type ConnectionRow = typeof connections.$inferSelect;
 export type CredentialRow = typeof credentials.$inferSelect;
 export type AuditRow = typeof auditLog.$inferSelect;
+export type SshHostKeyRow = typeof sshHostKeys.$inferSelect;

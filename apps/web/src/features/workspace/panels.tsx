@@ -3,7 +3,7 @@ import { apiClient, queryKeys } from "../../lib/api";
 import { useControlChannelStore } from "../../stores/controlChannel";
 
 const PROTOCOLS = [
-  { name: "SSH + SFTP", phase: 2 },
+  { name: "SSH + SFTP (available)", phase: 2 },
   { name: "RDP, VNC, Telnet (guacd)", phase: 3 },
   { name: "Web UIs (reverse proxy)", phase: 4 },
   { name: "Services: systemd, Windows, Docker", phase: 5 },
@@ -24,6 +24,10 @@ export function WelcomePanel() {
         <li>Add groups and devices from the sidebar (+ Group, + Device).</li>
         <li>Save logins under Credentials in the user menu, then pick them on a connection.</li>
         <li>After a server restart, an admin unlocks the vault from the yellow banner.</li>
+        <li>
+          Open a device with an SSH connection and press Open SSH. The first connection asks you to
+          check the host key fingerprint; Files opens the SFTP browser for that session.
+        </li>
         <li>Admins manage users and read the audit log from the user menu.</li>
       </ul>
       <h2 className="mt-6 text-sm font-semibold text-slate-900 dark:text-slate-100">Roadmap</h2>

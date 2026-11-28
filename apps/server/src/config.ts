@@ -70,6 +70,19 @@ const EnvSchema = z.object({
   PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(10),
   PITIKA_STATUS_INTERVAL_SECONDS: z.coerce.number().int().min(0).max(3600).default(30),
   PITIKA_STATUS_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(3000),
+  PITIKA_SSH_MAX_SESSIONS_PER_USER: z.coerce.number().int().min(1).max(200).default(10),
+  PITIKA_SSH_CONNECT_TIMEOUT_SECONDS: z.coerce.number().int().min(2).max(300).default(20),
+  PITIKA_SSH_HOSTKEY_PROMPT_SECONDS: z.coerce.number().int().min(10).max(600).default(120),
+  PITIKA_SFTP_MAX_UPLOAD_MB: z.coerce
+    .number()
+    .min(1)
+    .max(100 * 1024)
+    .default(200),
+  PITIKA_SFTP_MAX_DOWNLOAD_MB: z.coerce
+    .number()
+    .min(1)
+    .max(100 * 1024)
+    .default(2048),
 });
 
 export interface ServerConfig {
@@ -96,6 +109,14 @@ export interface ServerConfig {
   /** 0 disables periodic device status checks. */
   statusIntervalMs: number;
   statusTimeoutMs: number;
+  /** Concurrent SSH sessions one user may hold. */
+  sshMaxSessionsPerUser: number;
+  /** TCP connect + SSH handshake + authentication, per hop. */
+  sshConnectTimeoutMs: number;
+  /** How long the browser has to answer an unknown host key prompt. */
+  sshHostKeyPromptMs: number;
+  sftpMaxUploadBytes: number;
+  sftpMaxDownloadBytes: number;
 }
 
 export class ConfigError extends Error {
@@ -156,5 +177,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     loginRateLimitPerMinute: parsed.PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE,
     statusIntervalMs: parsed.PITIKA_STATUS_INTERVAL_SECONDS * 1000,
     statusTimeoutMs: parsed.PITIKA_STATUS_TIMEOUT_MS,
+    sshMaxSessionsPerUser: parsed.PITIKA_SSH_MAX_SESSIONS_PER_USER,
+    sshConnectTimeoutMs: parsed.PITIKA_SSH_CONNECT_TIMEOUT_SECONDS * 1000,
+    sshHostKeyPromptMs: parsed.PITIKA_SSH_HOSTKEY_PROMPT_SECONDS * 1000,
+    sftpMaxUploadBytes: Math.round(parsed.PITIKA_SFTP_MAX_UPLOAD_MB * 1024 * 1024),
+    sftpMaxDownloadBytes: Math.round(parsed.PITIKA_SFTP_MAX_DOWNLOAD_MB * 1024 * 1024),
   };
 }

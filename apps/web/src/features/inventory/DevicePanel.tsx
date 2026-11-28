@@ -5,8 +5,9 @@ import { apiClient, queryKeys } from "../../lib/api";
 import { useHasRole } from "../../lib/session";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useDeviceStatusStore } from "../../stores/deviceStatus";
+import { connectionLabel } from "../../lib/inventory";
 import { DeviceForm } from "./DeviceForm";
-import type { ConnectionResult, DeviceFormResult } from "./DeviceForm";
+import type { ConnectionResult, DeviceFormResult, JumpTarget } from "./DeviceForm";
 
 export interface DevicePanelParams {
   deviceId?: string;
@@ -57,6 +58,18 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
     queryFn: ({ signal }) => apiClient.listCredentials(signal),
     enabled: canEdit,
   });
+  const allDevices = useQuery({
+    queryKey: queryKeys.devices(),
+    queryFn: ({ signal }) => apiClient.listDevices({}, signal),
+    enabled: canEdit,
+  });
+  const jumpTargets: JumpTarget[] = (allDevices.data ?? []).flatMap((d) =>
+    d.id === deviceId
+      ? []
+      : d.connections
+          .filter((c) => c.protocol === "ssh")
+          .map((c) => ({ connectionId: c.id, label: connectionLabel(d, c) })),
+  );
   const device = useQuery({
     queryKey: queryKeys.device(deviceId ?? "new"),
     queryFn: ({ signal }) => apiClient.getDevice(deviceId ?? "", signal),
@@ -123,6 +136,33 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
           Only add devices you own or are authorized to manage.
         </p>
       )}
+      {device.data && canEdit && device.data.connections.some((c) => c.protocol === "ssh") ? (
+        <div className="mb-4 flex flex-wrap gap-2" data-testid="connect-buttons">
+          {device.data.connections
+            .filter((c) => c.protocol === "ssh")
+            .map((c) => {
+              const label = connectionLabel(device.data, c);
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-500"
+                  onClick={() => {
+                    openPanel({
+                      id: `terminal:${c.id}:${String(Date.now())}`,
+                      component: "terminal",
+                      title: `SSH: ${device.data.name}`,
+                      params: { connectionId: c.id, label },
+                    });
+                  }}
+                >
+                  Open SSH{c.port !== 22 ? ` :${String(c.port)}` : ""}
+                  {c.credentialId === null ? " (no credential)" : ""}
+                </button>
+              );
+            })}
+        </div>
+      ) : null}
       {loading ? (
         <p className="text-sm text-slate-500">Loading…</p>
       ) : device.isError ? (
@@ -135,6 +175,7 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
           {...(device.data ? { initial: device.data } : {})}
           groups={groups.data ?? []}
           credentials={credentials.data ?? []}
+          jumpTargets={jumpTargets}
           readOnly={!canEdit}
           submitting={save.isPending}
           error={save.error ?? remove.error}

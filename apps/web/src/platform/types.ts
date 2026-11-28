@@ -5,6 +5,12 @@ export interface KeyValueStorage {
   remove: (key: string) => void;
 }
 
+/** Clipboard access; browsers only allow it from a user gesture on a secure origin. */
+export interface ClipboardAccess {
+  readText: () => Promise<string>;
+  writeText: (text: string) => Promise<void>;
+}
+
 /**
  * Everything the UI needs from its host environment. The web build implements it with browser
  * APIs; a future Tauri or Capacitor wrapper supplies its own implementation, and nothing outside
@@ -20,4 +26,7 @@ export interface Platform {
   isStandalone: () => boolean;
   prefersDarkScheme: () => boolean;
   storage: KeyValueStorage;
+  clipboard: ClipboardAccess;
+  /** Start a browser download of a same-origin URL (the session cookie goes with it). */
+  download: (url: string) => void;
 }

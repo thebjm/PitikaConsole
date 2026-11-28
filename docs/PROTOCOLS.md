@@ -1,12 +1,13 @@
 # Protocols
 
-How each connection type is carried. Only the control channel exists in Phase 0.
+How each connection type is carried. Built so far: the control channel (Phase 0/1), SSH and
+SFTP (Phase 2).
 
 | Protocol         | Browser side                                      | Server side                                                                            | Engine          | Phase |
 | ---------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------- | --------------- | ----- |
 | Control channel  | native `WebSocket`                                | `/api/v1/ws` (`@fastify/websocket`)                                                    | server          | **0** |
-| SSH              | xterm.js + fit, search, web-links                 | `/api/v1/tunnels/ssh` ↔ `ssh2` shell channel                                           | server (`ssh2`) | 2     |
-| SFTP             | file browser panel                                | SFTP subsystem on the same SSH connection; uploads/downloads stream through the server | server (`ssh2`) | 2     |
+| SSH              | xterm.js + fit, search, web-links                 | `/api/v1/tunnels/ssh` ↔ `ssh2` shell channel                                           | server (`ssh2`) | **2** |
+| SFTP             | file browser panel                                | SFTP subsystem on the same SSH connection; uploads/downloads stream through the server | server (`ssh2`) | **2** |
 | RDP              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `rdp`                                                   | guacd           | 3     |
 | VNC              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `vnc`                                                   | guacd           | 3     |
 | Telnet           | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `telnet`                                                | guacd           | 3     |
@@ -28,6 +29,55 @@ Schemas live in `packages/shared/src/schemas.ts`.
 
 Frames above 4 KiB close the socket with code 1009. Handshakes from an unexpected `Origin`
 receive HTTP 403.
+
+## SSH tunnel (Phase 2)
+
+Schemas live in `packages/shared/src/ssh.ts`.
+
+1. `POST /api/v1/sessions { "connectionId" }` → `201 { session, token, expiresAt }`.
+2. `WS /api/v1/tunnels/ssh?token=<token>&cols=<n>&rows=<n>`: token single-use, 30 s; Origin
+   checked; 401 for a missing/used/expired token.
+3. **Binary frames** carry terminal bytes in both directions (UTF-8 from the browser, raw from
+   the shell). **Text frames** carry JSON control messages. Frames are capped at 64 KiB
+   (control messages at 4 KiB).
+
+| Direction       | Message                                                                                              | Meaning                                               |
+| --------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| server → client | `{ "type": "status", "state": "connecting"\|"authenticating"\|"ready", "message"? }`                 | progress; terminal bytes flow after `ready`           |
+| server → client | `{ "type": "hostkey.prompt", "role": "target"\|"jump", "host", "port", "algorithm", "fingerprint" }` | unknown host key: wait for an answer                  |
+| client → server | `{ "type": "hostkey.answer", "accept": true\|false }`                                                | trust (stored) or reject (`hostkey_rejected`, closes) |
+| client → server | `{ "type": "resize", "cols": 1–1000, "rows": 1–500 }`                                                | PTY window change                                     |
+| client → server | `{ "type": "ping" }` / server → client `{ "type": "pong" }`                                          | keepalive (the web client pings every 25 s)           |
+| server → client | `{ "type": "exit", "code", "signal" }`                                                               | remote shell ended                                    |
+| server → client | `{ "type": "error", "code", "message", "expected"?, "received"? }`                                   | see codes below; the socket closes afterwards         |
+
+Error codes: `hostkey_mismatch` (with the trusted and offered fingerprints), `hostkey_rejected`,
+`auth_failed`, `connect_failed`, `timeout`, `vault_locked`, `config_invalid`, `session_ended`,
+`invalid_message`, `internal_error`.
+
+Close codes: `1000` normal (tab closed, shell exited, session ended by `DELETE`), `4401` the
+browser session ended (sign-out, user disabled, role change, expiry), `4403` invalid token,
+`4500` error (an `error` message precedes it).
+
+Jump hosts: the server connects to the jump host, opens `direct-tcpip` to the target and runs
+the target handshake over that channel (`ssh2` `forwardOut` + `sock`). One hop.
+
+## SFTP (Phase 2)
+
+REST over the session's SSH connection; owner only; paths may start with `~`.
+
+| Call                                                          | Result / errors                                                          |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `GET /api/v1/sftp/limits`                                     | `{ maxUploadBytes, maxDownloadBytes }`                                   |
+| `GET /api/v1/sftp/:sessionId/list?path=`                      | `{ path, parent, entries[], truncated }` (folders first, max 5000)       |
+| `GET /api/v1/sftp/:sessionId/download?path=`                  | file stream; 400 for a folder, 413 over the limit                        |
+| `POST /api/v1/sftp/:sessionId/upload?path=&name=&overwrite=`  | `application/octet-stream` body; 409 exists, 413 too big, 415 wrong type |
+| `POST /api/v1/sftp/:sessionId/mkdir { path }`                 | 409 exists                                                               |
+| `POST /api/v1/sftp/:sessionId/rename { from, to }`            | 409 target exists                                                        |
+| `POST /api/v1/sftp/:sessionId/delete { path, confirm: true }` | file or empty folder; 400 without `confirm` or for `/`, 409 not empty    |
+
+Common: 404 unknown session / not the owner / remote path missing, 409 `session_not_ready`
+before the shell is ready, 403 `remote_permission_denied`, 400 for control characters.
 
 ## guacd
 

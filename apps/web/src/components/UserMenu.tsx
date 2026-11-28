@@ -72,6 +72,13 @@ export function UserMenu() {
                 title: "Credentials",
               })
             : null}
+          {isOperator
+            ? item("Sessions & host keys", {
+                id: "sessions",
+                component: "sessions",
+                title: "Sessions",
+              })
+            : null}
           {isAdmin ? item("Users", { id: "users", component: "users", title: "Users" }) : null}
           {isAdmin
             ? item("Audit log", { id: "audit", component: "audit", title: "Audit log" })

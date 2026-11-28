@@ -7,7 +7,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
-import { API_PREFIX, WS_MAX_MESSAGE_BYTES } from "@pitikaconsole/shared";
+import { API_PREFIX, SSH_TUNNEL_MAX_FRAME_BYTES } from "@pitikaconsole/shared";
 import type { ApiErrorBody } from "@pitikaconsole/shared";
 import { AuditLog } from "./audit/audit-log.js";
 import { auditRoutes } from "./audit/routes.js";
@@ -28,6 +28,9 @@ import { HttpError } from "./lib/errors.js";
 import { loggerOptions } from "./logger.js";
 import { healthRoute } from "./routes/health.js";
 import { wsRoute } from "./routes/ws.js";
+import { HostKeyStore } from "./ssh/host-keys.js";
+import { sshRoutes } from "./ssh/routes.js";
+import { SshSessionManager } from "./ssh/session-manager.js";
 import { StatusMonitor } from "./status/monitor.js";
 import type { Probe } from "./status/monitor.js";
 import type { KdfParams } from "./vault/crypto.js";
@@ -138,6 +141,27 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     now,
     ...(options.probe ? { probe: options.probe } : {}),
   });
+  const hostKeys = new HostKeyStore(database.db, now);
+  const ssh = new SshSessionManager({
+    inventory,
+    readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
+    isVaultLocked: () => vault.isLocked(),
+    hostKeys,
+    audit: (event) => {
+      audit.record(event);
+    },
+    isAuthSessionActive: (id) => auth.isSessionActive(id),
+    touchAuthSession: (id) => {
+      auth.touchSession(id);
+    },
+    maxSessionsPerUser: config.sshMaxSessionsPerUser,
+    connectTimeoutMs: config.sshConnectTimeoutMs,
+    hostKeyPromptMs: config.sshHostKeyPromptMs,
+    now,
+  });
+  hub.link((predicate) => {
+    ssh.closeWhere(predicate);
+  });
   const ctx: AppContext = {
     config,
     db: database.db,
@@ -148,6 +172,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     hub,
     tickets: new WsTicketStore(30_000, now),
     monitor,
+    hostKeys,
+    ssh,
     cookieName: sessionCookieName(config.cookieSecure),
   };
   app.decorate("ctx", ctx);
@@ -160,6 +186,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.addHook("onReady", (done) => {
     vault.startAutoLock();
     monitor.start();
+    ssh.start();
     if (config.requireMfaForAll) {
       app.log.info("MFA is required for every account on this server");
     }
@@ -168,6 +195,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.addHook("onClose", (_instance, done) => {
     clearInterval(sessionPurge);
     monitor.stop();
+    ssh.stop();
     vault.stop();
     hub.closeAll();
     database.close();
@@ -182,7 +210,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
-  await app.register(websocket, { options: { maxPayload: WS_MAX_MESSAGE_BYTES } });
+  // The SSH tunnel carries terminal bytes, so the socket-level cap is the tunnel frame size. The
+  // control channel enforces its own 4 KiB limit per message (see routes/ws.ts).
+  await app.register(websocket, { options: { maxPayload: SSH_TUNNEL_MAX_FRAME_BYTES } });
 
   // JSON only: a text/plain body is a "simple" cross-site request that skips CORS preflight.
   app.removeContentTypeParser("text/plain");
@@ -230,6 +260,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(inventoryRoutes, { ctx });
   await app.register(auditRoutes, { ctx });
   await app.register(wsRoute, { ctx });
+  await app.register(sshRoutes, { ctx });
 
   const webRoot = config.webDistDir === undefined ? undefined : resolve(config.webDistDir);
   if (webRoot !== undefined) {

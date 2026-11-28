@@ -41,5 +41,24 @@ export function createWebPlatform(): Platform {
     isStandalone: () => window.matchMedia("(display-mode: standalone)").matches,
     prefersDarkScheme: () => window.matchMedia("(prefers-color-scheme: dark)").matches,
     storage: browserStorage(),
+    clipboard: {
+      readText: async () => {
+        if (!("clipboard" in navigator)) throw new Error("Clipboard is not available here.");
+        return navigator.clipboard.readText();
+      },
+      writeText: async (text) => {
+        if (!("clipboard" in navigator)) throw new Error("Clipboard is not available here.");
+        await navigator.clipboard.writeText(text);
+      },
+    },
+    download: (url) => {
+      const link = document.createElement("a");
+      link.href = url;
+      link.rel = "noopener";
+      link.download = "";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    },
   };
 }

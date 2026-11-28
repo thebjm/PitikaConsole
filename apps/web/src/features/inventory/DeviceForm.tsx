@@ -41,7 +41,15 @@ interface ConnectionDraft {
   port: string;
   credentialId: string;
   url: string;
+  /** SSH only: id of another SSH connection to use as ProxyJump ("" = none). */
+  jumpConnectionId: string;
   optionsJson: string;
+}
+
+/** An SSH connection that can serve as a jump host. */
+export interface JumpTarget {
+  connectionId: string;
+  label: string;
 }
 
 const PROTOCOL_LABELS: Record<Protocol, string> = {
@@ -62,6 +70,17 @@ const nextKey = () => {
 
 function toDraft(connection: Device["connections"][number]): ConnectionDraft {
   const { url, ...rest } = connection.options;
+  let jumpConnectionId = "";
+  const jump = rest.jumpHost;
+  if (
+    typeof jump === "object" &&
+    jump !== null &&
+    "connectionId" in jump &&
+    typeof jump.connectionId === "string"
+  ) {
+    jumpConnectionId = jump.connectionId;
+    delete rest.jumpHost;
+  }
   return {
     key: nextKey(),
     id: connection.id,
@@ -69,18 +88,29 @@ function toDraft(connection: Device["connections"][number]): ConnectionDraft {
     port: String(connection.port),
     credentialId: connection.credentialId ?? "",
     url: typeof url === "string" ? url : "",
+    jumpConnectionId,
     optionsJson: Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : "",
   };
 }
 
 function emptyDraft(protocol: Protocol = "ssh"): ConnectionDraft {
-  return { key: nextKey(), protocol, port: "", credentialId: "", url: "", optionsJson: "" };
+  return {
+    key: nextKey(),
+    protocol,
+    port: "",
+    credentialId: "",
+    url: "",
+    jumpConnectionId: "",
+    optionsJson: "",
+  };
 }
 
 interface DeviceFormProps {
   initial?: Device;
   groups: Group[];
   credentials: Credential[];
+  /** SSH connections on other devices that can be picked as a jump host. */
+  jumpTargets?: JumpTarget[];
   /** Viewers see the form read-only. */
   readOnly?: boolean;
   submitting?: boolean;
@@ -94,6 +124,7 @@ export function DeviceForm({
   initial,
   groups,
   credentials,
+  jumpTargets = [],
   readOnly = false,
   submitting = false,
   error,
@@ -141,6 +172,13 @@ export function DeviceForm({
           return;
         }
         options = { ...options, url: draft.url.trim() };
+      }
+      if (draft.protocol === "ssh" && draft.jumpConnectionId !== "") {
+        if ("jumpHost" in options) {
+          errors.push(`${label}: pick a jump host or set options.jumpHost, not both.`);
+          return;
+        }
+        options = { ...options, jumpHost: { connectionId: draft.jumpConnectionId } };
       }
       const checked = parseConnectionOptions(draft.protocol, options);
       if (!checked.success) {
@@ -334,6 +372,29 @@ export function DeviceForm({
                   </option>
                 ))}
               </SelectField>
+              {draft.protocol === "ssh" ? (
+                <SelectField
+                  label="Jump host (ProxyJump)"
+                  value={draft.jumpConnectionId}
+                  onChange={(e) => {
+                    patchConnection(draft.key, { jumpConnectionId: e.target.value });
+                  }}
+                  className="sm:col-span-3"
+                >
+                  <option value="">None (connect directly)</option>
+                  {jumpTargets
+                    .filter((t) => t.connectionId !== draft.id)
+                    .map((t) => (
+                      <option key={t.connectionId} value={t.connectionId}>
+                        {t.label}
+                      </option>
+                    ))}
+                  {draft.jumpConnectionId !== "" &&
+                  !jumpTargets.some((t) => t.connectionId === draft.jumpConnectionId) ? (
+                    <option value={draft.jumpConnectionId}>Unknown connection</option>
+                  ) : null}
+                </SelectField>
+              ) : null}
               {draft.protocol === "web" ? (
                 <TextField
                   label="URL"

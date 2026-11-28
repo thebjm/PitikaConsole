@@ -15,6 +15,8 @@ import type { EventHub, WsTicketStore } from "./events/hub.js";
 import type { InventoryRepository } from "./inventory/repository.js";
 import { HttpError, badRequest, forbidden, unauthorized } from "./lib/errors.js";
 import { safeEqual } from "./lib/ids.js";
+import type { HostKeyStore } from "./ssh/host-keys.js";
+import type { SshSessionManager } from "./ssh/session-manager.js";
 import type { StatusMonitor } from "./status/monitor.js";
 import type { Vault } from "./vault/vault.js";
 
@@ -36,6 +38,8 @@ export interface AppContext {
   hub: EventHub;
   tickets: WsTicketStore;
   monitor: StatusMonitor;
+  hostKeys: HostKeyStore;
+  ssh: SshSessionManager;
   cookieName: string;
 }
 

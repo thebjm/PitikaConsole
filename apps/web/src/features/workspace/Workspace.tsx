@@ -10,6 +10,9 @@ import { UsersPanel } from "../admin/UsersPanel";
 import { SecurityPanel } from "../auth/SecurityPanel";
 import { CredentialsPanel } from "../inventory/CredentialsPanel";
 import { DevicePanel } from "../inventory/DevicePanel";
+import { SessionsPanel } from "../ssh/SessionsPanel";
+import { SftpPanel } from "../ssh/SftpPanel";
+import { TerminalPanel } from "../ssh/TerminalPanel";
 import { ServerPanel, WelcomePanel } from "./panels";
 
 const components: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
@@ -20,6 +23,9 @@ const components: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
   users: UsersPanel,
   audit: AuditPanel,
   security: SecurityPanel,
+  terminal: TerminalPanel,
+  sftp: SftpPanel,
+  sessions: SessionsPanel,
 };
 
 /** The sub-tab area. Every session (SSH, RDP, VNC, web, services) becomes a dockview panel. */

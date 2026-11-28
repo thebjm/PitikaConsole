@@ -1,4 +1,4 @@
-import type { Group } from "@pitikaconsole/shared";
+import type { Device, Group } from "@pitikaconsole/shared";
 
 /** "Lab / Rack 1" style labels for nested groups, sorted by path. */
 export function groupPaths(groups: Group[]): { id: string; path: string }[] {
@@ -12,4 +12,9 @@ export function groupPaths(groups: Group[]): { id: string; path: string }[] {
   return groups
     .map((group) => ({ id: group.id, path: pathOf(group) }))
     .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** Label used for an SSH connection in tab titles and the jump host picker. */
+export function connectionLabel(device: Device, connection: Device["connections"][number]): string {
+  return `${device.name} (${device.host}:${String(connection.port)})`;
 }

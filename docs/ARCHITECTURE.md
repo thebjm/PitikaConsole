@@ -94,18 +94,21 @@ their role changed. Server-pushed events: `vault.state` (`{locked}`), `device.st
 
 1. The user opens a connection; the browser calls `POST /api/v1/sessions` with the
    `connectionId` only.
-2. The server checks the role, unlocks the credential from the vault in memory, and returns a
-   random single-use token (TTL ≈ 30 s) bound to user, connection and session id. No credential
-   ever leaves the server.
+2. The server checks the role, the connection and that the vault is unlocked, and returns a
+   random single-use token (TTL 30 s, only its hash is stored) bound to user, connection and
+   session id. No credential ever leaves the server.
 3. The browser opens `wss://…/api/v1/tunnels/{ssh|guac}?token=…`. The server consumes the token
    (second use fails), then:
-   - SSH: bridges the WebSocket to an `ssh2` shell channel (xterm.js on the browser side),
-     with resize and SFTP sub-requests on a sibling channel.
+   - SSH (**built in Phase 2**): decrypts the credential from the vault in memory, verifies the
+     host key (trust on first use, prompt in the browser), optionally connects through one
+     jump host (`forwardOut`), and bridges the WebSocket to an `ssh2` PTY shell (binary frames =
+     terminal bytes, JSON text frames = resize/host-key/status). SFTP REST calls reuse the
+     same SSH connection. See [PHASE_2.md](PHASE_2.md) and [PROTOCOLS.md](PROTOCOLS.md).
    - RDP/VNC/Telnet: opens a TCP connection to guacd on the backend network, sends the
      server-built `select`/`connect` handshake, then relays Guacamole instructions to
      `guacamole-common-js`.
-4. Session close or idle timeout tears down both ends and writes an audit entry. Tokens are
-   stripped from request logs.
+4. Session close, shell exit or sign-out tears down both ends and writes an audit entry.
+   Tokens are stripped from request logs.
 
 ### 4.4 Web tabs (Phase 4)
 
@@ -204,6 +207,21 @@ Types are logical; the Drizzle schema maps them to SQLite (`TEXT` for UUID/ISO t
 
 The API never returns `secret_blob` or `passphrase_blob`, in any form.
 
+### SshHostKey (Phase 2)
+
+| Field        | Type                        | Notes                                        |
+| ------------ | --------------------------- | -------------------------------------------- |
+| id           | uuid, PK                    |                                              |
+| host, port   | text, int                   | unique together (one key per `host:port`)    |
+| device_id    | uuid, FK → Device, nullable | informational; set null when the device goes |
+| algorithm    | text                        | e.g. `ssh-ed25519`                           |
+| key_base64   | text                        | the public host key blob                     |
+| fingerprint  | text                        | OpenSSH `SHA256:…`                           |
+| created_at   | timestamp                   |                                              |
+| last_seen_at | timestamp                   | updated on every successful verification     |
+
+Live SSH sessions are kept in memory only (they cannot outlive the process).
+
 ### AuditLog (Phase 1)
 
 | Field     | Type                                    | Notes                                           |
@@ -223,42 +241,44 @@ Append-only: no update or delete routes.
 
 All bodies are JSON validated by zod schemas in `packages/shared`. "Role" is the minimum role.
 
-| Method & path                                                                                                                                     | Role                                 | Phase       | Purpose                                                                                        |
-| ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ----------- | ---------------------------------------------------------------------------------------------- |
-| `GET /health`                                                                                                                                     | none                                 | **0**       | Liveness: status, version, API version, uptime, time                                           |
-| `WS /ws?ticket=`                                                                                                                                  | ticket (P1)                          | **0**/**1** | Control channel: hello, ping/pong, server events (see 4.2)                                     |
-| `POST /ws/ticket`                                                                                                                                 | viewer                               | **1**       | Single-use, 30 s WebSocket ticket                                                              |
-| `GET /setup/status`                                                                                                                               | none                                 | **1**       | Whether first-run setup (admin + master password) is done                                      |
-| `POST /setup`                                                                                                                                     | none (first run only)                | **1**       | Create admin, set vault master password; 409 afterwards                                        |
-| `POST /auth/login`                                                                                                                                | none, rate-limited                   | **1**       | Username + password; returns the next session state                                            |
-| `POST /auth/mfa`                                                                                                                                  | MFA-pending session                  | **1**       | TOTP code completes login                                                                      |
-| `POST /auth/logout`                                                                                                                               | any session                          | **1**       | Revokes the session, closes its sockets                                                        |
-| `GET /auth/me`                                                                                                                                    | any session                          | **1**       | Current user, role, session state, CSRF token                                                  |
-| `POST /auth/mfa/enroll`, `POST /auth/mfa/verify`                                                                                                  | any session                          | **1**       | TOTP enrolment (otpauth URI + QR SVG)                                                          |
-| `GET/POST /users`, `PATCH /users/:id`                                                                                                             | admin                                | **1**       | Create, change role, disable, reset password/MFA (no DELETE: disable instead)                  |
-| `GET /vault/status`, `POST /vault/unlock`, `POST /vault/lock`                                                                                     | viewer (status), admin (unlock/lock) | **1**       | Vault state                                                                                    |
-| `GET/POST /groups`, `PATCH/DELETE /groups/:id`                                                                                                    | viewer / operator                    | **1**       | Group tree                                                                                     |
-| `GET /devices?query=&tag=&group=&favorite=`, `POST /devices`                                                                                      | viewer / operator                    | **1**       | List/search (group includes sub-groups), create with connections                               |
-| `GET/PATCH/DELETE /devices/:id`                                                                                                                   | viewer / operator                    | **1**       |                                                                                                |
-| `GET /devices/status`                                                                                                                             | viewer                               | **1**       | Online/offline per device (also pushed over `/ws`)                                             |
-| `GET/POST /devices/:id/connections`, `PATCH/DELETE /connections/:id`                                                                              | viewer / operator                    | **1**       | Connections                                                                                    |
-| `GET/POST /credentials`, `PATCH/DELETE /credentials/:id`                                                                                          | operator                             | **1**       | Metadata only; secrets write-only; secret writes need an unlocked vault (423)                  |
-| `GET /audit?limit=&cursor=&user=&device=&action=`                                                                                                 | admin                                | **1**       | Audit log viewer, newest first, cursor paging (moved from Phase 5)                             |
-| `GET /export`                                                                                                                                     | admin                                | **1**       | JSON export of groups/devices/connections/credential metadata, no secrets (moved from Phase 6) |
-| `POST /sessions`                                                                                                                                  | operator                             | 2           | Open a session; returns single-use tunnel token                                                |
-| `GET /sessions`, `DELETE /sessions/:id`                                                                                                           | operator                             | 2           | List / terminate active sessions                                                               |
-| `WS /tunnels/ssh?token=`                                                                                                                          | token                                | 2           | Terminal stream                                                                                |
-| `GET /sftp/:sessionId/list?path=`, `GET /sftp/:sessionId/download`, `POST /sftp/:sessionId/upload`, `POST /sftp/:sessionId/{mkdir,rename,delete}` | operator                             | 2           | SFTP browser                                                                                   |
-| `GET/POST /snippets`, `PATCH/DELETE /snippets/:id`                                                                                                | operator                             | 2           | Saved SSH snippets                                                                             |
-| `WS /tunnels/guac?token=`                                                                                                                         | token                                | 3           | Guacamole protocol stream (RDP, VNC, Telnet)                                                   |
-| `POST /sessions/:id/files`                                                                                                                        | operator                             | 3           | RDP drive-redirection upload                                                                   |
-| `ANY /proxy/:connectionId/*` (outside `/api/v1`)                                                                                                  | operator                             | 4           | Reverse proxy for saved web URLs                                                               |
-| `GET /devices/:id/services`                                                                                                                       | viewer                               | 5           | systemd / Windows services / Docker containers with status                                     |
-| `POST /devices/:id/services/:name/{start,stop,restart}`                                                                                           | operator                             | 5           | Requires confirmation flag; audited                                                            |
-| `WS /tunnels/logs?token=`                                                                                                                         | token                                | 5           | `journalctl -f` / container logs stream                                                        |
-| `POST /discovery/scans`, `GET /discovery/scans/:id`                                                                                               | operator                             | 6           | Sweep / mDNS / nmap                                                                            |
-| `POST /import/{mremoteng,putty,guacamole}`                                                                                                        | admin                                | 6           | Importers (export shipped in Phase 1)                                                          |
-| `GET /recordings`, `GET /recordings/:id`                                                                                                          | admin                                | 6           | guacd session recordings playback                                                              |
+| Method & path                                                                                                                                     | Role                                 | Phase       | Purpose                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ----------- | ----------------------------------------------------------------------------------------------- |
+| `GET /health`                                                                                                                                     | none                                 | **0**       | Liveness: status, version, API version, uptime, time                                            |
+| `WS /ws?ticket=`                                                                                                                                  | ticket (P1)                          | **0**/**1** | Control channel: hello, ping/pong, server events (see 4.2)                                      |
+| `POST /ws/ticket`                                                                                                                                 | viewer                               | **1**       | Single-use, 30 s WebSocket ticket                                                               |
+| `GET /setup/status`                                                                                                                               | none                                 | **1**       | Whether first-run setup (admin + master password) is done                                       |
+| `POST /setup`                                                                                                                                     | none (first run only)                | **1**       | Create admin, set vault master password; 409 afterwards                                         |
+| `POST /auth/login`                                                                                                                                | none, rate-limited                   | **1**       | Username + password; returns the next session state                                             |
+| `POST /auth/mfa`                                                                                                                                  | MFA-pending session                  | **1**       | TOTP code completes login                                                                       |
+| `POST /auth/logout`                                                                                                                               | any session                          | **1**       | Revokes the session, closes its sockets                                                         |
+| `GET /auth/me`                                                                                                                                    | any session                          | **1**       | Current user, role, session state, CSRF token                                                   |
+| `POST /auth/mfa/enroll`, `POST /auth/mfa/verify`                                                                                                  | any session                          | **1**       | TOTP enrolment (otpauth URI + QR SVG)                                                           |
+| `GET/POST /users`, `PATCH /users/:id`                                                                                                             | admin                                | **1**       | Create, change role, disable, reset password/MFA (no DELETE: disable instead)                   |
+| `GET /vault/status`, `POST /vault/unlock`, `POST /vault/lock`                                                                                     | viewer (status), admin (unlock/lock) | **1**       | Vault state                                                                                     |
+| `GET/POST /groups`, `PATCH/DELETE /groups/:id`                                                                                                    | viewer / operator                    | **1**       | Group tree                                                                                      |
+| `GET /devices?query=&tag=&group=&favorite=`, `POST /devices`                                                                                      | viewer / operator                    | **1**       | List/search (group includes sub-groups), create with connections                                |
+| `GET/PATCH/DELETE /devices/:id`                                                                                                                   | viewer / operator                    | **1**       |                                                                                                 |
+| `GET /devices/status`                                                                                                                             | viewer                               | **1**       | Online/offline per device (also pushed over `/ws`)                                              |
+| `GET/POST /devices/:id/connections`, `PATCH/DELETE /connections/:id`                                                                              | viewer / operator                    | **1**       | Connections                                                                                     |
+| `GET/POST /credentials`, `PATCH/DELETE /credentials/:id`                                                                                          | operator                             | **1**       | Metadata only; secrets write-only; secret writes need an unlocked vault (423)                   |
+| `GET /audit?limit=&cursor=&user=&device=&action=`                                                                                                 | admin                                | **1**       | Audit log viewer, newest first, cursor paging (moved from Phase 5)                              |
+| `GET /export`                                                                                                                                     | admin                                | **1**       | JSON export of groups/devices/connections/credential metadata, no secrets (moved from Phase 6)  |
+| `POST /sessions`                                                                                                                                  | operator                             | **2**       | Open a session; returns single-use tunnel token (423 vault locked, 429 over the per-user limit) |
+| `GET /sessions`, `DELETE /sessions/:id`                                                                                                           | operator                             | **2**       | List / terminate own sessions (admin: all)                                                      |
+| `WS /tunnels/ssh?token=`                                                                                                                          | token                                | **2**       | Terminal stream                                                                                 |
+| `GET /sftp/:sessionId/list?path=`, `GET /sftp/:sessionId/download`, `POST /sftp/:sessionId/upload`, `POST /sftp/:sessionId/{mkdir,rename,delete}` | operator (session owner)             | **2**       | SFTP browser                                                                                    |
+| `GET /sftp/limits`                                                                                                                                | operator                             | **2**       | Upload/download size limits                                                                     |
+| `GET /host-keys`, `DELETE /host-keys/:id`                                                                                                         | operator / admin                     | **2**       | Trusted SSH host keys; forgetting one is admin-only                                             |
+| `GET/POST /snippets`, `PATCH/DELETE /snippets/:id`                                                                                                | operator                             | later       | Saved SSH snippets (deferred from Phase 2)                                                      |
+| `WS /tunnels/guac?token=`                                                                                                                         | token                                | 3           | Guacamole protocol stream (RDP, VNC, Telnet)                                                    |
+| `POST /sessions/:id/files`                                                                                                                        | operator                             | 3           | RDP drive-redirection upload                                                                    |
+| `ANY /proxy/:connectionId/*` (outside `/api/v1`)                                                                                                  | operator                             | 4           | Reverse proxy for saved web URLs                                                                |
+| `GET /devices/:id/services`                                                                                                                       | viewer                               | 5           | systemd / Windows services / Docker containers with status                                      |
+| `POST /devices/:id/services/:name/{start,stop,restart}`                                                                                           | operator                             | 5           | Requires confirmation flag; audited                                                             |
+| `WS /tunnels/logs?token=`                                                                                                                         | token                                | 5           | `journalctl -f` / container logs stream                                                         |
+| `POST /discovery/scans`, `GET /discovery/scans/:id`                                                                                               | operator                             | 6           | Sweep / mDNS / nmap                                                                             |
+| `POST /import/{mremoteng,putty,guacamole}`                                                                                                        | admin                                | 6           | Importers (export shipped in Phase 1)                                                           |
+| `GET /recordings`, `GET /recordings/:id`                                                                                                          | admin                                | 6           | guacd session recordings playback                                                               |
 
 ## 7. Security model
 
@@ -276,8 +296,9 @@ See [SECURITY.md](SECURITY.md) for the rules and their status. In short:
 - **Secrets (Phase 1, built):** vault key derived with Argon2id from the master password, held
   only in memory, locked at start, zeroed on lock and after 15 min idle, never logged, never
   sent to the browser.
-- **Tunnels (Phase 2+):** authenticated, short-lived, single-use tokens; protocol parameters
-  built server-side.
+- **Tunnels (Phase 2, built for SSH):** authenticated, short-lived, single-use tokens;
+  connection parameters and secrets resolved server-side; SSH host keys verified (TOFU, hard
+  stop on mismatch); viewers cannot open sessions.
 - **Supply chain:** exact dependency versions, lockfile, `pnpm audit` and Trivy in CI, GitHub
   Actions pinned by commit SHA, pnpm's minimum-release-age and build-script allow-list.
 
@@ -301,6 +322,6 @@ apps/server         Fastify API + tunnels (+ Dockerfile)
 packages/shared     shared types, zod schemas, API client
 deploy/             docker-compose.yml (server + guacd + caddy), Caddyfile
 tests/              repository-level tests (deployment invariants; integration and e2e later)
-docs/               this file, SECURITY.md, PROTOCOLS.md, NATIVE_APPS.md, PHASE_0.md, PHASE_1.md
+docs/               this file, SECURITY.md, PROTOCOLS.md, NATIVE_APPS.md, PHASE_0.md … PHASE_2.md
 .github/workflows/  CI
 ```

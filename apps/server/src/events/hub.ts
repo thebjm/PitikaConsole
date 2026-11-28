@@ -18,6 +18,19 @@ interface HubClient {
 /** Fan-out of server events to every authenticated control-channel socket. */
 export class EventHub {
   private readonly clients = new Set<HubClient>();
+  private readonly linked: ((
+    predicate: (client: { sessionId: string; userId: string }) => boolean,
+  ) => void)[] = [];
+
+  /**
+   * Other long-lived sockets (SSH tunnels) that must close together with the control channel
+   * when a session ends or a user changes. closeWhere forwards its predicate to each of them.
+   */
+  link(
+    closer: (predicate: (client: { sessionId: string; userId: string }) => boolean) => void,
+  ): void {
+    this.linked.push(closer);
+  }
 
   add(socket: HubSocket, sessionId: string, userId: string): () => void {
     const client: HubClient = { socket, sessionId, userId };
@@ -46,6 +59,7 @@ export class EventHub {
         client.socket.close(4401, "session ended");
       }
     }
+    for (const closer of this.linked) closer(predicate);
   }
 
   closeAll(): void {

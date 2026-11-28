@@ -2,7 +2,16 @@ import { create } from "zustand";
 import type { DockviewApi } from "dockview-react";
 
 export type PanelKind =
-  "welcome" | "server" | "device" | "credentials" | "users" | "audit" | "security";
+  | "welcome"
+  | "server"
+  | "device"
+  | "credentials"
+  | "users"
+  | "audit"
+  | "security"
+  | "terminal"
+  | "sftp"
+  | "sessions";
 
 export interface OpenPanelRequest {
   id: string;

@@ -246,12 +246,21 @@ export const GroupListSchema = z.object({ items: z.array(GroupSchema) });
 
 const ColorDepthSchema = z.union([z.literal(8), z.literal(16), z.literal(24), z.literal(32)]);
 
-const JumpHostSchema = z.object({
-  host: HostSchema,
-  port: PortSchema.default(22),
-  username: z.string().trim().min(1).max(128).optional(),
-  credentialId: IdSchema.optional(),
-});
+/**
+ * SSH jump host (one hop, like OpenSSH ProxyJump). Either a reference to another saved SSH
+ * connection (its device host, port and credential are used), or an inline host with a saved
+ * credential. The username comes from `username` or, if absent, the credential.
+ */
+export const JumpHostSchema = z.union([
+  z.strictObject({ connectionId: IdSchema }),
+  z.strictObject({
+    host: HostSchema,
+    port: PortSchema.default(22),
+    username: z.string().trim().min(1).max(128).optional(),
+    credentialId: IdSchema.optional(),
+  }),
+]);
+export type JumpHost = z.infer<typeof JumpHostSchema>;
 
 const HttpUrlSchema = z
   .url({ protocol: /^https?$/, error: "Enter an http:// or https:// URL" })
