@@ -10,6 +10,7 @@ import { UsersPanel } from "../admin/UsersPanel";
 import { SecurityPanel } from "../auth/SecurityPanel";
 import { CredentialsPanel } from "../inventory/CredentialsPanel";
 import { DevicePanel } from "../inventory/DevicePanel";
+import { DevicesPanel } from "../inventory/DevicesPanel";
 import { SessionsPanel } from "../ssh/SessionsPanel";
 import { SftpPanel } from "../ssh/SftpPanel";
 import { TerminalPanel } from "../ssh/TerminalPanel";
@@ -19,6 +20,7 @@ const components: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
   welcome: WelcomePanel,
   server: ServerPanel,
   device: DevicePanel,
+  devices: DevicesPanel,
   credentials: CredentialsPanel,
   users: UsersPanel,
   audit: AuditPanel,

@@ -5,6 +5,7 @@ export type PanelKind =
   | "welcome"
   | "server"
   | "device"
+  | "devices"
   | "credentials"
   | "users"
   | "audit"

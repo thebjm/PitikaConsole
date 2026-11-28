@@ -18,6 +18,8 @@ interface ConnectChooserProps {
   onClose: () => void;
   /** Esc: close and return focus to the device row. */
   onEscape: () => void;
+  /** Positioning classes; defaults to a dropdown under the sidebar row. */
+  className?: string;
 }
 
 interface Entry {
@@ -50,6 +52,7 @@ export function ConnectChooser({
   onEdit,
   onClose,
   onEscape,
+  className = "absolute left-2 right-2 top-full mt-1",
 }: ConnectChooserProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const entries = device.connections.map((c) => entryFor(c, canConnect));
@@ -120,7 +123,7 @@ export function ConnectChooser({
       role="menu"
       aria-label={`Connect to ${device.name}`}
       onKeyDown={onKeyDown}
-      className="absolute left-2 right-2 top-full z-30 mt-1 rounded-md border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+      className={`${className} z-30 rounded-md border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900`}
     >
       <p className="px-2 pb-1 pt-0.5 text-xs text-slate-500">
         {device.name} · {device.host}

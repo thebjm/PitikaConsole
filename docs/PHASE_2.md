@@ -99,6 +99,31 @@ and editing should live on its own page.
 - The settings tab keeps small secondary **Open SSH** buttons as a shortcut; the sidebar menu is
   the main way to connect.
 
+## Devices page (UX follow-up)
+
+Requested next: keep the sidebar as it is, and add a separate page listing all devices.
+
+- **User menu → Devices** (every role) opens a `Devices` sub-tab (panel id `devices`).
+- One table of all devices: status dot, name (★ for favorites), host, group path, OS type,
+  connection badges (`SSH:22`, `RDP:3389`, `Web` with the URL as tooltip), credential labels
+  (operators/admins; viewers see only "N saved", and the credential list is never fetched for
+  them) and tags. A counter shows "shown of total".
+- Search (name, host, tag, notes) and filters for group (incl. "No group"), protocol, OS type
+  and status. Name, host, group and status columns sort; click again to reverse.
+- **Clicking a row opens its `Edit · <name>` settings tab** (on this page, click = manage; in the
+  sidebar, click = connect). Enter on a focused row does the same.
+- Per-row actions: **Connect** (the same connect menu as the sidebar: SSH works, later
+  protocols are disabled with their phase), **Edit** / **View**, **Duplicate** (creates
+  "<name> (copy)" with the same fields and connections via `POST /devices`, then opens it) and
+  **Delete** (in-app confirm dialog; also closes that device's open settings tab; saved
+  credentials are kept).
+- **Groups** strip above the table: add (with parent), rename and delete (must be empty) through
+  in-app dialogs, using the existing group endpoints.
+- **Add device** in the page header and in the empty state.
+- Write actions are shown to operators and admins only, matching the server's existing inventory
+  rules; no server changes were needed (`DELETE /devices/:id` already existed, with RBAC and audit).
+- Not built: bulk select / bulk actions.
+
 ## Decisions
 
 | Topic           | Decision                                                                                                                                                                                                                                                     |

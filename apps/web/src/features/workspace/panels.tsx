@@ -22,6 +22,7 @@ export function WelcomePanel() {
       </h2>
       <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
         <li>Add groups and devices from the sidebar (+ Group, + Device).</li>
+        <li>User menu → Devices lists every device in one table to search, filter and manage.</li>
         <li>Save logins under Credentials in the user menu, then pick them on a connection.</li>
         <li>After a server restart, an admin unlocks the vault from the yellow banner.</li>
         <li>
