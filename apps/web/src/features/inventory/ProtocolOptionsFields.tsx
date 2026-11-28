@@ -1,0 +1,250 @@
+import type { ReactNode } from "react";
+import { RDP_KEYBOARD_LAYOUTS, TERMINAL_COLOR_SCHEMES } from "@pitikaconsole/shared";
+import type { Protocol } from "@pitikaconsole/shared";
+import { SelectField, TextField } from "../../components/ui";
+import { hasStructuredOptions, parseOptionsText, patchOptionsText } from "./protocolOptions";
+
+interface Props {
+  protocol: Protocol;
+  optionsJson: string;
+  onChange: (optionsJson: string) => void;
+}
+
+/**
+ * Friendly fields for the RDP / VNC / Telnet options. They edit the same JSON as the advanced
+ * box, so anything set there stays; unset fields fall back to the server defaults.
+ */
+export function ProtocolOptionsFields({ protocol, optionsJson, onChange }: Props) {
+  const options = parseOptionsText(optionsJson);
+  if (!hasStructuredOptions(protocol)) return null;
+  if (options === null) {
+    return (
+      <p className="text-xs text-amber-700 sm:col-span-3 dark:text-amber-400">
+        Fix the advanced options JSON to use the option fields.
+      </p>
+    );
+  }
+  const set = (key: string, value: unknown) => {
+    onChange(patchOptionsText(optionsJson, key, value));
+  };
+  const str = (key: string) => (typeof options[key] === "string" ? options[key] : "");
+  const num = (key: string) => (typeof options[key] === "number" ? String(options[key]) : "");
+  const bool = (key: string, fallback: boolean) =>
+    typeof options[key] === "boolean" ? options[key] : fallback;
+  const setNumber = (key: string, raw: string) => {
+    const digits = raw.replace(/\D/g, "");
+    set(key, digits === "" ? undefined : Number(digits));
+  };
+  const check = (key: string, label: string, fallback: boolean, hint?: ReactNode) => (
+    <label className="flex items-start gap-2 text-sm" key={key}>
+      <input
+        type="checkbox"
+        className="mt-1"
+        checked={bool(key, fallback)}
+        onChange={(e) => {
+          set(key, e.target.checked === fallback ? undefined : e.target.checked);
+        }}
+      />
+      <span>
+        {label}
+        {hint ? <span className="block text-xs text-slate-500">{hint}</span> : null}
+      </span>
+    </label>
+  );
+  const colorDepth = (
+    <SelectField
+      label="Colour depth"
+      value={num("colorDepth")}
+      onChange={(e) => {
+        set("colorDepth", e.target.value === "" ? undefined : Number(e.target.value));
+      }}
+    >
+      <option value="">Default (24-bit)</option>
+      <option value="8">8-bit</option>
+      <option value="16">16-bit</option>
+      <option value="24">24-bit</option>
+      <option value="32">32-bit</option>
+    </SelectField>
+  );
+
+  if (protocol === "rdp") {
+    const ignoreCert = bool("ignoreCert", false);
+    return (
+      <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="RDP options">
+        <TextField
+          label="Domain"
+          value={str("domain")}
+          placeholder="Optional, e.g. CORP"
+          onChange={(e) => {
+            set("domain", e.target.value === "" ? undefined : e.target.value);
+          }}
+        />
+        <SelectField
+          label="Security"
+          value={str("security")}
+          onChange={(e) => {
+            set("security", e.target.value === "" ? undefined : e.target.value);
+          }}
+        >
+          <option value="">Any (negotiate)</option>
+          <option value="nla">NLA</option>
+          <option value="tls">TLS</option>
+          <option value="rdp">RDP (legacy)</option>
+        </SelectField>
+        {colorDepth}
+        <TextField
+          label="Width"
+          inputMode="numeric"
+          value={num("width")}
+          placeholder="Auto (fit tab)"
+          onChange={(e) => {
+            setNumber("width", e.target.value);
+          }}
+        />
+        <TextField
+          label="Height"
+          inputMode="numeric"
+          value={num("height")}
+          placeholder="Auto (fit tab)"
+          onChange={(e) => {
+            setNumber("height", e.target.value);
+          }}
+        />
+        <SelectField
+          label="Resize"
+          value={str("resizeMethod")}
+          onChange={(e) => {
+            set("resizeMethod", e.target.value === "" ? undefined : e.target.value);
+          }}
+        >
+          <option value="">Follow the tab live (default)</option>
+          <option value="reconnect">Reconnect at the new size</option>
+          <option value="none">Keep the first size and scale</option>
+        </SelectField>
+        <SelectField
+          label="Keyboard layout (remote)"
+          value={str("keyboardLayout")}
+          onChange={(e) => {
+            set("keyboardLayout", e.target.value === "" ? undefined : e.target.value);
+          }}
+        >
+          <option value="">Default (en-us-qwerty)</option>
+          {RDP_KEYBOARD_LAYOUTS.map((layout) => (
+            <option key={layout} value={layout}>
+              {layout}
+            </option>
+          ))}
+        </SelectField>
+        <div className="space-y-2 sm:col-span-3">
+          {check(
+            "ignoreCert",
+            "Ignore the server certificate",
+            false,
+            "Only for machines you trust on your own network: the connection is still encrypted, but a man-in-the-middle would not be detected.",
+          )}
+          {ignoreCert ? (
+            <p
+              role="note"
+              className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
+            >
+              Warning: certificate checks are off for this connection.
+            </p>
+          ) : null}
+          {check("clipboard", "Clipboard sharing", true)}
+          {check(
+            "driveRedirection",
+            "File transfer drive",
+            false,
+            "Shows a “PitikaConsole” drive on the remote computer; uploads land there and files put in its Download folder come to your browser. Emptied when the session ends.",
+          )}
+          {check("audio", "Play remote sound", true)}
+          {check("console", "Admin console session (mstsc /admin)", false)}
+        </div>
+      </fieldset>
+    );
+  }
+
+  if (protocol === "vnc") {
+    return (
+      <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="VNC options">
+        {colorDepth}
+        <SelectField
+          label="Mouse pointer"
+          value={str("cursor")}
+          onChange={(e) => {
+            set("cursor", e.target.value === "" ? undefined : e.target.value);
+          }}
+        >
+          <option value="">Drawn in the browser (default)</option>
+          <option value="remote">Drawn by the server</option>
+        </SelectField>
+        <div className="space-y-2 sm:col-span-3">
+          {check("clipboard", "Clipboard sharing", true)}
+          {check("readOnly", "View only (no keyboard or mouse)", false)}
+        </div>
+      </fieldset>
+    );
+  }
+
+  return (
+    <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="Telnet options">
+      <TextField
+        label="Terminal type"
+        value={str("terminalType")}
+        placeholder="xterm"
+        onChange={(e) => {
+          set("terminalType", e.target.value === "" ? undefined : e.target.value);
+        }}
+      />
+      <TextField
+        label="Font size"
+        inputMode="numeric"
+        value={num("fontSize")}
+        placeholder="12"
+        onChange={(e) => {
+          setNumber("fontSize", e.target.value);
+        }}
+      />
+      <SelectField
+        label="Colours"
+        value={str("colorScheme")}
+        onChange={(e) => {
+          set("colorScheme", e.target.value === "" ? undefined : e.target.value);
+        }}
+      >
+        <option value="">Default (gray-black)</option>
+        {TERMINAL_COLOR_SCHEMES.map((scheme) => (
+          <option key={scheme} value={scheme}>
+            {scheme}
+          </option>
+        ))}
+      </SelectField>
+      <TextField
+        label="Username prompt regex"
+        value={str("usernameRegex")}
+        placeholder="guacd default"
+        onChange={(e) => {
+          set("usernameRegex", e.target.value === "" ? undefined : e.target.value);
+        }}
+      />
+      <TextField
+        label="Password prompt regex"
+        value={str("passwordRegex")}
+        placeholder="guacd default"
+        onChange={(e) => {
+          set("passwordRegex", e.target.value === "" ? undefined : e.target.value);
+        }}
+      />
+      <TextField
+        label="Scrollback lines"
+        inputMode="numeric"
+        value={num("scrollback")}
+        placeholder="1000"
+        onChange={(e) => {
+          setNumber("scrollback", e.target.value);
+        }}
+      />
+      <div className="sm:col-span-3">{check("clipboard", "Clipboard sharing", true)}</div>
+    </fieldset>
+  );
+}

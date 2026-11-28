@@ -67,6 +67,8 @@ import type {
   TunnelSession,
 } from "./ssh.js";
 import type { HealthResponse } from "./schemas.js";
+import { GuacInfoSchema } from "./guac.js";
+import type { GuacInfo } from "./guac.js";
 
 export class ApiError extends Error {
   override readonly name = "ApiError";
@@ -152,6 +154,7 @@ export interface ApiClient {
   deleteHostKey(id: string): Promise<void>;
 
   sftpLimits(signal?: AbortSignal): Promise<SftpLimits>;
+  guacInfo(signal?: AbortSignal): Promise<GuacInfo>;
   sftpList(sessionId: string, path?: string, signal?: AbortSignal): Promise<SftpListResponse>;
   sftpMkdir(sessionId: string, path: string): Promise<SftpOkResponse>;
   sftpRename(sessionId: string, from: string, to: string): Promise<SftpOkResponse>;
@@ -336,6 +339,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     deleteHostKey: (id) => remove(`${API_ROUTES.hostKeys}/${enc(id)}`),
 
     sftpLimits: (signal) => get(`${API_ROUTES.sftp}/limits`, SftpLimitsSchema, signal),
+    guacInfo: (signal) => get(API_ROUTES.guacInfo, GuacInfoSchema, signal),
     sftpList: (sessionId, path, signal) =>
       get(
         `${API_ROUTES.sftp}/${enc(sessionId)}/list${toQueryString({ path })}`,

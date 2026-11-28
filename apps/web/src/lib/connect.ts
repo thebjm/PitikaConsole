@@ -1,3 +1,4 @@
+import { isGuacProtocol } from "@pitikaconsole/shared";
 import type { Device, Protocol } from "@pitikaconsole/shared";
 import type { OpenPanelRequest } from "../stores/workspace";
 import { connectionLabel } from "./inventory";
@@ -25,7 +26,7 @@ export const PROTOCOL_PHASE: Record<Protocol, number> = {
   docker: 5,
 };
 
-export const BUILT_PHASE = 2;
+export const BUILT_PHASE = 3;
 
 export function isProtocolAvailable(protocol: Protocol): boolean {
   return PROTOCOL_PHASE[protocol] <= BUILT_PHASE;
@@ -39,6 +40,36 @@ export function sshPanelRequest(device: Device, connection: Connection): OpenPan
     title: `SSH: ${device.name}`,
     params: { connectionId: connection.id, label: connectionLabel(device, connection) },
   };
+}
+
+/** Panel request for a new RDP/VNC/Telnet sub-tab (guacd) on this connection. */
+export function remotePanelRequest(device: Device, connection: Connection): OpenPanelRequest {
+  return {
+    id: `remote:${connection.id}:${String(Date.now())}`,
+    component: "remote",
+    title: `${PROTOCOL_LABELS[connection.protocol]}: ${device.name}`,
+    params: {
+      connectionId: connection.id,
+      protocol: connection.protocol,
+      label: connectionLabel(device, connection),
+    },
+  };
+}
+
+/** The sub-tab that opens a session on this connection, or null when none exists yet. */
+export function connectPanelRequest(
+  device: Device,
+  connection: Connection,
+): OpenPanelRequest | null {
+  if (!isProtocolAvailable(connection.protocol)) return null;
+  if (connection.protocol === "ssh") return sshPanelRequest(device, connection);
+  if (isGuacProtocol(connection.protocol)) return remotePanelRequest(device, connection);
+  return null;
+}
+
+/** SSH needs a saved credential; RDP/VNC/Telnet can also sign in on the remote login screen. */
+export function needsCredential(protocol: Protocol): boolean {
+  return protocol === "ssh";
 }
 
 /** Panel request for the device settings tab (name, host, connections...). */

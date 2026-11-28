@@ -202,7 +202,7 @@ describe("Devices page", () => {
     expect(openPanel).toHaveBeenCalledTimes(1);
     const menu = screen.getByRole("menu", { name: "Connect to nmsserver" });
     const items = within(menu).getAllByRole("menuitem");
-    expect(items[1]).toHaveTextContent("Coming in Phase 3");
+    expect(items[1]).not.toHaveAttribute("aria-disabled", "true");
     await userEvent.click(items[0] as HTMLElement);
     expect(openPanel).toHaveBeenLastCalledWith(
       expect.objectContaining({ component: "terminal", title: "SSH: nmsserver" }),

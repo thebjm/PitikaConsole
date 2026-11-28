@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import { StatusBar } from "./StatusBar";
 import { ThemeToggle } from "./ThemeToggle";
 import { useControlChannelStore } from "../stores/controlChannel";
 import { useThemeStore } from "../stores/theme";
+import { useSessionViewStore } from "../stores/sessionView";
 import { useDeviceStatusStore } from "../stores/deviceStatus";
 import { SessionContext } from "../lib/session";
 import { adminSession, mockApi } from "../test/fakeApi";
@@ -174,5 +175,27 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByTestId("server-status")).toHaveTextContent("Server v0.1.0");
     });
+  });
+
+  it("hides the header, sidebar, banner and status bar in Focus mode and brings them back", async () => {
+    render(withSession(<AppShell />));
+    expect(await screen.findByText("Vault locked.")).toBeInTheDocument();
+    act(() => {
+      useSessionViewStore.getState().setFocusPanel("remote:x");
+    });
+    expect(screen.queryByText("PitikaConsole", { selector: "span" })).not.toBeVisible();
+    expect(screen.queryByRole("complementary", { name: "Devices" })).toBeNull();
+    expect(screen.queryByText("Vault locked.")).toBeNull();
+    expect(screen.getByTestId("workspace")).toBeVisible();
+    expect(screen.getByTestId("workspace").parentElement).toHaveClass("pc-focus-mode");
+    act(() => {
+      useSessionViewStore.getState().releaseFocus("someone-else");
+    });
+    expect(useSessionViewStore.getState().focusPanelId).toBe("remote:x");
+    act(() => {
+      useSessionViewStore.getState().releaseFocus("remote:x");
+    });
+    expect(screen.getByText("PitikaConsole", { selector: "span" })).toBeVisible();
+    expect(screen.getByRole("complementary", { name: "Devices" })).toBeInTheDocument();
   });
 });

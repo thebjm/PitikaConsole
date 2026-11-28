@@ -7,28 +7,28 @@ server like a bastion host.
 
 ## Rules and their status
 
-| Rule                                                                                     | Status                                                                                                                              |
-| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Default bind `127.0.0.1`; other addresses need an explicit opt-in                        | **Done (Phase 0)**: the server refuses to start on a non-loopback address unless `PITIKA_ALLOW_NON_LOOPBACK=true`                   |
-| Only Caddy is published, on `127.0.0.1` by default                                       | **Done (Phase 0)**: `deploy/docker-compose.yml`; enforced by `tests/deploy/deploy.test.ts`                                          |
-| guacd reachable only on the internal Docker network                                      | **Done (Phase 0)**: guacd has no `ports:` and sits only on the `backend` network                                                    |
-| HTTPS everywhere                                                                         | **Done (Phase 0)**: Caddy `tls internal`; HSTS from Caddy and from the server in production                                         |
-| Strict CSP for the app, security headers                                                 | **Done (Phase 0)**: helmet; `default-src 'self'`, no `unsafe-inline`, `frame-ancestors 'none'`; tested                              |
-| WebSocket handshakes checked                                                             | **Done (Phase 0)**: Origin must match the host or `PITIKA_ALLOWED_ORIGINS`; 4 KiB frame cap                                         |
-| Secrets never written to logs                                                            | **Done (Phase 0)**: pino redaction of auth/cookie headers and secret-named fields; query strings stripped from request logs; tested |
-| Server container hardening                                                               | **Done (Phase 0)**: non-root user, read-only root FS, all capabilities dropped, `no-new-privileges`                                 |
-| Pinned dependencies, audit and image scan in CI                                          | **Done (Phase 0)**: exact versions + lockfile, `pnpm audit --audit-level=high`, Trivy; actions pinned by SHA                        |
-| Login, Argon2id, TOTP MFA, secure HTTP-only cookies, CSRF, rate-limited login, RBAC      | **Done (Phase 1)**: see "Phase 1 identity and vault" below; RBAC denials per role tested                                            |
-| Encrypted vault (Argon2id KEK, XChaCha20-Poly1305), unlock after restart, idle auto-lock | **Done (Phase 1)**: locked at start, admin unlocks, key zeroed on lock / 15 min idle; tamper + wrong-password tests                 |
-| Credential secrets are write-only through the API                                        | **Done (Phase 1)**: `GET /credentials` returns metadata + `hasPassphrase` only; export and audit never contain secrets; tested      |
-| Control WebSocket needs a signed-in session                                              | **Done (Phase 1)**: single-use 30 s ticket from `POST /ws/ticket`; sockets closed (4401) on logout/disable/role change; tested      |
-| Append-only audit log                                                                    | **Done (Phase 1)**: no update/delete routes; SQLite triggers reject `UPDATE`/`DELETE` on `audit_log`; tested                        |
-| Raw credentials never reach the frontend; protocol parameters built server-side          | **Done for SSH (Phase 2)**: secrets decrypted only at tunnel attach, never in responses/WS/logs/audit; tested. guacd: Phase 3       |
-| WebSocket tunnels need an authenticated, short-lived, single-use token                   | **Done for SSH (Phase 2)**: 30 s single-use token (hash stored), Origin check, closed (4401) on sign-out; tested. guacd: Phase 3    |
-| SSH host keys verified                                                                   | **Done (Phase 2)**: trust on first use with a browser prompt, stored per `host:port`, mismatch refused before auth; tested          |
-| Viewers cannot open sessions; SFTP writes and sessions audited                           | **Done (Phase 2)**: operator+ for sessions/SFTP, owner-only SFTP; `session.*`, `hostkey.*`, `sftp.*` audit entries; tested          |
-| Reverse proxy serves only URLs saved in the inventory (no open proxy / SSRF)             | Phase 4                                                                                                                             |
-| Every service action confirmed, role-checked and audited                                 | Phase 5                                                                                                                             |
+| Rule                                                                                     | Status                                                                                                                                |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Default bind `127.0.0.1`; other addresses need an explicit opt-in                        | **Done (Phase 0)**: the server refuses to start on a non-loopback address unless `PITIKA_ALLOW_NON_LOOPBACK=true`                     |
+| Only Caddy is published, on `127.0.0.1` by default                                       | **Done (Phase 0)**: `deploy/docker-compose.yml`; enforced by `tests/deploy/deploy.test.ts`                                            |
+| guacd reachable only on the internal Docker network                                      | **Done (Phase 0)**: guacd has no `ports:` and sits only on the `backend` network                                                      |
+| HTTPS everywhere                                                                         | **Done (Phase 0)**: Caddy `tls internal`; HSTS from Caddy and from the server in production                                           |
+| Strict CSP for the app, security headers                                                 | **Done (Phase 0)**: helmet; `default-src 'self'`, no `unsafe-inline`, `frame-ancestors 'none'`; tested                                |
+| WebSocket handshakes checked                                                             | **Done (Phase 0)**: Origin must match the host or `PITIKA_ALLOWED_ORIGINS`; 4 KiB frame cap                                           |
+| Secrets never written to logs                                                            | **Done (Phase 0)**: pino redaction of auth/cookie headers and secret-named fields; query strings stripped from request logs; tested   |
+| Server container hardening                                                               | **Done (Phase 0)**: non-root user, read-only root FS, all capabilities dropped, `no-new-privileges`                                   |
+| Pinned dependencies, audit and image scan in CI                                          | **Done (Phase 0)**: exact versions + lockfile, `pnpm audit --audit-level=high`, Trivy; actions pinned by SHA                          |
+| Login, Argon2id, TOTP MFA, secure HTTP-only cookies, CSRF, rate-limited login, RBAC      | **Done (Phase 1)**: see "Phase 1 identity and vault" below; RBAC denials per role tested                                              |
+| Encrypted vault (Argon2id KEK, XChaCha20-Poly1305), unlock after restart, idle auto-lock | **Done (Phase 1)**: locked at start, admin unlocks, key zeroed on lock / 15 min idle; tamper + wrong-password tests                   |
+| Credential secrets are write-only through the API                                        | **Done (Phase 1)**: `GET /credentials` returns metadata + `hasPassphrase` only; export and audit never contain secrets; tested        |
+| Control WebSocket needs a signed-in session                                              | **Done (Phase 1)**: single-use 30 s ticket from `POST /ws/ticket`; sockets closed (4401) on logout/disable/role change; tested        |
+| Append-only audit log                                                                    | **Done (Phase 1)**: no update/delete routes; SQLite triggers reject `UPDATE`/`DELETE` on `audit_log`; tested                          |
+| Raw credentials never reach the frontend; protocol parameters built server-side          | **Done for SSH (Phase 2)**: secrets decrypted only at tunnel attach, never in responses/WS/logs/audit; tested. guacd (Phase 3) too    |
+| WebSocket tunnels need an authenticated, short-lived, single-use token                   | **Done for SSH (Phase 2)**: 30 s single-use token (hash stored), Origin check, closed (4401) on sign-out; tested. guacd (Phase 3) too |
+| SSH host keys verified                                                                   | **Done (Phase 2)**: trust on first use with a browser prompt, stored per `host:port`, mismatch refused before auth; tested            |
+| Viewers cannot open sessions; SFTP writes and sessions audited                           | **Done (Phase 2)**: operator+ for sessions/SFTP, owner-only SFTP; `session.*`, `hostkey.*`, `sftp.*` audit entries; tested            |
+| Reverse proxy serves only URLs saved in the inventory (no open proxy / SSRF)             | Phase 4                                                                                                                               |
+| Every service action confirmed, role-checked and audited                                 | Phase 5                                                                                                                               |
 
 ## Phase 1 identity and vault
 
@@ -112,3 +112,23 @@ server like a bastion host.
 ## Reporting a problem
 
 Open a private security advisory on the GitHub repository rather than a public issue.
+
+## Phase 3 guacd tunnel
+
+- guacd parameters are built only by the server from an allowlist per protocol
+  (`apps/server/src/guac/params.ts`); every other guacd argument is sent empty. Recording,
+  typescript, SFTP, gateway, Wake-on-LAN, printing and `initial-program` are never set. The RDP
+  drive path is always `<PITIKA_GUACD_DRIVE_ROOT>/pitika-<session id>`; the root is validated
+  at start-up (absolute, no `..`, no control characters).
+- The saved password only appears in the `connect` instruction to guacd; it is never sent to
+  the browser, logged or audited. Login prompts answered in the tab (`argv`) are forwarded and
+  not stored.
+- The browser cannot drive guacd directly: after the handshake only input, size, clipboard (if
+  enabled), file streams into the session drive (with a size limit, if enabled) and `argv` for
+  username/password/domain are forwarded. Another `select`/`connect`, `put` or `get` is dropped.
+- "Ignore the server certificate" is a per-connection opt-in with a warning in the form; the
+  default verifies the certificate.
+- Same token, Origin, role, vault and limit rules as SSH; sign-out, user disable, role change and
+  admin end close the guacd connection. Audit records open/close/terminate and file transfers,
+  never keystrokes or clipboard contents.
+- CSP: `img-src` allows `blob:` for guacamole-common-js image decoding; scripts stay `'self'`.

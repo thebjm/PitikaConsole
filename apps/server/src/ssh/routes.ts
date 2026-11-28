@@ -11,6 +11,7 @@ import {
   SftpDeleteRequestSchema,
   SftpPathRequestSchema,
   SftpRenameRequestSchema,
+  isGuacProtocol,
   joinRemotePath,
   parentRemotePath,
 } from "@pitikaconsole/shared";
@@ -99,7 +100,7 @@ const done = (fn: (cb: (error: Error | null | undefined) => void) => void) =>
     });
   });
 
-function actorOf(request: FastifyRequest): SessionActor {
+export function actorOf(request: FastifyRequest): SessionActor {
   const auth = authOf(request);
   return {
     userId: auth.user.id,
@@ -160,19 +161,27 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
 
   // ───────────── Sessions ─────────────
 
+  // Sessions of every protocol share these routes: SSH runs here, RDP/VNC/Telnet through guacd.
   app.post(API_ROUTES.sessions, operator, (request, reply): CreateSessionResponse => {
     const { connectionId } = parse(CreateSessionRequestSchema, request.body);
-    const created = sessions.create(actorOf(request), connectionId);
+    const connection = ctx.inventory.getConnection(connectionId);
+    const manager = isGuacProtocol(connection.protocol) ? ctx.guac : sessions;
+    const created = manager.create(actorOf(request), connectionId);
     void reply.code(201);
     return { session: created.session, token: created.token, expiresAt: nowIso(created.expiresAt) };
   });
 
-  app.get(API_ROUTES.sessions, operator, (request) => ({ items: sessions.list(actorOf(request)) }));
+  app.get(API_ROUTES.sessions, operator, (request) => {
+    const actor = actorOf(request);
+    const items = [...sessions.list(actor), ...ctx.guac.list(actor)];
+    items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return { items };
+  });
 
   app.delete(`${API_ROUTES.sessions}/:id`, operator, (request, reply) => {
     const { id } = parse(SessionParamsSchema, request.params);
     const actor = actorOf(request);
-    const closed = sessions.terminate(actor, id);
+    const closed = ctx.guac.has(id) ? ctx.guac.terminate(actor, id) : sessions.terminate(actor, id);
     if (closed.userId !== actor.userId) {
       auditFor(
         ctx,
@@ -181,7 +190,7 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
         action: "session.terminate",
         result: "success",
         deviceId: closed.deviceId,
-        protocol: "ssh",
+        protocol: closed.protocol,
         target: `session:${closed.id}`,
         detail: { owner: closed.username },
       });

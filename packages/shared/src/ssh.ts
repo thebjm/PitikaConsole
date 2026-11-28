@@ -9,10 +9,14 @@ export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;
 export const TunnelSessionStateSchema = z.enum(["pending", "connecting", "ready", "closed"]);
 export type TunnelSessionState = z.infer<typeof TunnelSessionStateSchema>;
 
+/** Protocols that open a session sub-tab: SSH directly, RDP/VNC/Telnet through guacd. */
+export const SessionProtocolSchema = z.enum(["ssh", "rdp", "vnc", "telnet"]);
+export type SessionProtocol = z.infer<typeof SessionProtocolSchema>;
+
 /** An open (or about to open) remote session. Never contains credentials. */
 export const TunnelSessionSchema = z.object({
   id: IdSchema,
-  protocol: z.literal("ssh"),
+  protocol: SessionProtocolSchema,
   connectionId: IdSchema,
   deviceId: IdSchema,
   deviceName: z.string(),
@@ -30,7 +34,7 @@ export type TunnelSession = z.infer<typeof TunnelSessionSchema>;
 
 export const CreateSessionResponseSchema = z.object({
   session: TunnelSessionSchema,
-  /** Single-use, short-lived token for `WS /tunnels/ssh?token=`. */
+  /** Single-use, short-lived token for `WS /tunnels/ssh?token=` or `WS /tunnels/guac?token=`. */
   token: z.string().min(32),
   expiresAt: TimestampSchema,
 });

@@ -10,6 +10,7 @@ import {
 import type { Credential, Device, Group, OsType, Protocol } from "@pitikaconsole/shared";
 import { Button, ErrorText, SelectField, TextArea, TextField } from "../../components/ui";
 import { groupPaths } from "../../lib/inventory";
+import { ProtocolOptionsFields } from "./ProtocolOptionsFields";
 
 export interface ConnectionResult {
   /** Present for connections that already exist on the server. */
@@ -407,12 +408,17 @@ export function DeviceForm({
                   className="sm:col-span-3"
                 />
               ) : null}
+              <ProtocolOptionsFields
+                protocol={draft.protocol}
+                optionsJson={draft.optionsJson}
+                onChange={(optionsJson) => {
+                  patchConnection(draft.key, { optionsJson });
+                }}
+              />
               <TextArea
                 label="Advanced options (JSON, optional)"
                 value={draft.optionsJson}
-                placeholder={
-                  draft.protocol === "rdp" ? '{ "security": "nla", "ignoreCert": true }' : "{}"
-                }
+                placeholder={draft.protocol === "ssh" ? '{ "keepaliveSeconds": 30 }' : "{}"}
                 onChange={(e) => {
                   patchConnection(draft.key, { optionsJson: e.target.value });
                 }}

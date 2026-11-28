@@ -72,6 +72,15 @@ describe("deploy/docker-compose.yml", () => {
     expect(Object.keys(compose.volumes ?? {})).toContain("pitika-data");
     expect(read("apps/server/Dockerfile")).toMatch(/chown node:node \/app\/data/);
   });
+
+  it("points the server at guacd by service name and keeps RDP drives in guacd's tmpfs", () => {
+    const env = service("server").environment ?? {};
+    expect(env.PITIKA_GUACD_HOST).toBe("guacd");
+    expect(env.PITIKA_GUACD_PORT).toBe("4822");
+    expect(env.PITIKA_GUACD_DRIVE_ROOT).toBe("${PITIKA_GUACD_DRIVE_ROOT:-/tmp}");
+    const guacd = service("guacd") as Service & { tmpfs?: string[] };
+    expect(guacd.tmpfs?.[0]).toMatch(/^\/tmp:size=/);
+  });
 });
 
 describe("deploy/Caddyfile", () => {

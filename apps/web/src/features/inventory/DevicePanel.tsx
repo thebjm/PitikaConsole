@@ -6,7 +6,13 @@ import { useHasRole } from "../../lib/session";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useDeviceStatusStore } from "../../stores/deviceStatus";
 import { connectionLabel } from "../../lib/inventory";
-import { editPanelRequest, sshPanelRequest } from "../../lib/connect";
+import {
+  PROTOCOL_LABELS,
+  connectPanelRequest,
+  editPanelRequest,
+  needsCredential,
+} from "../../lib/connect";
+import { DEFAULT_PORTS } from "@pitikaconsole/shared";
 import { DeviceForm } from "./DeviceForm";
 import type { ConnectionResult, DeviceFormResult, JumpTarget } from "./DeviceForm";
 
@@ -132,22 +138,26 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
           Only add devices you own or are authorized to manage.
         </p>
       )}
-      {device.data && canEdit && device.data.connections.some((c) => c.protocol === "ssh") ? (
+      {device.data &&
+      canEdit &&
+      device.data.connections.some((c) => connectPanelRequest(device.data, c) !== null) ? (
         // Secondary shortcut: the usual way to connect is clicking the device in the sidebar.
         <div className="mb-4 flex flex-wrap gap-2" data-testid="connect-buttons">
           {device.data.connections
-            .filter((c) => c.protocol === "ssh")
+            .filter((c) => connectPanelRequest(device.data, c) !== null)
             .map((c) => (
               <button
                 key={c.id}
                 type="button"
                 className="rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
                 onClick={() => {
-                  openPanel(sshPanelRequest(device.data, c));
+                  const request = connectPanelRequest(device.data, c);
+                  if (request) openPanel(request);
                 }}
               >
-                Open SSH{c.port !== 22 ? ` :${String(c.port)}` : ""}
-                {c.credentialId === null ? " (no credential)" : ""}
+                Open {PROTOCOL_LABELS[c.protocol]}
+                {c.port !== DEFAULT_PORTS[c.protocol] ? ` :${String(c.port)}` : ""}
+                {c.credentialId === null && needsCredential(c.protocol) ? " (no credential)" : ""}
               </button>
             ))}
         </div>

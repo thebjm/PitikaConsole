@@ -6,11 +6,15 @@ import { UserMenu } from "./UserMenu";
 import { VaultBanner } from "../features/vault/VaultBanner";
 import { useLiveEvents } from "../lib/useLiveEvents";
 import { Workspace } from "../features/workspace/Workspace";
+import { useSessionViewStore } from "../stores/sessionView";
 import { useThemeStore } from "../stores/theme";
 
 export function AppShell() {
   const theme = useThemeStore((state) => state.theme);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Focus mode: a session tab fills the window; the shell keeps everything mounted but hidden
+  // so sessions, the sidebar's state and the live-events channel survive the switch.
+  const focus = useSessionViewStore((state) => state.focusPanelId !== null);
   useLiveEvents();
 
   useEffect(() => {
@@ -20,8 +24,14 @@ export function AppShell() {
   }, [theme]);
 
   return (
-    <div className="flex h-dvh flex-col bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-slate-200 px-3 dark:border-slate-800">
+    <div
+      className="flex h-dvh flex-col bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+      data-focus-mode={focus ? "true" : undefined}
+    >
+      <header
+        hidden={focus}
+        className="flex h-12 shrink-0 items-center gap-3 border-b border-slate-200 px-3 dark:border-slate-800"
+      >
         <button
           type="button"
           onClick={() => {
@@ -40,19 +50,23 @@ export function AppShell() {
           <UserMenu />
         </div>
       </header>
-      <VaultBanner />
+      {focus ? null : <VaultBanner />}
       <div className="relative flex min-h-0 flex-1">
-        <Sidebar
-          open={sidebarOpen}
-          onClose={() => {
-            setSidebarOpen(false);
-          }}
-        />
-        <main className="min-w-0 flex-1">
+        <div hidden={focus} className="contents">
+          <Sidebar
+            open={sidebarOpen}
+            onClose={() => {
+              setSidebarOpen(false);
+            }}
+          />
+        </div>
+        <main className={`min-w-0 flex-1 ${focus ? "pc-focus-mode" : ""}`}>
           <Workspace />
         </main>
       </div>
-      <StatusBar />
+      <div hidden={focus}>
+        <StatusBar />
+      </div>
     </div>
   );
 }

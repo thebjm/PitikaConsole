@@ -36,6 +36,8 @@ export default defineConfig({
           groups: [
             { name: "dockview", test: /node_modules[\\/]dockview/ },
             { name: "react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            // Loaded on demand when the first RDP/VNC/Telnet tab opens.
+            { name: "guacamole", test: /node_modules[\\/]guacamole-common-js[\\/]/ },
             { name: "vendor", test: /node_modules/ },
           ],
         },

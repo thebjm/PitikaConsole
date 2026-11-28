@@ -11,6 +11,8 @@ import { platform } from "../../platform";
 import { useThemeStore } from "../../stores/theme";
 import { useTerminalsStore } from "../../stores/terminals";
 import { useWorkspaceStore } from "../../stores/workspace";
+import { SessionFloatingBar, SessionViewButtons } from "../session-view/SessionView";
+import { isViewShortcut, useSessionView } from "../session-view/useSessionView";
 import { bridgeInlineStyles } from "./cspStyleBridge";
 import { SshTunnel, initialTunnelState, isUnexpectedDrop } from "./tunnel";
 import type { TunnelState } from "./tunnel";
@@ -49,6 +51,7 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
   const upsertTerminal = useTerminalsStore((s) => s.upsert);
   const removeTerminal = useTerminalsStore((s) => s.remove);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -62,6 +65,20 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
   const [notice, setNotice] = useState<string | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findText, setFindText] = useState("");
+  const view = useSessionView(api, rootRef);
+  const toggleViewRef = useRef(view.toggleFocus);
+  useEffect(() => {
+    toggleViewRef.current = view.toggleFocus;
+  }, [view.toggleFocus]);
+  // Keep typing in the terminal when entering or leaving Focus/Full screen.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      termRef.current?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [view.mode]);
 
   const startRef = useRef<() => void>(() => undefined);
 
@@ -158,6 +175,10 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
       tunnelRef.current?.resize(cols, rows);
     });
     term.attachCustomKeyEventHandler((event) => {
+      if (event.type === "keydown" && isViewShortcut(event)) {
+        toggleViewRef.current();
+        return false;
+      }
       if (event.type !== "keydown" || !event.ctrlKey || !event.shiftKey) return true;
       if (event.code === "KeyC") {
         const selection = term.getSelection();
@@ -284,8 +305,16 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
   const mismatch = state.error?.code === "hostkey_mismatch" ? state.error : null;
 
   return (
-    <div className="flex h-full flex-col bg-white dark:bg-slate-950" data-testid="terminal-panel">
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-2 py-1 text-xs dark:border-slate-800">
+    <div
+      ref={rootRef}
+      className="relative flex h-full flex-col bg-white dark:bg-slate-950"
+      data-testid="terminal-panel"
+      data-view-mode={view.mode}
+    >
+      <div
+        hidden={view.mode !== "normal"}
+        className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-2 py-1 text-xs dark:border-slate-800"
+      >
         <span
           data-testid="terminal-status"
           className={`font-medium ${ready ? "text-emerald-600 dark:text-emerald-400" : closed ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400"}`}
@@ -326,6 +355,7 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
           >
             Find
           </Button>
+          <SessionViewButtons view={view} className="!px-2 !py-0.5 text-xs" />
           {!closed ? (
             <Button
               variant="ghost"
@@ -409,6 +439,27 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
         </div>
       ) : null}
       <div ref={hostRef} className="min-h-0 flex-1 p-1" data-testid="terminal-host" />
+      <SessionFloatingBar view={view} label={`SSH · ${label}`}>
+        <span className={ready ? "text-emerald-400" : closed ? "text-rose-400" : "text-amber-400"}>
+          {PHASE_LABEL[state.phase]}
+        </span>
+        {closed ? (
+          <Button className="!px-2 !py-0.5 text-xs" onClick={reconnect}>
+            Reconnect
+          </Button>
+        ) : null}
+        <Button className="!px-2 !py-0.5 text-xs" disabled={!ready} onClick={paste}>
+          Paste
+        </Button>
+        <Button
+          className="!px-2 !py-0.5 text-xs"
+          onClick={() => {
+            setFindOpen((v) => !v);
+          }}
+        >
+          Find
+        </Button>
+      </SessionFloatingBar>
       <Dialog
         open={state.prompt !== null}
         title={state.prompt?.role === "jump" ? "Trust the jump host?" : "Trust this host?"}

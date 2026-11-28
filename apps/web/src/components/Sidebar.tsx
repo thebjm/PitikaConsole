@@ -7,7 +7,7 @@ import { errorMessage } from "../lib/errors";
 import { useHasRole } from "../lib/session";
 import { useDeviceStatusStore } from "../stores/deviceStatus";
 import { useWorkspaceStore } from "../stores/workspace";
-import { editPanelRequest, sshPanelRequest } from "../lib/connect";
+import { editPanelRequest, connectPanelRequest } from "../lib/connect";
 import { ConnectChooser } from "../features/inventory/ConnectChooser";
 
 interface SidebarProps {
@@ -116,7 +116,8 @@ function DeviceRow({ device, depth }: { device: Device; depth: number }) {
           credentials={credentials.data}
           onConnect={(connection) => {
             setChoosing(false);
-            if (connection.protocol === "ssh") openPanel(sshPanelRequest(device, connection));
+            const request = connectPanelRequest(device, connection);
+            if (request) openPanel(request);
           }}
           onEdit={edit}
           onClose={close}

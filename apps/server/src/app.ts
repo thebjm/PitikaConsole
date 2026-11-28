@@ -22,6 +22,9 @@ import type { AppContext } from "./context.js";
 import { installAuthHooks, sessionCookieName } from "./context.js";
 import { openDatabase } from "./db/index.js";
 import { EventHub, WsTicketStore } from "./events/hub.js";
+import { cleanupDriveFolder } from "./guac/drive.js";
+import { guacRoutes } from "./guac/routes.js";
+import { GuacSessionManager } from "./guac/session-manager.js";
 import { InventoryRepository } from "./inventory/repository.js";
 import { inventoryRoutes } from "./inventory/routes.js";
 import { HttpError } from "./lib/errors.js";
@@ -68,7 +71,9 @@ export const CONTENT_SECURITY_POLICY = {
     baseUri: ["'self'"],
     scriptSrc: ["'self'"],
     styleSrc: ["'self'"],
-    imgSrc: ["'self'", "data:"],
+    // blob: is guacamole-common-js's fallback for drawing RDP/VNC images in browsers without
+    // createImageBitmap (images it decodes itself, never remote URLs).
+    imgSrc: ["'self'", "data:", "blob:"],
     fontSrc: ["'self'"],
     connectSrc: ["'self'"],
     manifestSrc: ["'self'"],
@@ -162,6 +167,36 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   hub.link((predicate) => {
     ssh.closeWhere(predicate);
   });
+  const guacDriveLocalDir = config.guacdDriveLocalDir;
+  const guac = new GuacSessionManager({
+    inventory,
+    readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
+    isVaultLocked: () => vault.isLocked(),
+    audit: (event) => {
+      audit.record(event);
+    },
+    isAuthSessionActive: (id) => auth.isSessionActive(id),
+    touchAuthSession: (id) => {
+      auth.touchSession(id);
+    },
+    guacd: { host: config.guacdHost, port: config.guacdPort },
+    maxSessionsPerUser: config.guacMaxSessionsPerUser,
+    connectTimeoutMs: config.guacdConnectTimeoutMs,
+    driveRoot: config.guacdDriveRoot,
+    maxUploadBytes: config.guacMaxUploadBytes,
+    maxDownloadBytes: config.guacMaxDownloadBytes,
+    ...(guacDriveLocalDir !== undefined && config.guacdDriveRoot !== null
+      ? {
+          cleanupDrive: (drivePath: string) => {
+            cleanupDriveFolder(config.guacdDriveRoot ?? "", guacDriveLocalDir, drivePath);
+          },
+        }
+      : {}),
+    now,
+  });
+  hub.link((predicate) => {
+    guac.closeWhere(predicate);
+  });
   const ctx: AppContext = {
     config,
     db: database.db,
@@ -174,6 +209,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     monitor,
     hostKeys,
     ssh,
+    guac,
     cookieName: sessionCookieName(config.cookieSecure),
   };
   app.decorate("ctx", ctx);
@@ -187,6 +223,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     vault.startAutoLock();
     monitor.start();
     ssh.start();
+    guac.start();
     if (config.requireMfaForAll) {
       app.log.info("MFA is required for every account on this server");
     }
@@ -196,6 +233,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     clearInterval(sessionPurge);
     monitor.stop();
     ssh.stop();
+    guac.stop();
     vault.stop();
     hub.closeAll();
     database.close();
@@ -261,6 +299,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(auditRoutes, { ctx });
   await app.register(wsRoute, { ctx });
   await app.register(sshRoutes, { ctx });
+  await app.register(guacRoutes, { ctx });
 
   const webRoot = config.webDistDir === undefined ? undefined : resolve(config.webDistDir);
   if (webRoot !== undefined) {
