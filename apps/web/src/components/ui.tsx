@@ -119,9 +119,14 @@ export function AuthCard({ title, children }: { title: string; children: ReactNo
   return (
     <div className="flex min-h-dvh items-center justify-center bg-slate-50 p-4 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <main className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-5 flex items-center gap-2">
-          <img src="/icon.svg" alt="" className="h-7 w-7" />
-          <span className="font-semibold">PitikaConsole</span>
+        <div className="mb-5 overflow-hidden rounded-lg bg-[#060d1f]">
+          <img
+            src="/brand/logo-720.jpg"
+            alt="PitikaConsole"
+            width={720}
+            height={480}
+            className="mx-auto block h-auto w-full max-w-xs"
+          />
         </div>
         <h1 className="mb-4 text-lg font-semibold">{title}</h1>
         {children}

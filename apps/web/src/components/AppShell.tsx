@@ -43,7 +43,7 @@ export function AppShell() {
         >
           Devices
         </button>
-        <img src="/icon.svg" alt="" className="h-6 w-6" />
+        <img src="/brand/mark-64.png" alt="" className="h-6 w-6 rounded-sm" />
         <span className="font-semibold">PitikaConsole</span>
         <div className="ml-auto flex items-center gap-1">
           <ThemeToggle />

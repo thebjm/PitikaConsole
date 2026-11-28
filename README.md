@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/logo.svg" alt="PitikaConsole logo" width="600"></p>
+
 # PitikaConsole
 
 A self-hosted, local-first remote access hub. One browser tab keeps an inventory of your servers,
@@ -181,3 +183,12 @@ PitikaConsole is a tool for administering **your own** infrastructure, or infras
 **explicit permission** to manage. Do not use it to access, scan or control systems without
 authorization. Discovery scans, remote sessions and service actions are logged to the audit log
 so you can review what was done and by whom.
+
+## Logo
+
+The PitikaConsole logo (a steaming bowl of pitika guarding a console, with RDP, VNC, SSH and more
+around it) was designed by the project owner. The original 1536×1024 artwork is kept unchanged in
+[`docs/assets/brand/PitikaConsole_Neon_Gateway_Logo.svg`](docs/assets/brand/PitikaConsole_Neon_Gateway_Logo.svg)
+(the lossless PNG wrapped in an SVG, because the repository sync only carries text files). The app
+icons are crops of it, stored as base64 in `apps/web/brand/` and written out as real image files by
+the web build (`/favicon.ico`, `/brand/*`).
