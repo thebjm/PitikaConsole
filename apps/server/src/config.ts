@@ -83,6 +83,33 @@ const EnvSchema = z.object({
     .min(1)
     .max(100 * 1024)
     .default(2048),
+  PITIKA_GUACD_HOST: z.string().trim().min(1).max(253).default("127.0.0.1"),
+  PITIKA_GUACD_PORT: z.coerce.number().int().min(1).max(65535).default(4822),
+  PITIKA_GUACD_CONNECT_TIMEOUT_SECONDS: z.coerce.number().int().min(2).max(300).default(15),
+  PITIKA_GUAC_MAX_SESSIONS_PER_USER: z.coerce.number().int().min(1).max(100).default(5),
+  /** Folder inside the guacd container for per-session RDP drives; empty turns drives off. */
+  PITIKA_GUACD_DRIVE_ROOT: z
+    .string()
+    .trim()
+    .default("/tmp")
+    .refine(
+      (value) =>
+        value === "" ||
+        (value.startsWith("/") && !value.split("/").some((part) => part === ".." || part === ".")),
+      { error: "PITIKA_GUACD_DRIVE_ROOT must be an absolute path without '.' or '..'" },
+    ),
+  /** The same folder as seen by this server (shared volume), so drives are removed afterwards. */
+  PITIKA_GUACD_DRIVE_LOCAL_DIR: optionalString,
+  PITIKA_GUAC_MAX_UPLOAD_MB: z.coerce
+    .number()
+    .min(1)
+    .max(100 * 1024)
+    .default(200),
+  PITIKA_GUAC_MAX_DOWNLOAD_MB: z.coerce
+    .number()
+    .min(1)
+    .max(100 * 1024)
+    .default(2048),
 });
 
 export interface ServerConfig {
@@ -117,6 +144,17 @@ export interface ServerConfig {
   sshHostKeyPromptMs: number;
   sftpMaxUploadBytes: number;
   sftpMaxDownloadBytes: number;
+  /** guacd (Apache Guacamole proxy daemon) for RDP, VNC and Telnet. */
+  guacdHost: string;
+  guacdPort: number;
+  guacdConnectTimeoutMs: number;
+  guacMaxSessionsPerUser: number;
+  /** guacd-side parent folder for RDP drive redirection; null turns drives off. */
+  guacdDriveRoot: string | null;
+  /** Server-side path of the same folder (shared volume) for cleanup; undefined = no cleanup. */
+  guacdDriveLocalDir: string | undefined;
+  guacMaxUploadBytes: number;
+  guacMaxDownloadBytes: number;
 }
 
 export class ConfigError extends Error {
@@ -182,5 +220,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     sshHostKeyPromptMs: parsed.PITIKA_SSH_HOSTKEY_PROMPT_SECONDS * 1000,
     sftpMaxUploadBytes: Math.round(parsed.PITIKA_SFTP_MAX_UPLOAD_MB * 1024 * 1024),
     sftpMaxDownloadBytes: Math.round(parsed.PITIKA_SFTP_MAX_DOWNLOAD_MB * 1024 * 1024),
+    guacdHost: parsed.PITIKA_GUACD_HOST,
+    guacdPort: parsed.PITIKA_GUACD_PORT,
+    guacdConnectTimeoutMs: parsed.PITIKA_GUACD_CONNECT_TIMEOUT_SECONDS * 1000,
+    guacMaxSessionsPerUser: parsed.PITIKA_GUAC_MAX_SESSIONS_PER_USER,
+    guacdDriveRoot: parsed.PITIKA_GUACD_DRIVE_ROOT === "" ? null : parsed.PITIKA_GUACD_DRIVE_ROOT,
+    guacdDriveLocalDir: parsed.PITIKA_GUACD_DRIVE_LOCAL_DIR,
+    guacMaxUploadBytes: Math.round(parsed.PITIKA_GUAC_MAX_UPLOAD_MB * 1024 * 1024),
+    guacMaxDownloadBytes: Math.round(parsed.PITIKA_GUAC_MAX_DOWNLOAD_MB * 1024 * 1024),
   };
 }

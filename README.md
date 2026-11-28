@@ -32,7 +32,13 @@ with a clear mismatch error; jump host (ProxyJump); SFTP browser (upload, downlo
 rename, delete) with size limits; sessions and host keys page; everything audited. Details:
 [docs/PHASE_2.md](docs/PHASE_2.md).
 
-RDP, VNC and Telnet arrive in Phase 3. Phase 0 still applies:
+**Phase 3: RDP, VNC and Telnet.** Remote desktop and Telnet sub-tabs through guacd
+(guacamole-common-js in the browser, the server does the guacd handshake with vault
+credentials): scaling and RDP auto-resize, special keys bar and touch keyboard, text clipboard
+both ways, RDP drive file transfer with limits, reconnect, per-protocol options in the device
+form. Details: [docs/PHASE_3.md](docs/PHASE_3.md).
+
+Phase 0 still applies:
 single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 [docs/PHASE_1.md](docs/PHASE_1.md).
 
@@ -40,8 +46,8 @@ single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 | ----- | ----------------------------------------------------------------- | ----------- |
 | 0     | Scaffold, shell, Compose, CI                                      | done        |
 | 1     | Auth (Argon2id, TOTP, roles), inventory (SQLite/Drizzle), vault   | done        |
-| 2     | SSH tabs (xterm.js ↔ ssh2), key auth, jump host, SFTP             | done (PR)   |
-| 3     | guacd: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | next        |
+| 2     | SSH tabs (xterm.js ↔ ssh2), key auth, jump host, SFTP             | done        |
+| 3     | guacd: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | done (PR)   |
 | 4     | Web tabs through the built-in reverse proxy                       | planned     |
 | 5     | Services: systemd, Windows services, Docker, audit log viewer     | planned     |
 | 6     | Discovery, importers, command palette, recordings, PWA polish     | planned     |
@@ -135,28 +141,29 @@ export them. Defaults keep everything on loopback.
 
 ## Configuration
 
-| Variable                             | Default     | Meaning                                                          |
-| ------------------------------------ | ----------- | ---------------------------------------------------------------- |
-| `PITIKA_HOST`                        | `127.0.0.1` | Server bind address                                              |
-| `PITIKA_PORT`                        | `8080`      | Server port                                                      |
-| `PITIKA_ALLOW_NON_LOOPBACK`          | `false`     | Required to bind anything other than loopback                    |
-| `PITIKA_LOG_LEVEL`                   | `info`      | `fatal`…`trace`, `silent`                                        |
-| `PITIKA_ALLOWED_ORIGINS`             | (empty)     | Extra origins allowed to open WebSockets, comma-separated        |
-| `PITIKA_TRUST_PROXY`                 | `false`     | Trust `X-Forwarded-*` (set by Compose because Caddy is in front) |
-| `PITIKA_WEB_DIST_DIR`                | (empty)     | Built web app to serve; empty = API only                         |
-| `PITIKA_DATA_DIR`                    | `./data`    | SQLite database and `auth.key` (relative to the server's folder) |
-| `PITIKA_COOKIE_SECURE`               | `auto`      | `auto` = Secure cookies when `NODE_ENV=production`; `true/false` |
-| `PITIKA_SESSION_TTL_HOURS`           | `12`        | Absolute session lifetime                                        |
-| `PITIKA_SESSION_IDLE_MINUTES`        | `120`       | Sign out after this long without requests                        |
-| `PITIKA_VAULT_IDLE_MINUTES`          | `15`        | Lock the vault after this long unused; `0` = never               |
-| `PITIKA_REQUIRE_MFA_FOR_ALL`         | `false`     | Require 2FA for every user (forced on for non-loopback binds)    |
-| `PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE` | `10`        | Per-IP limit on setup/login/2FA/unlock requests                  |
-| `PITIKA_STATUS_INTERVAL_SECONDS`     | `30`        | Device reachability check interval; `0` = off                    |
-| `PITIKA_STATUS_TIMEOUT_MS`           | `3000`      | TCP connect timeout for the reachability check                   |
-| `PITIKA_DATABASE_URL`                | (empty)     | Reserved for PostgreSQL (planned); setting it is rejected today  |
-| `PITIKA_HTTPS_PORT`                  | `8443`      | Compose: host port for Caddy                                     |
-| `PITIKA_BIND_ADDRESS`                | `127.0.0.1` | Compose: host interface for Caddy                                |
-| `PITIKA_SITE_ADDRESS`                | `localhost` | Compose: hostname Caddy serves                                   |
+| Variable                             | Default              | Meaning                                                            |
+| ------------------------------------ | -------------------- | ------------------------------------------------------------------ |
+| `PITIKA_HOST`                        | `127.0.0.1`          | Server bind address                                                |
+| `PITIKA_PORT`                        | `8080`               | Server port                                                        |
+| `PITIKA_ALLOW_NON_LOOPBACK`          | `false`              | Required to bind anything other than loopback                      |
+| `PITIKA_LOG_LEVEL`                   | `info`               | `fatal`…`trace`, `silent`                                          |
+| `PITIKA_ALLOWED_ORIGINS`             | (empty)              | Extra origins allowed to open WebSockets, comma-separated          |
+| `PITIKA_TRUST_PROXY`                 | `false`              | Trust `X-Forwarded-*` (set by Compose because Caddy is in front)   |
+| `PITIKA_WEB_DIST_DIR`                | (empty)              | Built web app to serve; empty = API only                           |
+| `PITIKA_DATA_DIR`                    | `./data`             | SQLite database and `auth.key` (relative to the server's folder)   |
+| `PITIKA_COOKIE_SECURE`               | `auto`               | `auto` = Secure cookies when `NODE_ENV=production`; `true/false`   |
+| `PITIKA_SESSION_TTL_HOURS`           | `12`                 | Absolute session lifetime                                          |
+| `PITIKA_SESSION_IDLE_MINUTES`        | `120`                | Sign out after this long without requests                          |
+| `PITIKA_VAULT_IDLE_MINUTES`          | `15`                 | Lock the vault after this long unused; `0` = never                 |
+| `PITIKA_REQUIRE_MFA_FOR_ALL`         | `false`              | Require 2FA for every user (forced on for non-loopback binds)      |
+| `PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE` | `10`                 | Per-IP limit on setup/login/2FA/unlock requests                    |
+| `PITIKA_STATUS_INTERVAL_SECONDS`     | `30`                 | Device reachability check interval; `0` = off                      |
+| `PITIKA_STATUS_TIMEOUT_MS`           | `3000`               | TCP connect timeout for the reachability check                     |
+| `PITIKA_DATABASE_URL`                | (empty)              | Reserved for PostgreSQL (planned); setting it is rejected today    |
+| `PITIKA_GUACD_HOST` / `_PORT`        | `127.0.0.1` / `4822` | guacd address (Compose: `guacd`); see docs/PHASE_3.md for the rest |
+| `PITIKA_HTTPS_PORT`                  | `8443`               | Compose: host port for Caddy                                       |
+| `PITIKA_BIND_ADDRESS`                | `127.0.0.1`          | Compose: host interface for Caddy                                  |
+| `PITIKA_SITE_ADDRESS`                | `localhost`          | Compose: hostname Caddy serves                                     |
 
 ## Documentation
 

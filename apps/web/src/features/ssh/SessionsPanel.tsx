@@ -67,6 +67,9 @@ export function SessionsPanel() {
               {sessions.data.map((s) => (
                 <tr key={s.id} className="border-t border-slate-100 dark:border-slate-800">
                   <td className="py-1">
+                    <span className="mr-1 rounded bg-slate-100 px-1 text-[10px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      {s.protocol}
+                    </span>
                     {s.deviceName}{" "}
                     <span className="text-slate-500">
                       ({s.host}:{s.port}

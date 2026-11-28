@@ -28,6 +28,8 @@ export const API_ROUTES = {
   export: `${API_PREFIX}/export`,
   sessions: `${API_PREFIX}/sessions`,
   sshTunnel: `${API_PREFIX}/tunnels/ssh`,
+  guacTunnel: `${API_PREFIX}/tunnels/guac`,
+  guacInfo: `${API_PREFIX}/guac/info`,
   sftp: `${API_PREFIX}/sftp`,
   hostKeys: `${API_PREFIX}/host-keys`,
 } as const;

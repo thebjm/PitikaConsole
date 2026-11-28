@@ -11,6 +11,7 @@ import { SecurityPanel } from "../auth/SecurityPanel";
 import { CredentialsPanel } from "../inventory/CredentialsPanel";
 import { DevicePanel } from "../inventory/DevicePanel";
 import { DevicesPanel } from "../inventory/DevicesPanel";
+import { RemotePanel } from "../remote/RemotePanel";
 import { SessionsPanel } from "../ssh/SessionsPanel";
 import { SftpPanel } from "../ssh/SftpPanel";
 import { TerminalPanel } from "../ssh/TerminalPanel";
@@ -26,6 +27,7 @@ const components: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
   audit: AuditPanel,
   security: SecurityPanel,
   terminal: TerminalPanel,
+  remote: RemotePanel,
   sftp: SftpPanel,
   sessions: SessionsPanel,
 };

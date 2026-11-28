@@ -8,9 +8,9 @@ SFTP (Phase 2).
 | Control channel  | native `WebSocket`                                | `/api/v1/ws` (`@fastify/websocket`)                                                    | server          | **0** |
 | SSH              | xterm.js + fit, search, web-links                 | `/api/v1/tunnels/ssh` ↔ `ssh2` shell channel                                           | server (`ssh2`) | **2** |
 | SFTP             | file browser panel                                | SFTP subsystem on the same SSH connection; uploads/downloads stream through the server | server (`ssh2`) | **2** |
-| RDP              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `rdp`                                                   | guacd           | 3     |
-| VNC              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `vnc`                                                   | guacd           | 3     |
-| Telnet           | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `telnet`                                                | guacd           | 3     |
+| RDP              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `rdp`                                                   | guacd           | **3** |
+| VNC              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `vnc`                                                   | guacd           | **3** |
+| Telnet           | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `telnet`                                                | guacd           | **3** |
 | Web UI           | `<iframe>` with address bar, back/forward, reload | `/proxy/<connectionId>/…` reverse proxy                                                | server          | 4     |
 | systemd          | Services panel                                    | `systemctl` / `journalctl -f` over SSH                                                 | server (`ssh2`) | 5     |
 | Windows services | Services panel                                    | PowerShell over SSH (preferred); WinRM helper if needed                                | server          | 5     |
@@ -85,3 +85,36 @@ before the shell is ready, 403 `remote_permission_denied`, 400 for control chara
 Guacamole Java web application is not used. From Phase 3 the server opens the TCP connection to
 guacd, performs the `select` / `args` / `connect` handshake with parameters it builds from the
 inventory and vault, and then relays instructions between guacd and the browser.
+
+### Guacamole tunnel (Phase 3)
+
+1. `POST /api/v1/sessions { connectionId }` (RDP/VNC/Telnet connection) → `{ session, token }`.
+2. `WS /api/v1/tunnels/guac?token=…&width=&height=&dpi=&timezone=`, subprotocol `guacamole`.
+   Token reuse/expiry → 401 before the upgrade, foreign Origin → 403.
+3. Server → guacd: `select`, (guacd `args`), `size`, `audio`, `video`, `image`, `timezone`
+   (protocol 1.1+), `name` (1.3+), `connect`; guacd answers `ready`.
+4. The server sends the browser the internal `0.,36.<session uuid>;` instruction (tunnel UUID)
+   and then relays Guacamole instructions unchanged in both directions (text frames, whole
+   instructions only). The browser's `0.,4.ping,…` keep-alives are answered by the server.
+5. Close: an `error` instruction (`message`, `status`) when there is a reason, then WebSocket
+   close code 1000 with the numeric Guacamole status as the reason. Common statuses: `0x0208`
+   guacd unreachable, `0x0202` timeout, `0x0301` vault locked / sign-in failed, `0x0300` invalid
+   connection settings, `0x020B` session ended (sign-out, admin, idle), `0x030D` transfer over
+   the limit.
+
+Option → guacd parameter mapping:
+
+| Option (connection)                                                                       | RDP                                                                                          | VNC                   | Telnet                                                                                         |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------- |
+| host / port                                                                               | `hostname` / `port`                                                                          | same                  | same                                                                                           |
+| credential username / password                                                            | `username` / `password`                                                                      | same                  | same (typed at the matching prompts)                                                           |
+| `domain`                                                                                  | `domain`                                                                                     |                       |                                                                                                |
+| `security`, `ignoreCert`                                                                  | `security`, `ignore-cert`                                                                    |                       |                                                                                                |
+| `width`/`height` (else tab size)                                                          | `width`/`height`, `resize-method=display-update` when unset                                  |                       |                                                                                                |
+| `colorDepth`                                                                              | `color-depth`                                                                                | `color-depth`         |                                                                                                |
+| `clipboard: false`                                                                        | `disable-copy`/`disable-paste`                                                               | same                  | same                                                                                           |
+| `driveRedirection`                                                                        | `enable-drive`, `drive-name=PitikaConsole`, `drive-path` (server-built), `create-drive-path` |                       |                                                                                                |
+| `keyboardLayout`                                                                          | `server-layout`                                                                              |                       |                                                                                                |
+| `audio: false` / `console`                                                                | `disable-audio` / `console`                                                                  |                       |                                                                                                |
+| `readOnly`, `cursor`                                                                      |                                                                                              | `read-only`, `cursor` |                                                                                                |
+| `terminalType`, `fontSize`, `colorScheme`, `scrollback`, `usernameRegex`, `passwordRegex` |                                                                                              |                       | `terminal-type`, `font-size`, `color-scheme`, `scrollback`, `username-regex`, `password-regex` |

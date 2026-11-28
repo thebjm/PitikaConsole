@@ -32,6 +32,14 @@ services:
       PITIKA_DATA_DIR: /app/data
       PITIKA_VAULT_IDLE_MINUTES: ${PITIKA_VAULT_IDLE_MINUTES:-15}
       PITIKA_STATUS_INTERVAL_SECONDS: ${PITIKA_STATUS_INTERVAL_SECONDS:-30}
+      # RDP/VNC/Telnet: the server talks to guacd by its service name on the backend network.
+      PITIKA_GUACD_HOST: guacd
+      PITIKA_GUACD_PORT: "4822"
+      # Per-session RDP drives live in guacd's own /tmp (a size-capped tmpfs below), so they are
+      # private to guacd and wiped when it restarts. Set to "" to turn drive redirection off.
+      PITIKA_GUACD_DRIVE_ROOT: ${PITIKA_GUACD_DRIVE_ROOT:-/tmp}
+      PITIKA_GUAC_MAX_UPLOAD_MB: ${PITIKA_GUAC_MAX_UPLOAD_MB:-200}
+      PITIKA_GUAC_MAX_DOWNLOAD_MB: ${PITIKA_GUAC_MAX_DOWNLOAD_MB:-2048}
     expose:
       - "8080"
     networks:
@@ -70,6 +78,9 @@ services:
       - "4822"
     networks:
       - backend
+    # RDP drive folders (/tmp/pitika-<session>) stay in memory, capped, and vanish on restart.
+    tmpfs:
+      - /tmp:size=${PITIKA_GUACD_DRIVE_TMPFS_SIZE:-1g},mode=1777
     security_opt:
       - no-new-privileges:true
 

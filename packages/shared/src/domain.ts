@@ -262,6 +262,59 @@ export const JumpHostSchema = z.union([
 ]);
 export type JumpHost = z.infer<typeof JumpHostSchema>;
 
+/** Keyboard layouts guacd 1.6 ships for RDP (`server-layout`). */
+export const RDP_KEYBOARD_LAYOUTS = [
+  "en-us-qwerty",
+  "en-gb-qwerty",
+  "cs-cz-qwertz",
+  "da-dk-qwerty",
+  "de-ch-qwertz",
+  "de-de-qwertz",
+  "es-es-qwerty",
+  "es-latam-qwerty",
+  "fr-be-azerty",
+  "fr-ca-qwerty",
+  "fr-ch-qwertz",
+  "fr-fr-azerty",
+  "hu-hu-qwertz",
+  "it-it-qwerty",
+  "ja-jp-qwerty",
+  "no-no-qwerty",
+  "pl-pl-qwerty",
+  "pt-br-qwerty",
+  "pt-pt-qwerty",
+  "ro-ro-qwerty",
+  "sv-se-qwerty",
+  "tr-tr-qwerty",
+  "failsafe",
+] as const;
+export type RdpKeyboardLayout = (typeof RDP_KEYBOARD_LAYOUTS)[number];
+
+/** Terminal colour schemes guacd understands for Telnet. */
+export const TERMINAL_COLOR_SCHEMES = [
+  "gray-black",
+  "black-white",
+  "green-black",
+  "white-black",
+] as const;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** A POSIX regular expression passed to guacd (printable text only). */
+const GuacRegexSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((value) => !hasControlChar(value), {
+    error: "Control characters are not allowed",
+  });
+
 const HttpUrlSchema = z
   .url({ protocol: /^https?$/, error: "Enter an http:// or https:// URL" })
   .max(2048);
@@ -279,23 +332,41 @@ export const ConnectionOptionsSchemas = {
   rdp: z.strictObject({
     domain: z.string().trim().max(128).optional(),
     security: z.enum(["any", "nla", "tls", "rdp"]).default("any"),
+    /** Accept the RDP server's TLS certificate without checking it (self-signed Windows certs). */
     ignoreCert: z.boolean().default(false),
+    /** Fixed desktop size. Leave both unset to follow the tab size (resized live). */
     width: z.number().int().min(320).max(7680).optional(),
     height: z.number().int().min(200).max(4320).optional(),
     colorDepth: ColorDepthSchema.default(24),
     clipboard: z.boolean().default(true),
+    /** Redirect a per-session drive for file transfer (upload into it, download from it). */
     driveRedirection: z.boolean().default(false),
+    /** Server-side keyboard layout guacd should assume, e.g. "de-de-qwertz". */
+    keyboardLayout: z.enum(RDP_KEYBOARD_LAYOUTS).optional(),
+    /** Play the remote computer's sound in the browser. */
+    audio: z.boolean().default(true),
+    /** Connect to the administrative console session (mstsc /admin). */
+    console: z.boolean().default(false),
   }),
   vnc: z.strictObject({
     colorDepth: ColorDepthSchema.default(24),
     clipboard: z.boolean().default(true),
     readOnly: z.boolean().default(false),
+    /** "local" draws the mouse pointer in the browser (smoother); "remote" lets the server draw it. */
+    cursor: z.enum(["local", "remote"]).default("local"),
   }),
   telnet: z.strictObject({
     terminalType: z
       .string()
       .regex(/^[a-z0-9-]{1,32}$/)
       .default("xterm"),
+    /** Regular expressions guacd uses to spot the login and password prompts (its defaults are fine). */
+    usernameRegex: GuacRegexSchema.optional(),
+    passwordRegex: GuacRegexSchema.optional(),
+    fontSize: z.number().int().min(6).max(48).default(12),
+    colorScheme: z.enum(TERMINAL_COLOR_SCHEMES).default("gray-black"),
+    scrollback: z.number().int().min(0).max(10_000).default(1000),
+    clipboard: z.boolean().default(true),
   }),
   web: z.strictObject({
     url: HttpUrlSchema,

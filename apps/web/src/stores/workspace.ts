@@ -11,6 +11,7 @@ export type PanelKind =
   | "audit"
   | "security"
   | "terminal"
+  | "remote"
   | "sftp"
   | "sessions";
 

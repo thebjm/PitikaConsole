@@ -105,4 +105,23 @@ describe("isLoopbackHost", () => {
     expect(isLoopbackHost("0.0.0.0")).toBe(false);
     expect(isLoopbackHost("10.0.0.1")).toBe(false);
   });
+
+  it("configures guacd with loopback defaults and a validated drive root", () => {
+    expect(loadConfig({})).toMatchObject({
+      guacdHost: "127.0.0.1",
+      guacdPort: 4822,
+      guacdConnectTimeoutMs: 15_000,
+      guacMaxSessionsPerUser: 5,
+      guacdDriveRoot: "/tmp",
+      guacdDriveLocalDir: undefined,
+      guacMaxUploadBytes: 200 * 1024 * 1024,
+    });
+    expect(loadConfig({ PITIKA_GUACD_HOST: "guacd", PITIKA_GUACD_DRIVE_ROOT: "" })).toMatchObject({
+      guacdHost: "guacd",
+      guacdDriveRoot: null,
+    });
+    expect(() => loadConfig({ PITIKA_GUACD_DRIVE_ROOT: "relative/dir" })).toThrow(ConfigError);
+    expect(() => loadConfig({ PITIKA_GUACD_DRIVE_ROOT: "/tmp/../etc" })).toThrow(ConfigError);
+    expect(() => loadConfig({ PITIKA_GUACD_PORT: "0" })).toThrow(ConfigError);
+  });
 });

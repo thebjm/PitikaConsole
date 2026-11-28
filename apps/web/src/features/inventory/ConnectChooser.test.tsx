@@ -109,14 +109,50 @@ describe("Connect chooser", () => {
     ]);
     expect(await within(menu).findAllByText(/admin \(nmsadmin\)/)).toHaveLength(2);
     expect(items[0]).not.toHaveAttribute("aria-disabled", "true");
-    expect(items[1]).toHaveAttribute("aria-disabled", "true");
-    expect(items[1]).toHaveTextContent("Coming in Phase 3");
+    expect(items[1]).not.toHaveAttribute("aria-disabled", "true");
+    expect(items[1]).not.toHaveTextContent("Coming in Phase");
+    expect(items[2]).toHaveAttribute("aria-disabled", "true");
     expect(items[2]).toHaveTextContent("https://192.168.77.129/");
     expect(items[2]).toHaveTextContent("Coming in Phase 4");
     expect(items[0]).toHaveFocus();
 
-    await userEvent.click(items[1] as HTMLElement);
+    await userEvent.click(items[2] as HTMLElement);
     expect(openPanel).not.toHaveBeenCalled();
+  });
+
+  it("opens an RDP remote tab from the RDP entry", async () => {
+    renderSidebar([device(FULL)]);
+    const menu = await openChooser();
+    await userEvent.click(within(menu).getAllByRole("menuitem")[1] as HTMLElement);
+    expect(openPanel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        component: "remote",
+        title: "RDP: nmsserver",
+        params: expect.objectContaining({
+          connectionId: FULL[1]?.id,
+          protocol: "rdp",
+        }) as unknown,
+      }),
+    );
+  });
+
+  it("enables VNC and Telnet without a saved credential, but not SSH", async () => {
+    renderSidebar([
+      device([
+        conn("1", "ssh", 22, { credentialId: null }),
+        conn("2", "vnc", 5900, { credentialId: null }),
+        conn("4", "telnet", 23, { credentialId: null }),
+      ]),
+    ]);
+    const menu = await openChooser();
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items[0]).toHaveAttribute("aria-disabled", "true");
+    expect(items[1]).not.toHaveAttribute("aria-disabled", "true");
+    expect(items[2]).not.toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(items[2] as HTMLElement);
+    expect(openPanel).toHaveBeenCalledWith(
+      expect.objectContaining({ component: "remote", title: "Telnet: nmsserver" }),
+    );
   });
 
   it("opens an SSH terminal tab from the SSH entry", async () => {

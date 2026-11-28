@@ -1,7 +1,13 @@
 import { useEffect, useRef } from "react";
 import type { KeyboardEvent } from "react";
 import type { Credential, Device } from "@pitikaconsole/shared";
-import { PROTOCOL_LABELS, PROTOCOL_PHASE, isProtocolAvailable, webUrl } from "../../lib/connect";
+import {
+  PROTOCOL_LABELS,
+  PROTOCOL_PHASE,
+  isProtocolAvailable,
+  needsCredential,
+  webUrl,
+} from "../../lib/connect";
 
 type Connection = Device["connections"][number];
 
@@ -33,7 +39,7 @@ function entryFor(connection: Connection, canConnect: boolean): Entry {
     disabledReason = `Coming in Phase ${String(PROTOCOL_PHASE[connection.protocol])}`;
   } else if (!canConnect) {
     disabledReason = "Viewers can't open sessions";
-  } else if (connection.credentialId === null) {
+  } else if (connection.credentialId === null && needsCredential(connection.protocol)) {
     disabledReason = "No credential: pick one in Edit device";
   }
   return { connection, disabledReason };

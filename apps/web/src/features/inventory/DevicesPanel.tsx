@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Device, DeviceStatusValue, Group, OsType, Protocol } from "@pitikaconsole/shared";
 import { apiClient, queryKeys } from "../../lib/api";
 import { groupPaths } from "../../lib/inventory";
-import { PROTOCOL_LABELS, editPanelRequest, sshPanelRequest, webUrl } from "../../lib/connect";
+import { PROTOCOL_LABELS, editPanelRequest, connectPanelRequest, webUrl } from "../../lib/connect";
 import { useHasRole } from "../../lib/session";
 import { useDeviceStatusStore } from "../../stores/deviceStatus";
 import { useWorkspaceStore } from "../../stores/workspace";
@@ -400,7 +400,8 @@ function DeviceRowActions({
             credentials={credentials.data}
             onConnect={(connection) => {
               setChoosing(false);
-              if (connection.protocol === "ssh") openPanel(sshPanelRequest(device, connection));
+              const request = connectPanelRequest(device, connection);
+              if (request) openPanel(request);
             }}
             onEdit={() => {
               setChoosing(false);

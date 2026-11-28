@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Credential, Device, Group } from "@pitikaconsole/shared";
 import { DeviceForm } from "./DeviceForm";
+import { patchOptionsText } from "./protocolOptions";
 
 const groups: Group[] = [
   {
@@ -211,5 +212,60 @@ describe("DeviceForm", () => {
     expect(screen.getByLabelText(/Advanced options/)).toHaveValue(
       JSON.stringify({ keepaliveSeconds: 30 }, null, 2),
     );
+  });
+
+  it("edits RDP options with fields, warns about ignoring the certificate, and saves them", async () => {
+    const onSubmit = vi.fn();
+    render(<DeviceForm groups={[]} credentials={[]} onSubmit={onSubmit} />);
+    await userEvent.type(screen.getByLabelText("Name"), "win11");
+    await userEvent.type(screen.getByLabelText("Host"), "192.168.77.50");
+    const row = screen.getByTestId("connection-row");
+    await userEvent.selectOptions(within(row).getByLabelText("Protocol 1"), "rdp");
+    await userEvent.type(within(row).getByLabelText("Domain"), "CORP");
+    await userEvent.selectOptions(within(row).getByLabelText("Security"), "nla");
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    await userEvent.click(within(row).getByLabelText(/Ignore the server certificate/));
+    expect(screen.getByRole("note")).toHaveTextContent("certificate checks are off");
+    await userEvent.click(within(row).getByLabelText(/File transfer drive/));
+    await userEvent.click(screen.getByRole("button", { name: "Create device" }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connections: [
+          {
+            protocol: "rdp",
+            credentialId: null,
+            options: { domain: "CORP", security: "nla", ignoreCert: true, driveRedirection: true },
+          },
+        ],
+      }),
+    );
+  });
+
+  it("shows VNC and Telnet option fields", async () => {
+    const onSubmit = vi.fn();
+    render(<DeviceForm groups={[]} credentials={[]} onSubmit={onSubmit} />);
+    await userEvent.type(screen.getByLabelText("Name"), "switch");
+    await userEvent.type(screen.getByLabelText("Host"), "10.0.0.2");
+    const row = screen.getByTestId("connection-row");
+    await userEvent.selectOptions(within(row).getByLabelText("Protocol 1"), "vnc");
+    expect(within(row).getByLabelText(/View only/)).not.toBeChecked();
+    await userEvent.selectOptions(within(row).getByLabelText("Protocol 1"), "telnet");
+    await userEvent.type(within(row).getByLabelText("Font size"), "14");
+    await userEvent.click(screen.getByRole("button", { name: "Create device" }));
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        connections: [{ protocol: "telnet", credentialId: null, options: { fontSize: 14 } }],
+      }),
+    );
+  });
+
+  it("patches option JSON without losing other keys", () => {
+    expect(patchOptionsText("", "domain", "CORP")).toBe(
+      JSON.stringify({ domain: "CORP" }, null, 2),
+    );
+    expect(patchOptionsText('{"a":1,"domain":"X"}', "domain", undefined)).toBe(
+      JSON.stringify({ a: 1 }, null, 2),
+    );
+    expect(patchOptionsText('{"domain":"X"}', "domain", undefined)).toBe("");
   });
 });
