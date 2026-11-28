@@ -24,7 +24,7 @@ coverage/
 
 # Vault data, session recordings, runtime data
 data/
-vault/
+/vault/
 *.vault
 recordings/
 deploy/data/
