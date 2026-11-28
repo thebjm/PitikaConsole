@@ -1,0 +1,156 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { IDockviewPanelProps } from "dockview-react";
+import type { Device } from "@pitikaconsole/shared";
+import { apiClient, queryKeys } from "../../lib/api";
+import { useHasRole } from "../../lib/session";
+import { useWorkspaceStore } from "../../stores/workspace";
+import { useDeviceStatusStore } from "../../stores/deviceStatus";
+import { DeviceForm } from "./DeviceForm";
+import type { ConnectionResult, DeviceFormResult } from "./DeviceForm";
+
+export interface DevicePanelParams {
+  deviceId?: string;
+}
+
+const toInput = (c: ConnectionResult) => ({
+  protocol: c.protocol,
+  ...(c.port !== undefined ? { port: c.port } : {}),
+  credentialId: c.credentialId,
+  options: c.options,
+});
+
+/** Apply the form's connection list to an existing device: delete, update, then create. */
+async function syncConnections(device: Device, wanted: ConnectionResult[]): Promise<void> {
+  const keep = new Set(wanted.flatMap((c) => (c.id ? [c.id] : [])));
+  for (const existing of device.connections) {
+    if (!keep.has(existing.id)) await apiClient.deleteConnection(existing.id);
+  }
+  for (const connection of wanted) {
+    if (connection.id) {
+      const before = device.connections.find((c) => c.id === connection.id);
+      const changed =
+        before === undefined ||
+        before.protocol !== connection.protocol ||
+        (connection.port !== undefined && before.port !== connection.port) ||
+        before.credentialId !== connection.credentialId ||
+        JSON.stringify(before.options) !== JSON.stringify(connection.options);
+      if (changed) await apiClient.updateConnection(connection.id, toInput(connection));
+    } else {
+      await apiClient.createConnection(device.id, toInput(connection));
+    }
+  }
+}
+
+export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelParams>) {
+  const deviceId = params.deviceId;
+  const canEdit = useHasRole("operator");
+  const queryClient = useQueryClient();
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
+  const status = useDeviceStatusStore((s) => (deviceId ? s.byId[deviceId] : undefined));
+
+  const groups = useQuery({
+    queryKey: queryKeys.groups,
+    queryFn: ({ signal }) => apiClient.listGroups(signal),
+  });
+  const credentials = useQuery({
+    queryKey: queryKeys.credentials,
+    queryFn: ({ signal }) => apiClient.listCredentials(signal),
+    enabled: canEdit,
+  });
+  const device = useQuery({
+    queryKey: queryKeys.device(deviceId ?? "new"),
+    queryFn: ({ signal }) => apiClient.getDevice(deviceId ?? "", signal),
+    enabled: deviceId !== undefined,
+  });
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.allDevices });
+    if (deviceId) void queryClient.invalidateQueries({ queryKey: queryKeys.device(deviceId) });
+  };
+
+  const save = useMutation({
+    mutationFn: async (result: DeviceFormResult): Promise<Device> => {
+      if (!device.data) {
+        return apiClient.createDevice({
+          ...result.fields,
+          connections: result.connections.map(toInput),
+        });
+      }
+      await apiClient.updateDevice(device.data.id, result.fields);
+      await syncConnections(device.data, result.connections);
+      return apiClient.getDevice(device.data.id);
+    },
+    onSuccess: (saved) => {
+      invalidate();
+      queryClient.setQueryData(queryKeys.device(saved.id), saved);
+      if (!deviceId) {
+        // Swap the "New device" tab for the saved device.
+        api.close();
+        openPanel({
+          id: `device:${saved.id}`,
+          component: "device",
+          title: saved.name,
+          params: { deviceId: saved.id },
+        });
+      } else {
+        api.setTitle(saved.name);
+      }
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: () => apiClient.deleteDevice(deviceId ?? ""),
+    onSuccess: () => {
+      invalidate();
+      api.close();
+    },
+  });
+
+  const loading =
+    groups.isPending ||
+    (canEdit && credentials.isPending) ||
+    (deviceId !== undefined && device.isPending);
+  return (
+    <div className="h-full overflow-y-auto p-6 text-slate-800 dark:text-slate-200">
+      <h1 className="mb-1 text-lg font-semibold">{device.data?.name ?? "New device"}</h1>
+      {device.data ? (
+        <p className="mb-4 text-xs text-slate-500">
+          {device.data.host} · {status?.status ?? "unknown"}
+          {status?.latencyMs != null ? ` · ${String(Math.round(status.latencyMs))} ms` : ""}
+        </p>
+      ) : (
+        <p className="mb-4 text-xs text-slate-500">
+          Only add devices you own or are authorized to manage.
+        </p>
+      )}
+      {loading ? (
+        <p className="text-sm text-slate-500">Loading…</p>
+      ) : device.isError ? (
+        <p role="alert" className="text-sm text-rose-600">
+          This device no longer exists.
+        </p>
+      ) : (
+        <DeviceForm
+          key={device.data?.updatedAt ?? "new"}
+          {...(device.data ? { initial: device.data } : {})}
+          groups={groups.data ?? []}
+          credentials={credentials.data ?? []}
+          readOnly={!canEdit}
+          submitting={save.isPending}
+          error={save.error ?? remove.error}
+          onSubmit={(result) => {
+            save.mutate(result);
+          }}
+          {...(device.data && canEdit
+            ? {
+                onDelete: () => {
+                  if (window.confirm(`Delete ${device.data.name} and its connections?`))
+                    remove.mutate();
+                },
+              }
+            : {})}
+        />
+      )}
+    </div>
+  );
+}

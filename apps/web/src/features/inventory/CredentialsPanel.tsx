@@ -1,0 +1,281 @@
+import { useState } from "react";
+import type { SyntheticEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { SecretTypeSchema } from "@pitikaconsole/shared";
+import type { Credential, SecretType } from "@pitikaconsole/shared";
+import { Button, ErrorText, SelectField, TextArea, TextField } from "../../components/ui";
+import { apiClient, queryKeys } from "../../lib/api";
+
+const SECRET_LABEL: Record<SecretType, string> = {
+  password: "Password",
+  key: "Private key",
+  token: "Token",
+};
+
+/**
+ * Credential form. Secrets are write-only: the server never sends them back, so editing shows
+ * empty secret fields that replace the stored value only when filled in.
+ */
+function CredentialForm({
+  initial,
+  vaultLocked,
+  onDone,
+}: {
+  initial?: Credential;
+  vaultLocked: boolean;
+  onDone: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [label, setLabel] = useState(initial?.label ?? "");
+  const [username, setUsername] = useState(initial?.username ?? "");
+  const [secretType, setSecretType] = useState<SecretType>(initial?.secretType ?? "password");
+  const [secret, setSecret] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [removePassphrase, setRemovePassphrase] = useState(false);
+
+  const save = useMutation({
+    mutationFn: () => {
+      const user = username.trim() === "" ? null : username.trim();
+      if (!initial) {
+        return apiClient.createCredential({
+          label,
+          username: user,
+          secretType,
+          secret,
+          ...(secretType === "key" && passphrase !== "" ? { passphrase } : {}),
+        });
+      }
+      return apiClient.updateCredential(initial.id, {
+        label,
+        username: user,
+        secretType,
+        ...(secret !== "" ? { secret } : {}),
+        ...(secretType === "key" && passphrase !== "" ? { passphrase } : {}),
+        ...((removePassphrase || secretType !== "key") && initial.hasPassphrase
+          ? { passphrase: null }
+          : {}),
+      });
+    },
+    onSuccess: () => {
+      setSecret("");
+      setPassphrase("");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.credentials });
+      onDone();
+    },
+  });
+
+  const changingSecret = !initial || secret !== "" || passphrase !== "";
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault();
+    save.mutate();
+  };
+  const SecretInput = secretType === "key" ? TextArea : TextField;
+
+  return (
+    <form
+      onSubmit={submit}
+      className="space-y-3 rounded-lg border border-slate-200 p-4 dark:border-slate-800"
+      aria-label={initial ? `Edit ${initial.label}` : "New credential"}
+    >
+      <div className="grid gap-3 sm:grid-cols-3">
+        <TextField
+          label="Label"
+          value={label}
+          onChange={(e) => {
+            setLabel(e.target.value);
+          }}
+          required
+          placeholder="root@pve"
+        />
+        <TextField
+          label="Username"
+          value={username}
+          onChange={(e) => {
+            setUsername(e.target.value);
+          }}
+          autoComplete="off"
+        />
+        <SelectField
+          label="Type"
+          value={secretType}
+          onChange={(e) => {
+            setSecretType(SecretTypeSchema.parse(e.target.value));
+          }}
+        >
+          {SecretTypeSchema.options.map((type) => (
+            <option key={type} value={type}>
+              {SECRET_LABEL[type]}
+            </option>
+          ))}
+        </SelectField>
+      </div>
+      <SecretInput
+        label={
+          initial
+            ? `New ${SECRET_LABEL[secretType].toLowerCase()} (leave empty to keep the stored one)`
+            : SECRET_LABEL[secretType]
+        }
+        type={secretType === "key" ? undefined : "password"}
+        autoComplete="new-password"
+        value={secret}
+        onChange={(e) => {
+          setSecret(e.target.value);
+        }}
+        required={!initial}
+        disabled={vaultLocked}
+        className={secretType === "key" ? "font-mono" : ""}
+      />
+      {secretType === "key" ? (
+        <div className="space-y-2">
+          <TextField
+            label="Key passphrase (optional)"
+            type="password"
+            autoComplete="new-password"
+            value={passphrase}
+            onChange={(e) => {
+              setPassphrase(e.target.value);
+            }}
+            disabled={vaultLocked}
+          />
+          {initial?.hasPassphrase ? (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={removePassphrase}
+                onChange={(e) => {
+                  setRemovePassphrase(e.target.checked);
+                }}
+              />
+              Remove the stored passphrase
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+      {vaultLocked ? (
+        <p className="text-xs text-amber-700 dark:text-amber-400">
+          The vault is locked: secrets cannot be added or replaced until an admin unlocks it.
+        </p>
+      ) : null}
+      <ErrorText error={save.error} />
+      <div className="flex gap-2">
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={save.isPending || (vaultLocked && changingSecret)}
+        >
+          {save.isPending ? "Saving…" : initial ? "Save" : "Add credential"}
+        </Button>
+        <Button onClick={onDone}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
+export function CredentialsPanel() {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState<string | null>(null); // a credential id, "new", or null;
+  const credentials = useQuery({
+    queryKey: queryKeys.credentials,
+    queryFn: ({ signal }) => apiClient.listCredentials(signal),
+  });
+  const vault = useQuery({
+    queryKey: queryKeys.vault,
+    queryFn: ({ signal }) => apiClient.getVaultStatus(signal),
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => apiClient.deleteCredential(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.credentials });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.allDevices });
+    },
+  });
+  const vaultLocked = vault.data?.locked ?? true;
+
+  return (
+    <div className="h-full overflow-y-auto p-6 text-slate-800 dark:text-slate-200">
+      <div className="mb-4 flex items-center gap-3">
+        <h1 className="text-lg font-semibold">Credentials</h1>
+        <Button
+          variant="primary"
+          className="ml-auto"
+          onClick={() => {
+            setEditing("new");
+          }}
+          disabled={editing === "new"}
+        >
+          New credential
+        </Button>
+      </div>
+      <p className="mb-4 max-w-prose text-xs text-slate-500">
+        Secrets are encrypted in the vault and never sent back to the browser. Connections use them
+        on the server side.
+      </p>
+      {editing === "new" ? (
+        <div className="mb-4">
+          <CredentialForm
+            vaultLocked={vaultLocked}
+            onDone={() => {
+              setEditing(null);
+            }}
+          />
+        </div>
+      ) : null}
+      <ErrorText error={credentials.error ?? remove.error} />
+      {credentials.data?.length === 0 ? (
+        <p className="text-sm text-slate-500">No credentials yet.</p>
+      ) : null}
+      <ul className="space-y-2">
+        {credentials.data?.map((credential) =>
+          editing === credential.id ? (
+            <li key={credential.id}>
+              <CredentialForm
+                initial={credential}
+                vaultLocked={vaultLocked}
+                onDone={() => {
+                  setEditing(null);
+                }}
+              />
+            </li>
+          ) : (
+            <li
+              key={credential.id}
+              className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-800"
+            >
+              <span className="font-medium">{credential.label}</span>
+              <span className="text-slate-500">{credential.username ?? "no username"}</span>
+              <span className="rounded bg-slate-100 px-1.5 text-xs dark:bg-slate-800">
+                {SECRET_LABEL[credential.secretType]}
+              </span>
+              {credential.hasPassphrase ? (
+                <span className="text-xs text-slate-500">+ passphrase</span>
+              ) : null}
+              <span className="ml-auto flex gap-1">
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setEditing(credential.id);
+                  }}
+                >
+                  Edit
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Delete ${credential.label}? Connections using it will have no credential.`,
+                      )
+                    )
+                      remove.mutate(credential.id);
+                  }}
+                >
+                  Delete
+                </Button>
+              </span>
+            </li>
+          ),
+        )}
+      </ul>
+    </div>
+  );
+}

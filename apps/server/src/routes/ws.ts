@@ -1,54 +1,75 @@
-import type { FastifyPluginCallback, FastifyRequest } from "fastify";
+import type { FastifyPluginCallback } from "fastify";
 import { API_ROUTES, WS_MAX_MESSAGE_BYTES, parseWsClientMessage } from "@pitikaconsole/shared";
-import type { WsServerMessage } from "@pitikaconsole/shared";
+import type { WsServerMessage, WsTicketResponse } from "@pitikaconsole/shared";
+import type { AppContext } from "../context.js";
+import { authOf, isOriginAllowed, requireRole } from "../context.js";
+import { nowIso } from "../lib/ids.js";
 
-export interface WsRouteOptions {
-  /** Extra origins allowed besides the request's own host. */
-  allowedOrigins: string[];
+export { isOriginAllowed };
+
+declare module "fastify" {
+  interface FastifyRequest {
+    /** Set by the WebSocket handshake once a ticket has been consumed. */
+    wsBinding?: { sessionId: string; userId: string };
+  }
 }
 
 /**
- * A browser always sends Origin on a WebSocket handshake. Accept it only when it matches the
- * host the request was addressed to, or an explicitly configured origin. This blocks
- * cross-site WebSocket hijacking. Non-browser clients without Origin are accepted: this
- * control channel exposes nothing but ping/pong in Phase 0, and every tunnel added later
- * requires an authenticated single-use token on top of this check.
+ * Control channel. Opening it takes two steps:
+ * 1. POST /ws/ticket with the session cookie and CSRF header returns a single-use ticket (30 s).
+ * 2. GET /ws?ticket=… upgrades; the ticket is consumed, so a replayed URL fails.
+ * The handshake is also refused unless Origin matches the request host or an allowed origin,
+ * which blocks cross-site WebSocket hijacking.
  */
-export function isOriginAllowed(request: FastifyRequest, allowedOrigins: string[]): boolean {
-  const origin = request.headers.origin;
-  if (origin === undefined) return true;
-  let parsed: URL;
-  try {
-    parsed = new URL(origin);
-  } catch {
-    return false;
-  }
-  if (allowedOrigins.includes(parsed.origin)) return true;
-  const host = request.headers.host;
-  return host !== undefined && parsed.host === host;
-}
+export const wsRoute: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx }, done) => {
+  app.post(
+    API_ROUTES.wsTicket,
+    { preHandler: requireRole(ctx, "viewer") },
+    (request): WsTicketResponse => {
+      const auth = authOf(request);
+      const issued = ctx.tickets.issue(auth.session.id, auth.user.id);
+      return { ticket: issued.ticket, expiresAt: nowIso(issued.expiresAt) };
+    },
+  );
 
-export const wsRoute: FastifyPluginCallback<WsRouteOptions> = (app, options, done) => {
   app.get(
     API_ROUTES.ws,
     {
       websocket: true,
       preValidation: (request, reply, next) => {
-        if (!isOriginAllowed(request, options.allowedOrigins)) {
+        if (!isOriginAllowed(request, ctx.config.allowedOrigins)) {
           void reply
             .code(403)
             .send({ error: { code: "origin_not_allowed", message: "Origin not allowed" } });
           return;
         }
+        const query = request.query as Record<string, unknown>;
+        const raw = typeof query.ticket === "string" ? query.ticket : "";
+        const ticket = ctx.tickets.consume(raw);
+        if (ticket === null || !ctx.auth.isSessionActive(ticket.sessionId)) {
+          void reply.code(401).send({
+            error: { code: "invalid_ticket", message: "Missing, used or expired ticket" },
+          });
+          return;
+        }
+        request.wsBinding = { sessionId: ticket.sessionId, userId: ticket.userId };
         next();
       },
     },
-    (socket) => {
+    (socket, request) => {
+      const binding = request.wsBinding;
+      if (binding === undefined) {
+        socket.close(1011, "missing binding");
+        return;
+      }
       const send = (message: WsServerMessage): void => {
         socket.send(JSON.stringify(message));
       };
+      const detach = ctx.hub.add(socket, binding.sessionId, binding.userId);
+      socket.on("close", detach);
 
       send({ type: "hello", apiVersion: "v1", serverTime: new Date().toISOString() });
+      send({ type: "vault.state", locked: ctx.vault.isLocked() });
 
       socket.on("message", (data, isBinary) => {
         const size = Array.isArray(data)
@@ -69,7 +90,6 @@ export const wsRoute: FastifyPluginCallback<WsRouteOptions> = (app, options, don
           send({ type: "error", code: "invalid_message", message: "Invalid message" });
           return;
         }
-        // "ping" is the only client message in Phase 0; later phases extend the union here.
         send({ type: "pong", id: parsed.message.id, serverTime: new Date().toISOString() });
       });
     },

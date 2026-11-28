@@ -1,0 +1,537 @@
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
+import { ConnectionInputSchema, defaultPort, parseConnectionOptions } from "@pitikaconsole/shared";
+import type {
+  Connection,
+  Credential,
+  Device,
+  Group,
+  ParsedConnectionInput,
+  Protocol,
+  SecretType,
+  UpdateConnectionRequest,
+} from "@pitikaconsole/shared";
+import type { Db } from "../db/index.js";
+import { connections, credentials, devices, groups } from "../db/schema.js";
+import type { ConnectionRow, CredentialRow, DeviceRow, GroupRow } from "../db/schema.js";
+import { badRequest, conflict, notFound } from "../lib/errors.js";
+import { nowIso, uuidv7 } from "../lib/ids.js";
+import type { StatusTarget } from "../status/monitor.js";
+import type { Vault } from "../vault/vault.js";
+
+export interface DeviceFilter {
+  query?: string | undefined;
+  tag?: string | undefined;
+  group?: string | undefined;
+  favorite?: boolean | undefined;
+}
+
+export interface DeviceFields {
+  name: string;
+  host: string;
+  tags: string[];
+  groupId: string | null;
+  osType: DeviceRow["osType"];
+  notes: string | null;
+  favorite: boolean;
+}
+
+export interface CredentialInput {
+  label: string;
+  username: string | null;
+  secretType: SecretType;
+  secret: string;
+  passphrase?: string | undefined;
+}
+
+export interface CredentialPatch {
+  label?: string | undefined;
+  username?: string | null | undefined;
+  secretType?: SecretType | undefined;
+  secret?: string | undefined;
+  passphrase?: string | null | undefined;
+}
+
+export const secretContext = (credentialId: string, field: "secret" | "passphrase") =>
+  `credential:${credentialId}:${field}`;
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+export function toGroup(row: GroupRow): Group {
+  return { id: row.id, name: row.name, parentId: row.parentId, createdAt: row.createdAt };
+}
+
+export function toConnection(row: ConnectionRow): Connection {
+  return {
+    id: row.id,
+    deviceId: row.deviceId,
+    protocol: row.protocol,
+    port: row.port,
+    credentialId: row.credentialId,
+    options: row.optionsJson,
+    createdAt: row.createdAt,
+  };
+}
+
+/** Metadata only: the encrypted blobs never leave this module. */
+export function toCredential(row: CredentialRow): Credential {
+  return {
+    id: row.id,
+    label: row.label,
+    username: row.username,
+    secretType: row.secretType,
+    hasPassphrase: row.passphraseBlob !== null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+/** Data access for groups, devices, connections and credentials (SQLite via Drizzle). */
+export class InventoryRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  // ───────────── Groups ─────────────
+
+  listGroups(): Group[] {
+    return this.db.select().from(groups).orderBy(asc(groups.name)).all().map(toGroup);
+  }
+
+  getGroup(id: string): Group {
+    const row = this.db.select().from(groups).where(eq(groups.id, id)).get();
+    if (row === undefined) throw notFound("No such group");
+    return toGroup(row);
+  }
+
+  private assertUniqueSiblingName(name: string, parentId: string | null, exceptId?: string): void {
+    const clash = this.db
+      .select({ id: groups.id })
+      .from(groups)
+      .where(
+        and(
+          parentId === null ? sql`${groups.parentId} IS NULL` : eq(groups.parentId, parentId),
+          sql`${groups.name} = ${name} COLLATE NOCASE`,
+        ),
+      )
+      .all()
+      .some((row) => row.id !== exceptId);
+    if (clash) throw conflict("A group with that name already exists here", "group_exists");
+  }
+
+  createGroup(input: { name: string; parentId: string | null }): Group {
+    if (input.parentId !== null) this.getGroup(input.parentId);
+    this.assertUniqueSiblingName(input.name, input.parentId);
+    const row: GroupRow = {
+      id: uuidv7(this.now()),
+      name: input.name,
+      parentId: input.parentId,
+      createdAt: nowIso(this.now()),
+    };
+    this.db.insert(groups).values(row).run();
+    return toGroup(row);
+  }
+
+  updateGroup(
+    id: string,
+    patch: { name?: string | undefined; parentId?: string | null | undefined },
+  ): Group {
+    const current = this.getGroup(id);
+    const parentId = patch.parentId === undefined ? current.parentId : patch.parentId;
+    const name = patch.name ?? current.name;
+    if (parentId !== null) {
+      // Walk up from the new parent: reaching this group means the move would create a cycle.
+      const all = new Map(this.listGroups().map((g) => [g.id, g]));
+      if (!all.has(parentId)) throw notFound("No such parent group");
+      for (
+        let cursor: string | null = parentId;
+        cursor !== null;
+        cursor = all.get(cursor)?.parentId ?? null
+      ) {
+        if (cursor === id) throw badRequest("A group cannot be moved inside itself", "group_cycle");
+      }
+    }
+    this.assertUniqueSiblingName(name, parentId, id);
+    this.db.update(groups).set({ name, parentId }).where(eq(groups.id, id)).run();
+    return this.getGroup(id);
+  }
+
+  deleteGroup(id: string): Group {
+    const group = this.getGroup(id);
+    const child = this.db
+      .select({ id: groups.id })
+      .from(groups)
+      .where(eq(groups.parentId, id))
+      .get();
+    const device = this.db
+      .select({ id: devices.id })
+      .from(devices)
+      .where(eq(devices.groupId, id))
+      .get();
+    if (child !== undefined || device !== undefined) {
+      throw conflict("Move or delete the group's devices and sub-groups first", "group_not_empty");
+    }
+    this.db.delete(groups).where(eq(groups.id, id)).run();
+    return group;
+  }
+
+  // ───────────── Devices ─────────────
+
+  listDevices(filter: DeviceFilter = {}): Device[] {
+    const conditions: SQL[] = [];
+    const query = filter.query?.trim();
+    if (query !== undefined && query !== "") {
+      const pattern = `%${escapeLike(query.toLowerCase())}%`;
+      const like = (column: SQL) => sql`lower(${column}) LIKE ${pattern} ESCAPE '\\'`;
+      const match = or(
+        like(sql`${devices.name}`),
+        like(sql`${devices.host}`),
+        like(sql`coalesce(${devices.notes}, '')`),
+        like(sql`${devices.tags}`),
+      );
+      if (match !== undefined) conditions.push(match);
+    }
+    if (filter.tag !== undefined && filter.tag !== "") {
+      conditions.push(
+        sql`EXISTS (SELECT 1 FROM json_each(${devices.tags}) WHERE json_each.value = ${filter.tag.toLowerCase()})`,
+      );
+    }
+    if (filter.group !== undefined) {
+      // A group filter includes devices in every nested sub-group.
+      conditions.push(
+        sql`${devices.groupId} IN (
+          WITH RECURSIVE tree(id) AS (
+            SELECT ${filter.group}
+            UNION SELECT g.id FROM ${groups} g JOIN tree ON g.parent_id = tree.id
+          )
+          SELECT id FROM tree
+        )`,
+      );
+    }
+    if (filter.favorite !== undefined) conditions.push(eq(devices.favorite, filter.favorite));
+    const rows = this.db
+      .select()
+      .from(devices)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(asc(sql`lower(${devices.name})`))
+      .all();
+    return this.withConnections(rows);
+  }
+
+  getDevice(id: string): Device {
+    const row = this.db.select().from(devices).where(eq(devices.id, id)).get();
+    if (row === undefined) throw notFound("No such device");
+    const [device] = this.withConnections([row]);
+    if (device === undefined) throw notFound("No such device");
+    return device;
+  }
+
+  private withConnections(rows: DeviceRow[]): Device[] {
+    if (rows.length === 0) return [];
+    const ids = rows.map((r) => r.id);
+    const byDevice = new Map<string, Connection[]>();
+    const connectionRows = this.db
+      .select()
+      .from(connections)
+      .where(inArray(connections.deviceId, ids))
+      .orderBy(asc(connections.createdAt), asc(connections.id))
+      .all();
+    for (const row of connectionRows) {
+      const list = byDevice.get(row.deviceId) ?? [];
+      list.push(toConnection(row));
+      byDevice.set(row.deviceId, list);
+    }
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      host: row.host,
+      tags: row.tags,
+      groupId: row.groupId,
+      osType: row.osType,
+      notes: row.notes,
+      favorite: row.favorite,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      connections: byDevice.get(row.id) ?? [],
+    }));
+  }
+
+  private assertGroupExists(groupId: string | null): void {
+    if (groupId !== null) this.getGroup(groupId);
+  }
+
+  private assertCredentialExists(credentialId: string | null | undefined): void {
+    if (credentialId === null || credentialId === undefined) return;
+    const found = this.db
+      .select({ id: credentials.id })
+      .from(credentials)
+      .where(eq(credentials.id, credentialId))
+      .get();
+    if (found === undefined) throw badRequest("Unknown credential", "unknown_credential");
+  }
+
+  /** Jump-host credentials live inside SSH options; check they exist too. */
+  private assertConnectionReferences(input: ParsedConnectionInput): void {
+    this.assertCredentialExists(input.credentialId);
+    const jump = input.options.jumpHost as { credentialId?: string } | undefined;
+    this.assertCredentialExists(jump?.credentialId);
+  }
+
+  createDevice(fields: DeviceFields, connectionInputs: ParsedConnectionInput[]): Device {
+    this.assertGroupExists(fields.groupId);
+    for (const input of connectionInputs) this.assertConnectionReferences(input);
+    const now = this.now();
+    const id = uuidv7(now);
+    this.db.transaction((tx) => {
+      tx.insert(devices)
+        .values({ id, ...fields, createdAt: nowIso(now), updatedAt: nowIso(now) })
+        .run();
+      for (const input of connectionInputs) {
+        tx.insert(connections)
+          .values({
+            id: uuidv7(this.now()),
+            deviceId: id,
+            protocol: input.protocol,
+            port: input.port,
+            credentialId: input.credentialId,
+            optionsJson: input.options,
+            createdAt: nowIso(this.now()),
+          })
+          .run();
+      }
+    });
+    return this.getDevice(id);
+  }
+
+  updateDevice(
+    id: string,
+    patch: { [K in keyof DeviceFields]?: DeviceFields[K] | undefined },
+  ): { device: Device; changed: string[] } {
+    this.getDevice(id);
+    if (patch.groupId !== undefined) this.assertGroupExists(patch.groupId);
+    const changed = Object.entries(patch)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key);
+    const set: Partial<DeviceRow> = { updatedAt: nowIso(this.now()) };
+    for (const key of changed) Object.assign(set, { [key]: patch[key as keyof DeviceFields] });
+    this.db.update(devices).set(set).where(eq(devices.id, id)).run();
+    return { device: this.getDevice(id), changed };
+  }
+
+  deleteDevice(id: string): Device {
+    const device = this.getDevice(id);
+    this.db.delete(devices).where(eq(devices.id, id)).run();
+    return device;
+  }
+
+  private touchDevice(deviceId: string): void {
+    this.db
+      .update(devices)
+      .set({ updatedAt: nowIso(this.now()) })
+      .where(eq(devices.id, deviceId))
+      .run();
+  }
+
+  // ───────────── Connections ─────────────
+
+  getConnection(id: string): Connection {
+    const row = this.db.select().from(connections).where(eq(connections.id, id)).get();
+    if (row === undefined) throw notFound("No such connection");
+    return toConnection(row);
+  }
+
+  createConnection(deviceId: string, input: ParsedConnectionInput): Connection {
+    this.getDevice(deviceId);
+    this.assertConnectionReferences(input);
+    const row: ConnectionRow = {
+      id: uuidv7(this.now()),
+      deviceId,
+      protocol: input.protocol,
+      port: input.port,
+      credentialId: input.credentialId,
+      optionsJson: input.options,
+      createdAt: nowIso(this.now()),
+    };
+    this.db.insert(connections).values(row).run();
+    this.touchDevice(deviceId);
+    return toConnection(row);
+  }
+
+  /**
+   * Partial update. Changing the protocol replaces the options (old ones rarely fit the new
+   * protocol); otherwise given options are merged over the stored ones and re-validated.
+   */
+  updateConnection(id: string, patch: UpdateConnectionRequest): Connection {
+    const current = this.getConnection(id);
+    const protocol: Protocol = patch.protocol ?? current.protocol;
+    const protocolChanged = protocol !== current.protocol;
+    const mergedOptions = protocolChanged
+      ? (patch.options ?? {})
+      : { ...current.options, ...(patch.options ?? {}) };
+    const parsedOptions = parseConnectionOptions(protocol, mergedOptions);
+    if (!parsedOptions.success) {
+      const first = parsedOptions.error.issues[0];
+      throw badRequest(
+        `options.${first?.path.join(".") ?? ""}: ${first?.message ?? "invalid"}`,
+        "invalid_options",
+      );
+    }
+    const input = ConnectionInputSchema.parse({
+      protocol,
+      port:
+        patch.port ?? (protocolChanged ? defaultPort(protocol, parsedOptions.data) : current.port),
+      credentialId: patch.credentialId === undefined ? current.credentialId : patch.credentialId,
+      options: parsedOptions.data,
+    });
+    this.assertConnectionReferences(input);
+    this.db
+      .update(connections)
+      .set({
+        protocol: input.protocol,
+        port: input.port,
+        credentialId: input.credentialId,
+        optionsJson: input.options,
+      })
+      .where(eq(connections.id, id))
+      .run();
+    this.touchDevice(current.deviceId);
+    return this.getConnection(id);
+  }
+
+  deleteConnection(id: string): Connection {
+    const connection = this.getConnection(id);
+    this.db.delete(connections).where(eq(connections.id, id)).run();
+    this.touchDevice(connection.deviceId);
+    return connection;
+  }
+
+  // ───────────── Credentials ─────────────
+
+  listCredentials(): Credential[] {
+    return this.db
+      .select()
+      .from(credentials)
+      .orderBy(asc(sql`lower(${credentials.label})`))
+      .all()
+      .map(toCredential);
+  }
+
+  private credentialRow(id: string): CredentialRow {
+    const row = this.db.select().from(credentials).where(eq(credentials.id, id)).get();
+    if (row === undefined) throw notFound("No such credential");
+    return row;
+  }
+
+  getCredential(id: string): Credential {
+    return toCredential(this.credentialRow(id));
+  }
+
+  /** Encrypts with the vault; throws VaultLockedError when locked. */
+  createCredential(input: CredentialInput, vault: Vault): Credential {
+    const id = uuidv7(this.now());
+    const now = nowIso(this.now());
+    const row: CredentialRow = {
+      id,
+      label: input.label,
+      username: input.username,
+      secretType: input.secretType,
+      secretBlob: vault.encrypt(input.secret, secretContext(id, "secret")),
+      passphraseBlob:
+        input.passphrase === undefined
+          ? null
+          : vault.encrypt(input.passphrase, secretContext(id, "passphrase")),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.db.insert(credentials).values(row).run();
+    return toCredential(row);
+  }
+
+  updateCredential(
+    id: string,
+    patch: CredentialPatch,
+    vault: Vault,
+  ): { credential: Credential; changed: string[] } {
+    const current = this.credentialRow(id);
+    const set: Partial<CredentialRow> = { updatedAt: nowIso(this.now()) };
+    const changed: string[] = [];
+    if (patch.label !== undefined) {
+      set.label = patch.label;
+      changed.push("label");
+    }
+    if (patch.username !== undefined) {
+      set.username = patch.username;
+      changed.push("username");
+    }
+    if (patch.secretType !== undefined) {
+      set.secretType = patch.secretType;
+      changed.push("secretType");
+    }
+    if (patch.secret !== undefined) {
+      set.secretBlob = vault.encrypt(patch.secret, secretContext(id, "secret"));
+      changed.push("secret");
+    }
+    if (patch.passphrase !== undefined) {
+      set.passphraseBlob =
+        patch.passphrase === null
+          ? null
+          : vault.encrypt(patch.passphrase, secretContext(id, "passphrase"));
+      changed.push("passphrase");
+    }
+    const finalType = set.secretType ?? current.secretType;
+    const finalPassphrase =
+      set.passphraseBlob === undefined ? current.passphraseBlob : set.passphraseBlob;
+    if (finalType !== "key" && finalPassphrase !== null) {
+      throw badRequest("A passphrase only applies to private keys", "invalid_passphrase");
+    }
+    this.db.update(credentials).set(set).where(eq(credentials.id, id)).run();
+    return { credential: this.getCredential(id), changed };
+  }
+
+  deleteCredential(id: string): Credential {
+    const credential = this.getCredential(id);
+    this.db.delete(credentials).where(eq(credentials.id, id)).run();
+    return credential;
+  }
+
+  /**
+   * Decrypt a credential's secret for server-side use only (SSH, guacd handshakes from Phase 2).
+   * The result must never be sent to a client or logged.
+   */
+  revealSecretForServerUse(
+    id: string,
+    vault: Vault,
+  ): { secret: string; passphrase: string | null } {
+    const row = this.credentialRow(id);
+    return {
+      secret: vault.decrypt(row.secretBlob, secretContext(id, "secret")),
+      passphrase:
+        row.passphraseBlob === null
+          ? null
+          : vault.decrypt(row.passphraseBlob, secretContext(id, "passphrase")),
+    };
+  }
+
+  // ───────────── Status & export ─────────────
+
+  statusTargets(): StatusTarget[] {
+    const rows = this.db.select({ id: devices.id, host: devices.host }).from(devices).all();
+    const firstPorts = new Map<string, number>();
+    const connectionRows = this.db
+      .select({ deviceId: connections.deviceId, port: connections.port })
+      .from(connections)
+      .orderBy(asc(connections.createdAt), asc(connections.id))
+      .all();
+    for (const row of connectionRows) {
+      if (!firstPorts.has(row.deviceId)) firstPorts.set(row.deviceId, row.port);
+    }
+    return rows.map((row) => ({
+      deviceId: row.id,
+      host: row.host,
+      port: firstPorts.get(row.id) ?? null,
+    }));
+  }
+}

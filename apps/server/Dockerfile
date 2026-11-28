@@ -21,6 +21,8 @@ ENV NODE_ENV=production
 WORKDIR /app
 # The official image ships an unprivileged `node` user (uid 1000); run as it.
 COPY --from=build --chown=node:node /out /app
+# Data dir for SQLite and auth.key; a fresh named volume inherits this owner and mode.
+RUN mkdir -p /app/data && chown node:node /app/data && chmod 700 /app/data
 USER node
 EXPOSE 8080
 CMD ["node", "dist/index.js"]

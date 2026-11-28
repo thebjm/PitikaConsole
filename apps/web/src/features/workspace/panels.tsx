@@ -17,6 +17,15 @@ export function WelcomePanel() {
         One browser tab for every device you manage. Sessions open here as sub-tabs: drag a tab to
         split the view, or close it when you are done.
       </p>
+      <h2 className="mt-6 text-sm font-semibold text-slate-900 dark:text-slate-100">
+        Getting started
+      </h2>
+      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+        <li>Add groups and devices from the sidebar (+ Group, + Device).</li>
+        <li>Save logins under Credentials in the user menu, then pick them on a connection.</li>
+        <li>After a server restart, an admin unlocks the vault from the yellow banner.</li>
+        <li>Admins manage users and read the audit log from the user menu.</li>
+      </ul>
       <h2 className="mt-6 text-sm font-semibold text-slate-900 dark:text-slate-100">Roadmap</h2>
       <ul className="mt-2 space-y-1 text-sm">
         {PROTOCOLS.map((item) => (

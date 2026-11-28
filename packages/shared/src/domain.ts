@@ -1,0 +1,580 @@
+import { z } from "zod";
+import { ProtocolSchema, RoleSchema } from "./schemas.js";
+import type { Protocol } from "./schemas.js";
+
+// ───────────────────────────── Primitives ─────────────────────────────
+
+export const IdSchema = z.uuid();
+export const TimestampSchema = z.iso.datetime();
+
+export const USERNAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,63}$/;
+export const UsernameSchema = z.string().trim().regex(USERNAME_PATTERN, {
+  error: "3–64 characters: letters, digits, dot, dash or underscore; start with a letter or digit",
+});
+
+export const PASSWORD_MIN_LENGTH = 12;
+export const PASSWORD_MAX_LENGTH = 1024;
+
+/** Passwords that pass the length rule but are still trivially guessable. */
+const COMMON_PASSWORDS = new Set([
+  "123456789012",
+  "password1234",
+  "passwordpassword",
+  "qwertyuiopas",
+  "administrator",
+  "changemechangeme",
+  "letmeinletmein",
+  "pitikaconsole",
+  "pitikaconsole1",
+]);
+
+export interface PasswordProblem {
+  message: string;
+}
+
+/**
+ * Strength rules shared by the server (authoritative) and the UI (instant feedback):
+ * at least 12 characters, at least 3 distinct character classes or 16+ characters,
+ * not built around the username, not on the small common-password list.
+ */
+export function checkPasswordStrength(password: string, username?: string): PasswordProblem[] {
+  const problems: PasswordProblem[] = [];
+  if (password.length < PASSWORD_MIN_LENGTH) {
+    problems.push({ message: `Use at least ${PASSWORD_MIN_LENGTH} characters` });
+  }
+  if (password.length > PASSWORD_MAX_LENGTH) {
+    problems.push({ message: `Use at most ${PASSWORD_MAX_LENGTH} characters` });
+  }
+  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter((re) => re.test(password));
+  if (password.length < 16 && classes.length < 3) {
+    problems.push({
+      message:
+        "Mix at least three of: lower case, upper case, digits, symbols (or use 16+ characters)",
+    });
+  }
+  if (new Set(password).size < 5) {
+    problems.push({ message: "Use more distinct characters" });
+  }
+  if (username !== undefined && username.length >= 3) {
+    if (password.toLowerCase().includes(username.toLowerCase())) {
+      problems.push({ message: "Do not include the username" });
+    }
+  }
+  if (COMMON_PASSWORDS.has(password.toLowerCase())) {
+    problems.push({ message: "This password is too common" });
+  }
+  return problems;
+}
+
+export const PasswordSchema = z.string().min(1).max(PASSWORD_MAX_LENGTH);
+
+// Hostname (RFC 1123 labels), IPv4, or IPv6 (optionally in brackets).
+const HOSTNAME =
+  /^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.?$/;
+const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+const IPV6 = /^\[?[0-9a-fA-F:.]{2,45}(%[a-zA-Z0-9._-]+)?\]?$/;
+
+export function isValidHost(value: string): boolean {
+  if (IPV4.test(value)) return true;
+  if (value.includes(":")) return IPV6.test(value) && value.replace(/[[\]]/g, "").includes(":");
+  return HOSTNAME.test(value);
+}
+
+export const HostSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(253)
+  .refine(isValidHost, { error: "Enter a hostname, IPv4 or IPv6 address" });
+
+export const PortSchema = z.number().int().min(1).max(65535);
+
+export const TagSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(32)
+  .regex(/^[\p{L}\p{N}._:/-]+$/u, { error: "Tags use letters, digits and . _ : / - only" })
+  .transform((tag) => tag.toLowerCase());
+
+export const TagsSchema = z
+  .array(TagSchema)
+  .max(32)
+  .transform((tags) => [...new Set(tags)].sort());
+
+export const OsTypeSchema = z.enum(["linux", "windows", "macos", "bsd", "network", "iot", "other"]);
+export type OsType = z.infer<typeof OsTypeSchema>;
+
+// ───────────────────────────── Setup & auth ─────────────────────────────
+
+export const SetupStatusSchema = z.object({ setupComplete: z.boolean() });
+export type SetupStatus = z.infer<typeof SetupStatusSchema>;
+
+export const SetupRequestSchema = z.object({
+  username: UsernameSchema,
+  password: PasswordSchema,
+  masterPassword: PasswordSchema,
+});
+export type SetupRequest = z.infer<typeof SetupRequestSchema>;
+
+export const LoginRequestSchema = z.object({
+  username: z.string().trim().min(1).max(64),
+  password: PasswordSchema,
+});
+export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+
+export const TotpCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, { error: "Enter the 6-digit code" });
+
+export const MfaCodeRequestSchema = z.object({ code: TotpCodeSchema });
+export type MfaCodeRequest = z.infer<typeof MfaCodeRequestSchema>;
+
+/**
+ * Where a browser session stands:
+ * - `mfa_pending`: password accepted, TOTP code still required.
+ * - `mfa_enrollment_required`: signed in, but must enrol TOTP before anything else.
+ * - `authenticated`: full access for the user's role.
+ */
+export const SessionStateSchema = z.enum([
+  "mfa_pending",
+  "mfa_enrollment_required",
+  "authenticated",
+]);
+export type SessionState = z.infer<typeof SessionStateSchema>;
+
+export const UserSchema = z.object({
+  id: IdSchema,
+  username: z.string(),
+  role: RoleSchema,
+  mfaEnabled: z.boolean(),
+  disabled: z.boolean(),
+  createdAt: TimestampSchema,
+  lastLoginAt: TimestampSchema.nullable(),
+});
+export type User = z.infer<typeof UserSchema>;
+
+/** Returned by every call that creates or rotates a session (setup, login, MFA steps). */
+export const LoginResponseSchema = z.object({
+  state: SessionStateSchema,
+  csrfToken: z.string().min(16),
+});
+export type LoginResponse = z.infer<typeof LoginResponseSchema>;
+
+export const MeResponseSchema = z.object({
+  state: SessionStateSchema,
+  user: UserSchema,
+  csrfToken: z.string().min(16),
+  /** True when this server requires every user (not only admins) to use MFA. */
+  mfaRequiredForAll: z.boolean(),
+});
+export type MeResponse = z.infer<typeof MeResponseSchema>;
+
+export const MfaEnrollResponseSchema = z.object({
+  otpauthUri: z.string().startsWith("otpauth://totp/"),
+  secret: z.string().regex(/^[A-Z2-7]+$/),
+  qrSvgDataUrl: z.string().startsWith("data:image/svg+xml"),
+});
+export type MfaEnrollResponse = z.infer<typeof MfaEnrollResponseSchema>;
+
+// ───────────────────────────── Users ─────────────────────────────
+
+export const CreateUserRequestSchema = z.object({
+  username: UsernameSchema,
+  password: PasswordSchema,
+  role: RoleSchema,
+});
+export type CreateUserRequest = z.infer<typeof CreateUserRequestSchema>;
+
+export const UpdateUserRequestSchema = z
+  .object({
+    role: RoleSchema.optional(),
+    disabled: z.boolean().optional(),
+    password: PasswordSchema.optional(),
+    resetMfa: z.literal(true).optional(),
+  })
+  .refine((value) => Object.values(value).some((field) => field !== undefined), {
+    error: "Nothing to update",
+  });
+export type UpdateUserRequest = z.infer<typeof UpdateUserRequestSchema>;
+
+export const UserListSchema = z.object({ items: z.array(UserSchema) });
+
+// ───────────────────────────── Vault ─────────────────────────────
+
+export const VaultStatusSchema = z.object({
+  initialized: z.boolean(),
+  locked: z.boolean(),
+  idleTimeoutSeconds: z.number().int().nonnegative(),
+  /** When the vault will auto-lock if nothing touches it; null while locked. */
+  autoLockAt: TimestampSchema.nullable(),
+});
+export type VaultStatus = z.infer<typeof VaultStatusSchema>;
+
+export const VaultUnlockRequestSchema = z.object({ masterPassword: PasswordSchema });
+export type VaultUnlockRequest = z.infer<typeof VaultUnlockRequestSchema>;
+
+// ───────────────────────────── Groups ─────────────────────────────
+
+export const GroupSchema = z.object({
+  id: IdSchema,
+  name: z.string(),
+  parentId: IdSchema.nullable(),
+  createdAt: TimestampSchema,
+});
+export type Group = z.infer<typeof GroupSchema>;
+
+export const GroupNameSchema = z.string().trim().min(1).max(64);
+
+export const CreateGroupRequestSchema = z.object({
+  name: GroupNameSchema,
+  parentId: IdSchema.nullable().default(null),
+});
+export type CreateGroupRequest = z.input<typeof CreateGroupRequestSchema>;
+
+export const UpdateGroupRequestSchema = z
+  .object({ name: GroupNameSchema.optional(), parentId: IdSchema.nullable().optional() })
+  .refine((value) => value.name !== undefined || value.parentId !== undefined, {
+    error: "Nothing to update",
+  });
+export type UpdateGroupRequest = z.infer<typeof UpdateGroupRequestSchema>;
+
+export const GroupListSchema = z.object({ items: z.array(GroupSchema) });
+
+// ───────────────────────────── Connections ─────────────────────────────
+
+const ColorDepthSchema = z.union([z.literal(8), z.literal(16), z.literal(24), z.literal(32)]);
+
+const JumpHostSchema = z.object({
+  host: HostSchema,
+  port: PortSchema.default(22),
+  username: z.string().trim().min(1).max(128).optional(),
+  credentialId: IdSchema.optional(),
+});
+
+const HttpUrlSchema = z
+  .url({ protocol: /^https?$/, error: "Enter an http:// or https:// URL" })
+  .max(2048);
+
+/** Per-protocol connection options. Unknown keys are rejected so typos surface early. */
+export const ConnectionOptionsSchemas = {
+  ssh: z.strictObject({
+    jumpHost: JumpHostSchema.optional(),
+    keepaliveSeconds: z.number().int().min(0).max(3600).default(30),
+    term: z
+      .string()
+      .regex(/^[a-z0-9-]{1,32}$/)
+      .default("xterm-256color"),
+  }),
+  rdp: z.strictObject({
+    domain: z.string().trim().max(128).optional(),
+    security: z.enum(["any", "nla", "tls", "rdp"]).default("any"),
+    ignoreCert: z.boolean().default(false),
+    width: z.number().int().min(320).max(7680).optional(),
+    height: z.number().int().min(200).max(4320).optional(),
+    colorDepth: ColorDepthSchema.default(24),
+    clipboard: z.boolean().default(true),
+    driveRedirection: z.boolean().default(false),
+  }),
+  vnc: z.strictObject({
+    colorDepth: ColorDepthSchema.default(24),
+    clipboard: z.boolean().default(true),
+    readOnly: z.boolean().default(false),
+  }),
+  telnet: z.strictObject({
+    terminalType: z
+      .string()
+      .regex(/^[a-z0-9-]{1,32}$/)
+      .default("xterm"),
+  }),
+  web: z.strictObject({
+    url: HttpUrlSchema,
+    ignoreCert: z.boolean().default(false),
+  }),
+  winrm: z.strictObject({
+    useHttps: z.boolean().default(true),
+    ignoreCert: z.boolean().default(false),
+  }),
+  docker: z.strictObject({
+    mode: z.enum(["ssh", "tcp-tls"]).default("ssh"),
+    ignoreCert: z.boolean().default(false),
+  }),
+} as const satisfies Record<Protocol, z.ZodType>;
+
+export type ConnectionOptions<P extends Protocol = Protocol> = z.infer<
+  (typeof ConnectionOptionsSchemas)[P]
+>;
+
+export const DEFAULT_PORTS: Record<Protocol, number> = {
+  ssh: 22,
+  rdp: 3389,
+  vnc: 5900,
+  telnet: 23,
+  web: 443,
+  winrm: 5986,
+  docker: 2376,
+};
+
+/** The port a connection uses when none is given. For web, derived from the URL. */
+export function defaultPort(protocol: Protocol, options?: Record<string, unknown>): number {
+  if (protocol === "web" && typeof options?.url === "string") {
+    try {
+      const url = new URL(options.url);
+      if (url.port !== "") return Number(url.port);
+      return url.protocol === "http:" ? 80 : 443;
+    } catch {
+      return DEFAULT_PORTS.web;
+    }
+  }
+  if (protocol === "winrm" && options?.useHttps === false) return 5985;
+  return DEFAULT_PORTS[protocol];
+}
+
+/** Validate options for a protocol; returns the parsed (defaults-applied) object or the zod error. */
+export function parseConnectionOptions(
+  protocol: Protocol,
+  options: unknown,
+): { success: true; data: Record<string, unknown> } | { success: false; error: z.ZodError } {
+  const result = ConnectionOptionsSchemas[protocol].safeParse(options ?? {});
+  return result.success
+    ? { success: true, data: result.data }
+    : { success: false, error: result.error };
+}
+
+export const ConnectionSchema = z.object({
+  id: IdSchema,
+  deviceId: IdSchema,
+  protocol: ProtocolSchema,
+  port: PortSchema,
+  credentialId: IdSchema.nullable(),
+  options: z.record(z.string(), z.unknown()),
+  createdAt: TimestampSchema,
+});
+export type Connection = z.infer<typeof ConnectionSchema>;
+
+export const ConnectionInputSchema = z
+  .object({
+    protocol: ProtocolSchema,
+    port: PortSchema.optional(),
+    credentialId: IdSchema.nullable().default(null),
+    options: z.record(z.string(), z.unknown()).default({}),
+  })
+  .superRefine((value, ctx) => {
+    const parsed = parseConnectionOptions(value.protocol, value.options);
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        ctx.addIssue({ code: "custom", path: ["options", ...issue.path], message: issue.message });
+      }
+    }
+  })
+  .transform((value) => {
+    const parsed = parseConnectionOptions(value.protocol, value.options);
+    const options = parsed.success ? parsed.data : {};
+    return {
+      protocol: value.protocol,
+      port: value.port ?? defaultPort(value.protocol, options),
+      credentialId: value.credentialId,
+      options,
+    };
+  });
+export type ConnectionInput = z.input<typeof ConnectionInputSchema>;
+export type ParsedConnectionInput = z.output<typeof ConnectionInputSchema>;
+
+export const UpdateConnectionRequestSchema = z.object({
+  protocol: ProtocolSchema.optional(),
+  port: PortSchema.optional(),
+  credentialId: IdSchema.nullable().optional(),
+  options: z.record(z.string(), z.unknown()).optional(),
+});
+export type UpdateConnectionRequest = z.infer<typeof UpdateConnectionRequestSchema>;
+
+export const ConnectionListSchema = z.object({ items: z.array(ConnectionSchema) });
+
+// ───────────────────────────── Devices ─────────────────────────────
+
+export const DeviceSchema = z.object({
+  id: IdSchema,
+  name: z.string(),
+  host: z.string(),
+  tags: z.array(z.string()),
+  groupId: IdSchema.nullable(),
+  osType: OsTypeSchema,
+  notes: z.string().nullable(),
+  favorite: z.boolean(),
+  createdAt: TimestampSchema,
+  updatedAt: TimestampSchema,
+  connections: z.array(ConnectionSchema),
+});
+export type Device = z.infer<typeof DeviceSchema>;
+
+const DeviceFieldsSchema = z.object({
+  name: z.string().trim().min(1).max(128),
+  host: HostSchema,
+  tags: TagsSchema.default([]),
+  groupId: IdSchema.nullable().default(null),
+  osType: OsTypeSchema.default("other"),
+  notes: z
+    .string()
+    .max(10_000)
+    .nullable()
+    .default(null)
+    .transform((notes) => (notes === null || notes.trim() === "" ? null : notes)),
+  favorite: z.boolean().default(false),
+});
+
+export const CreateDeviceRequestSchema = DeviceFieldsSchema.extend({
+  connections: z.array(ConnectionInputSchema).max(32).default([]),
+});
+export type CreateDeviceRequest = z.input<typeof CreateDeviceRequestSchema>;
+
+export const UpdateDeviceRequestSchema = z
+  .object({
+    name: DeviceFieldsSchema.shape.name.optional(),
+    host: HostSchema.optional(),
+    tags: TagsSchema.optional(),
+    groupId: IdSchema.nullable().optional(),
+    osType: OsTypeSchema.optional(),
+    notes: z
+      .string()
+      .max(10_000)
+      .nullable()
+      .optional()
+      .transform((notes) =>
+        notes === undefined ? undefined : notes === null || notes.trim() === "" ? null : notes,
+      ),
+    favorite: z.boolean().optional(),
+  })
+  .refine((value) => Object.values(value).some((field) => field !== undefined), {
+    error: "Nothing to update",
+  });
+export type UpdateDeviceRequest = z.input<typeof UpdateDeviceRequestSchema>;
+
+export const DeviceListQuerySchema = z.object({
+  query: z.string().trim().max(128).optional(),
+  tag: z.string().trim().max(32).optional(),
+  group: IdSchema.optional(),
+  favorite: z.enum(["true", "false"]).optional(),
+});
+export type DeviceListQuery = z.infer<typeof DeviceListQuerySchema>;
+
+export const DeviceListSchema = z.object({ items: z.array(DeviceSchema) });
+
+export const DeviceStatusValueSchema = z.enum(["online", "offline", "unknown"]);
+export type DeviceStatusValue = z.infer<typeof DeviceStatusValueSchema>;
+
+export const DeviceStatusSchema = z.object({
+  deviceId: IdSchema,
+  status: DeviceStatusValueSchema,
+  checkedAt: TimestampSchema.nullable(),
+  latencyMs: z.number().nonnegative().nullable(),
+});
+export type DeviceStatus = z.infer<typeof DeviceStatusSchema>;
+
+export const DeviceStatusListSchema = z.object({ items: z.array(DeviceStatusSchema) });
+
+// ───────────────────────────── Credentials ─────────────────────────────
+
+export const SecretTypeSchema = z.enum(["password", "key", "token"]);
+export type SecretType = z.infer<typeof SecretTypeSchema>;
+
+/** Metadata only. Secret material is write-only and never part of any response. */
+export const CredentialSchema = z.object({
+  id: IdSchema,
+  label: z.string(),
+  username: z.string().nullable(),
+  secretType: SecretTypeSchema,
+  hasPassphrase: z.boolean(),
+  createdAt: TimestampSchema,
+  updatedAt: TimestampSchema,
+});
+export type Credential = z.infer<typeof CredentialSchema>;
+
+const SecretValueSchema = z
+  .string()
+  .min(1)
+  .max(64 * 1024);
+
+export const CreateCredentialRequestSchema = z
+  .object({
+    label: z.string().trim().min(1).max(128),
+    username: z.string().trim().max(256).nullable().default(null),
+    secretType: SecretTypeSchema,
+    secret: SecretValueSchema,
+    passphrase: SecretValueSchema.optional(),
+  })
+  .refine((value) => value.passphrase === undefined || value.secretType === "key", {
+    error: "A passphrase only applies to private keys",
+    path: ["passphrase"],
+  });
+export type CreateCredentialRequest = z.input<typeof CreateCredentialRequestSchema>;
+
+export const UpdateCredentialRequestSchema = z
+  .object({
+    label: z.string().trim().min(1).max(128).optional(),
+    username: z.string().trim().max(256).nullable().optional(),
+    secretType: SecretTypeSchema.optional(),
+    secret: SecretValueSchema.optional(),
+    /** A string sets the passphrase, null removes it, undefined leaves it. */
+    passphrase: SecretValueSchema.nullable().optional(),
+  })
+  .refine((value) => Object.values(value).some((field) => field !== undefined), {
+    error: "Nothing to update",
+  });
+export type UpdateCredentialRequest = z.input<typeof UpdateCredentialRequestSchema>;
+
+export const CredentialListSchema = z.object({ items: z.array(CredentialSchema) });
+
+// ───────────────────────────── Audit ─────────────────────────────
+
+export const AuditResultSchema = z.enum(["success", "failure", "denied"]);
+export type AuditResult = z.infer<typeof AuditResultSchema>;
+
+export const AuditEntrySchema = z.object({
+  id: IdSchema,
+  ts: TimestampSchema,
+  userId: IdSchema.nullable(),
+  username: z.string().nullable(),
+  deviceId: IdSchema.nullable(),
+  protocol: z.string().nullable(),
+  action: z.string(),
+  result: AuditResultSchema,
+  target: z.string().nullable(),
+  detail: z.record(z.string(), z.unknown()).nullable(),
+  clientIp: z.string().nullable(),
+});
+export type AuditEntry = z.infer<typeof AuditEntrySchema>;
+
+export const AuditQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  /** Opaque cursor from the previous page's `nextCursor`. */
+  cursor: IdSchema.optional(),
+  user: IdSchema.optional(),
+  device: IdSchema.optional(),
+  action: z.string().trim().max(64).optional(),
+});
+export type AuditQuery = z.input<typeof AuditQuerySchema>;
+
+export const AuditPageSchema = z.object({
+  items: z.array(AuditEntrySchema),
+  nextCursor: IdSchema.nullable(),
+});
+export type AuditPage = z.infer<typeof AuditPageSchema>;
+
+// ───────────────────────────── Export & WS ticket ─────────────────────────────
+
+export const InventoryExportSchema = z.object({
+  format: z.literal("pitikaconsole-inventory"),
+  version: z.literal(1),
+  exportedAt: TimestampSchema,
+  groups: z.array(GroupSchema),
+  devices: z.array(DeviceSchema),
+  credentials: z.array(CredentialSchema),
+});
+export type InventoryExport = z.infer<typeof InventoryExportSchema>;
+
+export const WsTicketResponseSchema = z.object({
+  ticket: z.string().min(32),
+  expiresAt: TimestampSchema,
+});
+export type WsTicketResponse = z.infer<typeof WsTicketResponseSchema>;

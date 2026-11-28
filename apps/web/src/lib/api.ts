@@ -1,8 +1,20 @@
 import { createApiClient } from "@pitikaconsole/shared";
+import type { DeviceListQuery } from "@pitikaconsole/shared";
 import { platform } from "../platform";
 
 export const apiClient = createApiClient({ baseUrl: platform.getServerBaseUrl() });
 
 export const queryKeys = {
   health: ["health"] as const,
+  setupStatus: ["setup-status"] as const,
+  me: ["me"] as const,
+  vault: ["vault"] as const,
+  groups: ["groups"] as const,
+  devices: (query: DeviceListQuery = {}) => ["devices", query] as const,
+  allDevices: ["devices"] as const,
+  device: (id: string) => ["device", id] as const,
+  deviceStatuses: ["device-statuses"] as const,
+  credentials: ["credentials"] as const,
+  users: ["users"] as const,
+  audit: (filter: Record<string, string>) => ["audit", filter] as const,
 };

@@ -3,8 +3,7 @@ import type { FastifyInstance } from "fastify";
 import WebSocket from "ws";
 import { WsServerMessageSchema } from "@pitikaconsole/shared";
 import type { WsServerMessage } from "@pitikaconsole/shared";
-import { buildApp } from "../app.js";
-import { loadConfig } from "../config.js";
+import { FakeClock, TestClient, setupAdmin, testApp } from "../test/helpers.js";
 
 let app: FastifyInstance | undefined;
 
@@ -13,17 +12,24 @@ afterEach(async () => {
   app = undefined;
 });
 
-async function startServer(allowedOrigins = ""): Promise<string> {
-  const config = loadConfig({
-    NODE_ENV: "test",
-    PITIKA_LOG_LEVEL: "silent",
-    PITIKA_ALLOWED_ORIGINS: allowedOrigins,
-  });
-  app = await buildApp({ config });
+interface Started {
+  host: string;
+  client: TestClient;
+}
+
+async function startServer(allowedOrigins = ""): Promise<Started> {
+  app = await testApp({ env: { PITIKA_ALLOWED_ORIGINS: allowedOrigins } });
+  const { client } = await setupAdmin(app, new FakeClock(Date.now()));
   await app.listen({ host: "127.0.0.1", port: 0 });
   const address = app.server.address();
   if (address === null || typeof address === "string") throw new Error("no address");
-  return `127.0.0.1:${address.port}`;
+  return { host: `127.0.0.1:${String(address.port)}`, client };
+}
+
+async function ticket(client: TestClient): Promise<string> {
+  const response = await client.post("/api/v1/ws/ticket");
+  expect(response.statusCode).toBe(200);
+  return response.json<{ ticket: string }>().ticket;
 }
 
 /** Collect messages in order; resolve each `next()` as soon as a message is available. */
@@ -47,13 +53,27 @@ function open(url: string, origin?: string): WebSocket {
   return new WebSocket(url, origin === undefined ? {} : { origin });
 }
 
+function handshakeStatus(socket: WebSocket): Promise<number> {
+  return new Promise<number>((resolve) => {
+    socket.on("unexpected-response", (_request, response) => {
+      resolve(response.statusCode ?? 0);
+    });
+    socket.on("open", () => {
+      resolve(101);
+      socket.close();
+    });
+  });
+}
+
 describe("WebSocket /api/v1/ws", () => {
-  it("greets, answers ping with pong and rejects junk", async () => {
-    const host = await startServer();
-    const socket = open(`ws://${host}/api/v1/ws`, `http://${host}`);
+  it("greets, reports the vault state, answers ping with pong and rejects junk", async () => {
+    const { host, client } = await startServer();
+    const socket = open(`ws://${host}/api/v1/ws?ticket=${await ticket(client)}`, `http://${host}`);
     const next = messageQueue(socket);
 
     expect(await next()).toMatchObject({ type: "hello", apiVersion: "v1" });
+    // Setup leaves the vault unlocked for the first admin.
+    expect(await next()).toMatchObject({ type: "vault.state", locked: false });
 
     socket.send(JSON.stringify({ type: "ping", id: "abc" }));
     expect(await next()).toMatchObject({ type: "pong", id: "abc" });
@@ -64,33 +84,58 @@ describe("WebSocket /api/v1/ws", () => {
     socket.close();
   });
 
-  it("refuses a handshake from a foreign origin", async () => {
-    const host = await startServer();
-    const socket = open(`ws://${host}/api/v1/ws`, "https://evil.example");
+  it("requires a ticket, and each ticket works only once", async () => {
+    const { host, client } = await startServer();
+    expect(await handshakeStatus(open(`ws://${host}/api/v1/ws`, `http://${host}`))).toBe(401);
 
-    const status = await new Promise<number>((resolve) => {
-      socket.on("unexpected-response", (_request, response) => {
-        resolve(response.statusCode ?? 0);
-      });
-      socket.on("open", () => {
-        resolve(101);
-      });
-    });
-    expect(status).toBe(403);
+    const single = await ticket(client);
+    const url = `ws://${host}/api/v1/ws?ticket=${single}`;
+    expect(await handshakeStatus(open(url, `http://${host}`))).toBe(101);
+    expect(await handshakeStatus(open(url, `http://${host}`))).toBe(401);
+  });
+
+  it("does not issue tickets without a fully signed-in session", async () => {
+    const { client } = await startServer();
+    const anonymous = new TestClient(client.app);
+    expect((await anonymous.post("/api/v1/ws/ticket")).statusCode).toBe(401);
+  });
+
+  it("closes the socket when the session logs out", async () => {
+    const { host, client } = await startServer();
+    const socket = open(`ws://${host}/api/v1/ws?ticket=${await ticket(client)}`, `http://${host}`);
+    await new Promise((resolve) => socket.once("open", resolve));
+    const closed = new Promise<number>((resolve) =>
+      socket.on("close", (code) => {
+        resolve(code);
+      }),
+    );
+    expect((await client.post("/api/v1/auth/logout")).statusCode).toBe(204);
+    expect(await closed).toBe(4401);
+  });
+
+  it("refuses a handshake from a foreign origin", async () => {
+    const { host, client } = await startServer();
+    const socket = open(
+      `ws://${host}/api/v1/ws?ticket=${await ticket(client)}`,
+      "https://evil.example",
+    );
+    expect(await handshakeStatus(socket)).toBe(403);
   });
 
   it("accepts an explicitly allowed origin", async () => {
-    const host = await startServer("https://pitika.home.arpa:8443");
-    const socket = open(`ws://${host}/api/v1/ws`, "https://pitika.home.arpa:8443");
+    const { host, client } = await startServer("https://pitika.home.arpa:8443");
+    const socket = open(
+      `ws://${host}/api/v1/ws?ticket=${await ticket(client)}`,
+      "https://pitika.home.arpa:8443",
+    );
     const next = messageQueue(socket);
-
     expect(await next()).toMatchObject({ type: "hello" });
     socket.close();
   });
 
   it("closes the socket on an oversized frame", async () => {
-    const host = await startServer();
-    const socket = open(`ws://${host}/api/v1/ws`, `http://${host}`);
+    const { host, client } = await startServer();
+    const socket = open(`ws://${host}/api/v1/ws?ticket=${await ticket(client)}`, `http://${host}`);
     await new Promise((resolve) => socket.once("open", resolve));
 
     const closed = new Promise<number>((resolve) =>

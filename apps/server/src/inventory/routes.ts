@@ -1,0 +1,293 @@
+import type { FastifyPluginCallback, FastifyRequest } from "fastify";
+import {
+  API_ROUTES,
+  ConnectionInputSchema,
+  CreateCredentialRequestSchema,
+  CreateDeviceRequestSchema,
+  CreateGroupRequestSchema,
+  DeviceListQuerySchema,
+  IdSchema,
+  UpdateConnectionRequestSchema,
+  UpdateCredentialRequestSchema,
+  UpdateDeviceRequestSchema,
+  UpdateGroupRequestSchema,
+} from "@pitikaconsole/shared";
+import type { InventoryExport } from "@pitikaconsole/shared";
+import { z } from "zod";
+import type { AppContext } from "../context.js";
+import { auditFor, parse, requireRole } from "../context.js";
+import { nowIso } from "../lib/ids.js";
+
+const IdParams = z.object({ id: IdSchema });
+
+export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx }, done) => {
+  const viewer = { preHandler: requireRole(ctx, "viewer") };
+  const operator = { preHandler: requireRole(ctx, "operator") };
+  const repo = ctx.inventory;
+
+  const changed = (entity: "device" | "group" | "credential" | "connection"): void => {
+    ctx.hub.broadcast({ type: "inventory.changed", entity });
+  };
+  /** Re-probe a device after it changes; status arrives over the WebSocket. */
+  const recheck = (deviceId: string): void => {
+    ctx.monitor.checkNow(deviceId).catch((error: unknown) => {
+      app.log.warn({ err: error, deviceId }, "status check failed");
+    });
+  };
+  const id = (request: FastifyRequest): string => parse(IdParams, request.params).id;
+
+  // ───────────── Groups ─────────────
+
+  app.get(API_ROUTES.groups, viewer, () => ({ items: repo.listGroups() }));
+
+  app.post(API_ROUTES.groups, operator, (request, reply) => {
+    const body = parse(CreateGroupRequestSchema, request.body);
+    const group = repo.createGroup(body);
+    auditFor(
+      ctx,
+      request,
+    )({ action: "group.create", result: "success", target: `group:${group.id}` });
+    changed("group");
+    return reply.code(201).send(group);
+  });
+
+  app.patch(`${API_ROUTES.groups}/:id`, operator, (request) => {
+    const groupId = id(request);
+    const body = parse(UpdateGroupRequestSchema, request.body);
+    const group = repo.updateGroup(groupId, body);
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "group.update",
+      result: "success",
+      target: `group:${groupId}`,
+      detail: { fields: Object.keys(body) },
+    });
+    changed("group");
+    return group;
+  });
+
+  app.delete(`${API_ROUTES.groups}/:id`, operator, (request, reply) => {
+    const groupId = id(request);
+    repo.deleteGroup(groupId);
+    auditFor(
+      ctx,
+      request,
+    )({ action: "group.delete", result: "success", target: `group:${groupId}` });
+    changed("group");
+    return reply.code(204).send();
+  });
+
+  // ───────────── Devices ─────────────
+
+  app.get(API_ROUTES.devices, viewer, (request) => {
+    const query = parse(DeviceListQuerySchema, request.query);
+    return {
+      items: repo.listDevices({
+        query: query.query,
+        tag: query.tag,
+        group: query.group,
+        favorite: query.favorite === undefined ? undefined : query.favorite === "true",
+      }),
+    };
+  });
+
+  app.get(API_ROUTES.deviceStatus, viewer, () => ({ items: ctx.monitor.list() }));
+
+  app.get(`${API_ROUTES.devices}/:id`, viewer, (request) => repo.getDevice(id(request)));
+
+  app.post(API_ROUTES.devices, operator, (request, reply) => {
+    const { connections, ...fields } = parse(CreateDeviceRequestSchema, request.body);
+    const device = repo.createDevice(fields, connections);
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "device.create",
+      result: "success",
+      deviceId: device.id,
+      target: `device:${device.id}`,
+      detail: { connections: device.connections.map((c) => c.protocol) },
+    });
+    changed("device");
+    recheck(device.id);
+    return reply.code(201).send(device);
+  });
+
+  app.patch(`${API_ROUTES.devices}/:id`, operator, (request) => {
+    const deviceId = id(request);
+    const body = parse(UpdateDeviceRequestSchema, request.body);
+    const { device, changed: fields } = repo.updateDevice(deviceId, body);
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "device.update",
+      result: "success",
+      deviceId,
+      target: `device:${deviceId}`,
+      detail: { fields },
+    });
+    changed("device");
+    if (fields.includes("host")) recheck(deviceId);
+    return device;
+  });
+
+  app.delete(`${API_ROUTES.devices}/:id`, operator, (request, reply) => {
+    const deviceId = id(request);
+    const device = repo.deleteDevice(deviceId);
+    ctx.monitor.forget(deviceId);
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "device.delete",
+      result: "success",
+      deviceId,
+      target: `device:${deviceId}`,
+      detail: { name: device.name },
+    });
+    changed("device");
+    return reply.code(204).send();
+  });
+
+  // ───────────── Connections ─────────────
+
+  app.get(`${API_ROUTES.devices}/:id/connections`, viewer, (request) => ({
+    items: repo.getDevice(id(request)).connections,
+  }));
+
+  app.post(`${API_ROUTES.devices}/:id/connections`, operator, (request, reply) => {
+    const deviceId = id(request);
+    const input = parse(ConnectionInputSchema, request.body);
+    const connection = repo.createConnection(deviceId, input);
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "connection.create",
+      result: "success",
+      deviceId,
+      protocol: connection.protocol,
+      target: `connection:${connection.id}`,
+    });
+    changed("connection");
+    recheck(deviceId);
+    return reply.code(201).send(connection);
+  });
+
+  app.patch(`${API_ROUTES.connections}/:id`, operator, (request) => {
+    const connectionId = id(request);
+    const body = parse(UpdateConnectionRequestSchema, request.body);
+    const connection = repo.updateConnection(connectionId, body);
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "connection.update",
+      result: "success",
+      deviceId: connection.deviceId,
+      protocol: connection.protocol,
+      target: `connection:${connectionId}`,
+      detail: { fields: Object.keys(body) },
+    });
+    changed("connection");
+    recheck(connection.deviceId);
+    return connection;
+  });
+
+  app.delete(`${API_ROUTES.connections}/:id`, operator, (request, reply) => {
+    const connectionId = id(request);
+    const connection = repo.deleteConnection(connectionId);
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "connection.delete",
+      result: "success",
+      deviceId: connection.deviceId,
+      protocol: connection.protocol,
+      target: `connection:${connectionId}`,
+    });
+    changed("connection");
+    recheck(connection.deviceId);
+    return reply.code(204).send();
+  });
+
+  // ───────────── Credentials (metadata out, secrets in only) ─────────────
+
+  app.get(API_ROUTES.credentials, operator, () => ({ items: repo.listCredentials() }));
+
+  app.post(API_ROUTES.credentials, operator, (request, reply) => {
+    const body = parse(CreateCredentialRequestSchema, request.body);
+    const credential = repo.createCredential(body, ctx.vault);
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "credential.create",
+      result: "success",
+      target: `credential:${credential.id}`,
+      detail: { secretType: credential.secretType },
+    });
+    changed("credential");
+    return reply.code(201).send(credential);
+  });
+
+  app.patch(`${API_ROUTES.credentials}/:id`, operator, (request) => {
+    const credentialId = id(request);
+    const body = parse(UpdateCredentialRequestSchema, request.body);
+    const { credential, changed: fields } = repo.updateCredential(credentialId, body, ctx.vault);
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "credential.update",
+      result: "success",
+      target: `credential:${credentialId}`,
+      detail: { fields },
+    });
+    changed("credential");
+    return credential;
+  });
+
+  app.delete(`${API_ROUTES.credentials}/:id`, operator, (request, reply) => {
+    const credentialId = id(request);
+    repo.deleteCredential(credentialId);
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "credential.delete",
+      result: "success",
+      target: `credential:${credentialId}`,
+    });
+    changed("credential");
+    return reply.code(204).send();
+  });
+
+  // ───────────── Export (no secrets) ─────────────
+
+  app.get(
+    API_ROUTES.export,
+    { preHandler: requireRole(ctx, "admin") },
+    (request, reply): InventoryExport => {
+      auditFor(ctx, request)({ action: "inventory.export", result: "success" });
+      void reply.header(
+        "content-disposition",
+        `attachment; filename="pitikaconsole-inventory-${new Date().toISOString().slice(0, 10)}.json"`,
+      );
+      return {
+        format: "pitikaconsole-inventory",
+        version: 1,
+        exportedAt: nowIso(),
+        groups: repo.listGroups(),
+        devices: repo.listDevices(),
+        credentials: repo.listCredentials(),
+      };
+    },
+  );
+
+  done();
+};

@@ -28,6 +28,10 @@ services:
       PITIKA_LOG_LEVEL: ${PITIKA_LOG_LEVEL:-info}
       PITIKA_ALLOWED_ORIGINS: ${PITIKA_ALLOWED_ORIGINS:-}
       PITIKA_WEB_DIST_DIR: /app/web
+      # SQLite database + auth.key live on the pitika-data volume (the rest of the FS is read-only).
+      PITIKA_DATA_DIR: /app/data
+      PITIKA_VAULT_IDLE_MINUTES: ${PITIKA_VAULT_IDLE_MINUTES:-15}
+      PITIKA_STATUS_INTERVAL_SECONDS: ${PITIKA_STATUS_INTERVAL_SECONDS:-30}
     expose:
       - "8080"
     networks:
@@ -39,6 +43,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    volumes:
+      - pitika-data:/app/data
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -91,5 +97,6 @@ networks:
   backend: {}
 
 volumes:
+  pitika-data: {}
   caddy-data: {}
   caddy-config: {}

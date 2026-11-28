@@ -11,11 +11,14 @@ interface Service {
   networks?: string[];
   environment?: Record<string, string>;
   build?: { dockerfile?: string };
+  read_only?: boolean;
+  volumes?: string[];
 }
 
 const compose = parse(read("deploy/docker-compose.yml")) as {
   services: Record<string, Service>;
   networks: Record<string, unknown>;
+  volumes?: Record<string, unknown>;
 };
 
 const services = compose.services;
@@ -59,6 +62,15 @@ describe("deploy/docker-compose.yml", () => {
     const dockerfile = read("apps/server/Dockerfile");
     expect(dockerfile.match(/^FROM /gm)?.length).toBeGreaterThanOrEqual(2);
     expect(dockerfile).toMatch(/^USER node$/m);
+  });
+
+  it("keeps the SQLite data dir on a named volume next to the read-only root FS", () => {
+    const server = service("server");
+    expect(server.read_only).toBe(true);
+    expect(server.environment?.PITIKA_DATA_DIR).toBe("/app/data");
+    expect(server.volumes).toContain("pitika-data:/app/data");
+    expect(Object.keys(compose.volumes ?? {})).toContain("pitika-data");
+    expect(read("apps/server/Dockerfile")).toMatch(/chown node:node \/app\/data/);
   });
 });
 

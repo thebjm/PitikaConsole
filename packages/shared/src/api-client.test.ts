@@ -43,6 +43,33 @@ describe("createApiClient", () => {
     );
   });
 
+  it("remembers the CSRF token from login and sends it on state-changing requests only", async () => {
+    const csrfToken = "csrf-token-0123456789abcdef";
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(200, { state: "authenticated", csrfToken }))
+      .mockResolvedValueOnce(jsonResponse(200, { items: [] }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const client = createApiClient({ baseUrl: "", fetch: fetchMock });
+
+    await client.login({ username: "admin", password: "Correct-Horse-Battery-9" });
+    await client.listGroups();
+    await client.deleteGroup("0190a0a0-0000-7000-8000-000000000101");
+    await client.logout();
+
+    const header = (call: number) =>
+      new Headers(fetchMock.mock.calls[call]?.[1]?.headers).get("x-csrf-token");
+    expect(header(0)).toBeNull();
+    expect(header(1)).toBeNull();
+    expect(header(2)).toBe(csrfToken);
+    expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({
+      method: "DELETE",
+      credentials: "same-origin",
+    });
+    expect(header(3)).toBe(csrfToken);
+  });
+
   it("surfaces server error bodies as ApiError", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

@@ -1,0 +1,152 @@
+// Shared test support. Lives under src/test/ and is excluded from the production build.
+import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from "fastify";
+import { CSRF_HEADER } from "@pitikaconsole/shared";
+import type { BuildAppOptions } from "../app.js";
+import { buildApp } from "../app.js";
+import type { PasswordHashParams } from "../auth/password.js";
+import { totpCode } from "../auth/totp.js";
+import { loadConfig } from "../config.js";
+import type { ServerConfig } from "../config.js";
+import type { Probe } from "../status/monitor.js";
+import type { KdfParams } from "../vault/crypto.js";
+
+/** Small Argon2 costs so tests run fast; production defaults are much higher. */
+export const FAST_KDF: KdfParams = { memoryKib: 1024, iterations: 1, parallelism: 1 };
+export const FAST_HASH: PasswordHashParams = { memoryKib: 1024, iterations: 1, parallelism: 1 };
+
+export const ADMIN = {
+  username: "admin",
+  password: "Correct-Horse-Battery-9",
+  masterPassword: "Vault master passphrase 2026!",
+};
+
+export const offlineProbe: Probe = () => Promise.resolve({ online: false, latencyMs: null });
+
+export function testConfig(env: Record<string, string> = {}): ServerConfig {
+  return loadConfig({
+    NODE_ENV: "test",
+    PITIKA_LOG_LEVEL: "silent",
+    PITIKA_DATA_DIR: ":memory:",
+    PITIKA_STATUS_INTERVAL_SECONDS: "0",
+    ...env,
+  });
+}
+
+export async function testApp(
+  overrides: Partial<BuildAppOptions> & { env?: Record<string, string> } = {},
+): Promise<FastifyInstance> {
+  const { env, ...rest } = overrides;
+  return buildApp({
+    config: testConfig(env),
+    kdfParams: FAST_KDF,
+    passwordHashParams: FAST_HASH,
+    probe: offlineProbe,
+    ...rest,
+  });
+}
+
+/** A browser stand-in: keeps the session cookie and CSRF token between requests. */
+export class TestClient {
+  cookie: string | undefined;
+  csrfToken: string | undefined;
+
+  constructor(readonly app: FastifyInstance) {}
+
+  async request(options: InjectOptions & { csrf?: boolean }): Promise<LightMyRequestResponse> {
+    const { csrf = true, ...rest } = options;
+    const headers: Record<string, string> = {
+      ...(rest.headers as Record<string, string> | undefined),
+    };
+    if (this.cookie !== undefined) headers.cookie = this.cookie;
+    const method = (rest.method ?? "GET").toUpperCase();
+    if (csrf && method !== "GET" && this.csrfToken !== undefined)
+      headers[CSRF_HEADER] = this.csrfToken;
+    const response = await this.app.inject({ ...rest, headers });
+    const setCookie = response.cookies.find((c) => c.name === this.app.ctx.cookieName);
+    if (setCookie !== undefined) {
+      this.cookie = setCookie.value === "" ? undefined : `${setCookie.name}=${setCookie.value}`;
+    }
+    if (
+      response.statusCode < 300 &&
+      response.headers["content-type"]?.toString().includes("json")
+    ) {
+      const body: unknown = response.json();
+      if (typeof body === "object" && body !== null && "csrfToken" in body) {
+        this.csrfToken = String(body.csrfToken);
+      }
+    }
+    return response;
+  }
+
+  get(url: string): Promise<LightMyRequestResponse> {
+    return this.request({ method: "GET", url });
+  }
+  post(url: string, payload?: unknown): Promise<LightMyRequestResponse> {
+    return this.request({
+      method: "POST",
+      url,
+      ...(payload === undefined ? {} : { payload: payload as object }),
+    });
+  }
+  patch(url: string, payload: unknown): Promise<LightMyRequestResponse> {
+    return this.request({ method: "PATCH", url, payload: payload as object });
+  }
+  delete(url: string): Promise<LightMyRequestResponse> {
+    return this.request({ method: "DELETE", url });
+  }
+}
+
+/** Unique-step TOTP: each call moves the fake clock forward so codes are never replays. */
+export class FakeClock {
+  constructor(public ms = Date.UTC(2026, 10, 28, 12, 0, 0)) {}
+  now = (): number => this.ms;
+  advance(ms: number): void {
+    this.ms += ms;
+  }
+}
+
+export interface Enrolled {
+  client: TestClient;
+  totpSecret: string;
+}
+
+/** Enrol TOTP for the client's current session; returns the base32 secret. */
+export async function enrollMfa(client: TestClient, clock: FakeClock): Promise<string> {
+  const enroll = await client.post("/api/v1/auth/mfa/enroll");
+  if (enroll.statusCode !== 200) throw new Error(`enroll failed: ${enroll.body}`);
+  const { secret } = enroll.json<{ secret: string }>();
+  const verify = await client.post("/api/v1/auth/mfa/verify", {
+    code: totpCode(secret, clock.now()),
+  });
+  if (verify.statusCode !== 200) throw new Error(`verify failed: ${verify.body}`);
+  clock.advance(30_000);
+  return secret;
+}
+
+/** First-run setup + MFA enrolment: returns an authenticated admin client. */
+export async function setupAdmin(app: FastifyInstance, clock: FakeClock): Promise<Enrolled> {
+  const client = new TestClient(app);
+  const setup = await client.post("/api/v1/setup", ADMIN);
+  if (setup.statusCode !== 200) throw new Error(`setup failed: ${setup.body}`);
+  const totpSecret = await enrollMfa(client, clock);
+  return { client, totpSecret };
+}
+
+/** Password + (optional) TOTP login for an existing account. */
+export async function login(
+  app: FastifyInstance,
+  username: string,
+  password: string,
+  clock: FakeClock,
+  totpSecret?: string,
+): Promise<TestClient> {
+  const client = new TestClient(app);
+  const response = await client.post("/api/v1/auth/login", { username, password });
+  if (response.statusCode !== 200) throw new Error(`login failed: ${response.body}`);
+  if (totpSecret !== undefined) {
+    const mfa = await client.post("/api/v1/auth/mfa", { code: totpCode(totpSecret, clock.now()) });
+    if (mfa.statusCode !== 200) throw new Error(`mfa failed: ${mfa.body}`);
+    clock.advance(30_000);
+  }
+  return client;
+}

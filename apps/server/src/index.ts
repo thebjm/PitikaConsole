@@ -33,6 +33,12 @@ async function main(): Promise<void> {
   });
 
   await app.listen({ host: config.host, port: config.port });
+  app.log.info(
+    { dataDir: config.dataDir, setupComplete: app.ctx.auth.hasUsers() },
+    app.ctx.auth.hasUsers()
+      ? "vault is locked until an admin unlocks it"
+      : "first run: open the web UI to create the admin account",
+  );
 }
 
 main().catch((error: unknown) => {
