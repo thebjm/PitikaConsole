@@ -1,0 +1,30 @@
+# PitikaConsole TLS front door. Caddy terminates HTTPS with its own local CA
+# (`tls internal`) and forwards to the server on the private `edge` network.
+# To trust the certificate on your machines, export the root CA from the
+# caddy-data volume: /data/caddy/pki/authorities/local/root.crt
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+{$PITIKA_SITE_ADDRESS:localhost} {
+	tls internal
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	reverse_proxy server:8080 {
+		# WebSocket upgrades pass through reverse_proxy automatically.
+		header_up X-Forwarded-Proto https
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
