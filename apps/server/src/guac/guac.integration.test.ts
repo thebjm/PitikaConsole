@@ -546,3 +546,92 @@ describe("guacd tunnel: access control and failures", () => {
     t.socket.close();
   });
 });
+
+describe("guacd tunnel: behaves like real guacd 1.6.0 (clipboard/upload freeze follow-up)", () => {
+  it("relays guacd's acks for every upload step and keeps the display flowing", async () => {
+    const h = await harness({}, { realistic: true, frameMs: 15 });
+    const cred = await passwordCredential(h.admin);
+    const id = await guacDevice(h.admin, "rdp", cred, { driveRedirection: true });
+    const { t, guacd } = await connectReady(h, h.admin, id);
+    const frames = () => t.instructions.filter((i) => i.opcode === "sync").length;
+
+    // The browser sends one blob per ack, like PitikaConsole's uploader.
+    const chunk = Buffer.alloc(6048, 5).toString("base64");
+    const acks = () => t.instructions.filter((i) => i.opcode === "ack" && i.args[0] === "0");
+    t.send("file", "0", "application/octet-stream", "setup.exe");
+    await t.until(() => acks().length === 1, "STREAM BEGIN ack");
+    for (let n = 1; n <= 4; n += 1) {
+      t.send("blob", "0", chunk);
+      await t.until(() => acks().length === n + 1, `ack for blob ${String(n)}`);
+    }
+    t.send("end", "0");
+    await t.until(() => acks().length === 6, "STREAM END ack");
+    expect(acks().map((i) => i.args[1])).toEqual([
+      "OK (STREAM BEGIN)",
+      "OK (DATA RECEIVED)",
+      "OK (DATA RECEIVED)",
+      "OK (DATA RECEIVED)",
+      "OK (DATA RECEIVED)",
+      "OK (STREAM END)",
+    ]);
+    const before = frames();
+    await t.until(() => frames() > before + 3, "display keeps updating after the upload");
+    await h.guacd.waitFor(() => guacd.received.some((i) => i.opcode === "end"), "end");
+    expect(guacd.received.filter((i) => i.opcode === "blob")).toHaveLength(4);
+    t.socket.close();
+  });
+
+  it("passes non-ASCII clipboard text both ways with code-point lengths intact", async () => {
+    const h = await harness({}, { realistic: true, frameMs: 15 });
+    const id = await guacDevice(h.admin, "rdp", null);
+    const { t, guacd } = await connectReady(h, h.admin, id);
+    const text = "héllo € 🙂 नमस्ते";
+    const data = Buffer.from(text, "utf8").toString("base64");
+    t.send("clipboard", "1", "text/plain");
+    t.send("blob", "1", data);
+    t.send("end", "1");
+    await h.guacd.waitFor(() => guacd.received.some((i) => i.opcode === "end"), "clipboard end");
+    expect(guacd.received.find((i) => i.opcode === "blob")?.args[1]).toBe(data);
+    // A mimetype argument with non-ASCII characters still parses (lengths are code points).
+    guacd.send("clipboard", "6", "text/plain;note=é🙂");
+    guacd.send("blob", "6", data);
+    guacd.send("end", "6");
+    await t.until(() => t.instructions.some((i) => i.opcode === "end"), "clipboard to browser");
+    expect(t.find("clipboard")?.args).toEqual(["6", "text/plain;note=é🙂"]);
+    const before = t.instructions.filter((i) => i.opcode === "sync").length;
+    await t.until(
+      () => t.instructions.filter((i) => i.opcode === "sync").length > before + 3,
+      "display keeps updating after the clipboard",
+    );
+    expect(t.closeCode).toBeNull();
+    t.socket.close();
+  });
+
+  it("reports guacd hanging up mid-session instead of closing the tab as a success", async () => {
+    const h = await harness();
+    const id = await guacDevice(h.admin, "rdp", null);
+    const { t, guacd } = await connectReady(h, h.admin, id);
+    guacd.socket.destroy(); // e.g. guacd's RDP process crashed
+    await t.until(() => t.closeCode !== null, "tunnel close");
+    const error = t.find("error");
+    expect(error?.args[0]).toMatch(/guacd\) dropped the connection unexpectedly/);
+    expect(error?.args[1]).toBe(String(GUAC_STATUS.upstreamError));
+    expect(t.closeReason).toBe(String(GUAC_STATUS.upstreamError));
+    const audit = await auditItems(h.admin);
+    expect(audit.find((a) => a.action === "session.close")?.detail).toMatchObject({
+      reason: expect.stringMatching(/dropped the connection unexpectedly/) as unknown,
+    });
+  });
+
+  it("closes normally when guacd ends the session itself", async () => {
+    const h = await harness();
+    const id = await guacDevice(h.admin, "rdp", null);
+    const { t, guacd } = await connectReady(h, h.admin, id);
+    guacd.send("disconnect");
+    guacd.socket.end();
+    await t.until(() => t.closeCode !== null, "tunnel close");
+    expect(t.find("disconnect")).toBeDefined();
+    expect(t.find("error")).toBeUndefined();
+    expect(t.closeReason).toBe(String(GUAC_STATUS.success));
+  });
+});

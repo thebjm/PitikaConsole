@@ -78,6 +78,14 @@ declare module "guacamole-common-js" {
       onend: (() => void) | null;
     }
 
+    class ArrayBufferWriter {
+      constructor(stream: OutputStream);
+      blobLength: number;
+      sendData(data: ArrayBuffer): void;
+      sendEnd(): void;
+      onack: ((status: Status) => void) | null;
+    }
+
     class BlobWriter {
       constructor(stream: OutputStream);
       sendBlob(blob: Blob): void;
@@ -112,8 +120,18 @@ declare module "guacamole-common-js" {
       onEach(types: string[], listener: (event: Mouse.Event) => void): void;
     }
 
+    namespace Keyboard {
+      class ModifierState {
+        alt: boolean;
+        ctrl: boolean;
+        shift: boolean;
+        meta: boolean;
+      }
+    }
+
     class Keyboard {
       constructor(element?: Element | Document);
+      modifiers: Keyboard.ModifierState;
       onkeydown: ((keysym: number) => boolean | undefined) | null;
       onkeyup: ((keysym: number) => void) | null;
       press(keysym: number): boolean;

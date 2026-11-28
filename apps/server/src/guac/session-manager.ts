@@ -99,6 +99,8 @@ interface SessionRecord {
   lastTouch: number;
   bytesIn: number;
   bytesOut: number;
+  /** guacd ended the session itself (`disconnect` or `error`) rather than just hanging up. */
+  guacdSaidGoodbye: boolean;
 }
 
 export class GuacConnectError extends Error {
@@ -231,6 +233,7 @@ export class GuacSessionManager {
       lastTouch: 0,
       bytesIn: 0,
       bytesOut: 0,
+      guacdSaidGoodbye: false,
     };
     const issued = this.tokens.issue(id);
     record.pendingTimer = setTimeout(
@@ -589,6 +592,9 @@ export class GuacSessionManager {
     const forward = (instructions: GuacInstruction[]): void => {
       const out: string[] = [];
       for (const instruction of instructions) {
+        if (instruction.opcode === "disconnect" || instruction.opcode === "error") {
+          record.guacdSaidGoodbye = true;
+        }
         if (this.filterFromGuacd(record, instruction)) out.push(instruction.raw);
       }
       if (out.length === 0) return;
@@ -619,7 +625,19 @@ export class GuacSessionManager {
       forward(instructions);
     });
     socket.on("close", () => {
-      this.close(record, { status: GUAC_STATUS.success, reason: "connection closed" });
+      if (record.closed) return;
+      if (record.guacdSaidGoodbye) {
+        this.close(record, { status: GUAC_STATUS.success, reason: "connection closed" });
+        return;
+      }
+      // guacd hung up without a word: its connection process crashed or was killed (a known
+      // guacd 1.6.0 failure mode around RDP display resizes). Say so, instead of closing the
+      // tunnel as "success" and leaving a frozen picture in the tab.
+      this.fail(
+        record,
+        GUAC_STATUS.upstreamError,
+        "The remote desktop service (guacd) dropped the connection unexpectedly. Check the guacd container log.",
+      );
     });
   }
 

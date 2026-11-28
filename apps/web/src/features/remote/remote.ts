@@ -134,3 +134,39 @@ export function isTransientStatus(code: number): boolean {
     code === GUAC_STATUS.clientTimeout
   );
 }
+
+export interface RemoteSize {
+  width: number;
+  height: number;
+}
+
+/** Changes smaller than this (in CSS pixels, both ways) are not worth a remote resize. */
+export const RESIZE_MIN_DELTA = 8;
+
+/**
+ * The size to ask the remote desktop for, or null to leave it alone. RDP's display-update
+ * channel wants an even width (guacd rounds down) and 200..8192 px each way; every request
+ * makes Windows re-layout the desktop (and has made guacd 1.6.0 fall over), so repeats and
+ * pixel-level jitter are dropped.
+ */
+export function nextRemoteSize(
+  last: RemoteSize | null,
+  width: number,
+  height: number,
+): RemoteSize | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return null;
+  }
+  const next = {
+    width: Math.min(8192, Math.max(200, Math.floor(width / 2) * 2)),
+    height: Math.min(8192, Math.max(200, Math.floor(height))),
+  };
+  if (
+    last !== null &&
+    Math.abs(next.width - last.width) < RESIZE_MIN_DELTA &&
+    Math.abs(next.height - last.height) < RESIZE_MIN_DELTA
+  ) {
+    return null;
+  }
+  return next;
+}

@@ -85,6 +85,16 @@ export interface FakeGuacdOptions {
   version?: string;
   /** "error" answers select with an error; "hangup" closes right after select; "silent" never answers. */
   behaviour?: "normal" | "error" | "hangup" | "silent";
+  /**
+   * Behave like guacd 1.6.0's RDP plugin after connect: draw frames on its own (a `sync` every
+   * `frameMs`, optionally with `frameBytes` of image data) and acknowledge uploads like
+   * rdp/upload.c: `file` → "OK (STREAM BEGIN)", each `blob` → "OK (DATA RECEIVED)",
+   * `end` → "OK (STREAM END)". Clipboard streams get no acks, as in rdp/channels/cliprdr.c.
+   */
+  realistic?: boolean;
+  frameMs?: number;
+  /** Extra payload per frame (an unused image stream blob), to load the relay like a busy screen. */
+  frameBytes?: number;
 }
 
 export interface FakeGuacd {
@@ -106,6 +116,7 @@ export async function startFakeGuacd(options: FakeGuacdOptions = {}): Promise<Fa
     const decoder = new StringDecoder("utf8");
     let phase: "select" | "handshake" | "connected" = "select";
     let argNames: string[] = [];
+    const uploads = new Set<string>();
     const connection: FakeGuacdConnection = {
       socket,
       protocol: "",
@@ -157,11 +168,47 @@ export async function startFakeGuacd(options: FakeGuacdOptions = {}): Promise<Fa
             connection.send("ready", "$fake-connection");
             connection.send("size", 0, 1024, 768);
             connection.send("sync", 1);
+            if (options.realistic === true) {
+              let frame = 1;
+              const timer = setInterval(() => {
+                if (socket.destroyed) {
+                  clearInterval(timer);
+                  return;
+                }
+                frame += 1;
+                if (options.frameBytes !== undefined) {
+                  connection.send(
+                    "blob",
+                    "99",
+                    Buffer.alloc(options.frameBytes, frame).toString("base64"),
+                  );
+                }
+                connection.send("sync", frame);
+              }, options.frameMs ?? 25);
+              timer.unref();
+              socket.once("close", () => {
+                clearInterval(timer);
+              });
+            }
           }
           continue;
         }
         connection.received.push(instruction);
-        if (instruction.opcode === "sync") connection.send("sync", instruction.args[0] ?? "0");
+        if (options.realistic === true) {
+          const [stream = ""] = instruction.args;
+          // Same messages as guacd 1.6.0 src/protocols/rdp/upload.c.
+          if (instruction.opcode === "file") {
+            uploads.add(stream);
+            connection.send("ack", stream, "OK (STREAM BEGIN)", 0);
+          } else if (instruction.opcode === "blob" && uploads.has(stream)) {
+            connection.send("ack", stream, "OK (DATA RECEIVED)", 0);
+          } else if (instruction.opcode === "end" && uploads.delete(stream)) {
+            connection.send("ack", stream, "OK (STREAM END)", 0);
+          }
+        }
+        if (instruction.opcode === "sync" && options.realistic !== true) {
+          connection.send("sync", instruction.args[0] ?? "0");
+        }
         if (instruction.opcode === "disconnect") socket.end();
       }
     });

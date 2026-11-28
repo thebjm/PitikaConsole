@@ -8,6 +8,8 @@ import { apiClient } from "../../lib/api";
 import { platform } from "../../platform";
 import { useTerminalsStore } from "../../stores/terminals";
 import type { TunnelPhase } from "../ssh/tunnel";
+import { SessionFloatingBar, SessionViewButtons } from "../session-view/SessionView";
+import { useSessionView } from "../session-view/useSessionView";
 import { loadGuacamole } from "./loadGuacamole";
 import {
   KEYSYM,
@@ -17,10 +19,19 @@ import {
   fitScale,
   isTransientStatus,
   keysymForChar,
+  nextRemoteSize,
   tunnelData,
 } from "./remote";
+import type { RemoteSize } from "./remote";
+import { sendFileOverStream } from "./upload";
 
 type Client = GuacamoleNs.Client;
+type Tunnel = GuacamoleNs.WebSocketTunnel;
+
+/** Guacamole.Tunnel.State values. */
+const TUNNEL_OPEN = 1;
+const TUNNEL_CLOSED = 2;
+const TUNNEL_UNSTABLE = 3;
 
 export interface RemotePanelParams {
   connectionId: string;
@@ -40,7 +51,8 @@ const PHASE_LABEL: Record<Phase, string> = {
 };
 
 const MAX_AUTO_RECONNECTS = 5;
-const RESIZE_DEBOUNCE_MS = 250;
+/** Wait for the layout to settle before asking the remote desktop to resize. */
+const RESIZE_DEBOUNCE_MS = 400;
 
 interface Transfer {
   id: number;
@@ -63,11 +75,19 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
   const upsertTerminal = useTerminalsStore((s) => s.upsert);
   const removeTerminal = useTerminalsStore((s) => s.remove);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const displayRef = useRef<HTMLDivElement>(null);
   const typingRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const clientRef = useRef<Client | null>(null);
+  const tunnelRef = useRef<Tunnel | null>(null);
+  /** Last size the remote desktop was asked for (connect or `size`). */
+  const sentSizeRef = useRef<RemoteSize | null>(null);
+  /** Uploads run one at a time so stream indexes and acks never get mixed up. */
+  const uploadQueue = useRef<Promise<void>>(Promise.resolve());
+  /** Stops the running/queued uploads when the connection goes away. */
+  const uploadAborts = useRef(new Set<() => void>());
   const guacRef = useRef<typeof GuacamoleNs | null>(null);
   const keyboardRef = useRef<GuacamoleNs.Keyboard | null>(null);
   const generation = useRef(0);
@@ -90,6 +110,13 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [maxUpload, setMaxUpload] = useState<number | null>(null);
+  const [unstable, setUnstable] = useState(false);
+  const [keysOpen, setKeysOpen] = useState(false);
+  const view = useSessionView(api, rootRef);
+  const toggleViewRef = useRef(view.toggleFocus);
+  useEffect(() => {
+    toggleViewRef.current = view.toggleFocus;
+  }, [view.toggleFocus]);
 
   const updateTransfer = useCallback((id: number, patch: Partial<Transfer>) => {
     setTransfers((list) => list.map((t) => (t.id === id ? { ...t, ...patch } : t)));
@@ -112,10 +139,22 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     display.scale(scale);
   }, []);
 
+  const abortUploads = useCallback(() => {
+    for (const abort of [...uploadAborts.current]) abort();
+    uploadAborts.current.clear();
+  }, []);
+
   const teardown = useCallback(() => {
     clearTimeout(reconnectTimer.current);
+    abortUploads();
     const client = clientRef.current;
     clientRef.current = null;
+    const tunnel = tunnelRef.current;
+    tunnelRef.current = null;
+    if (tunnel) {
+      tunnel.onerror = null;
+      tunnel.onstatechange = null;
+    }
     if (keyboardRef.current) {
       keyboardRef.current.onkeydown = null;
       keyboardRef.current.onkeyup = null;
@@ -127,7 +166,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
       client.disconnect();
     }
     displayRef.current?.replaceChildren();
-  }, []);
+  }, [abortUploads]);
 
   const startRef = useRef<() => void>(() => undefined);
 
@@ -166,6 +205,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     );
     const client = new Guacamole.Client(tunnel);
     clientRef.current = client;
+    tunnelRef.current = tunnel;
     const display = client.getDisplay();
     const element = display.getElement();
     displayRef.current?.replaceChildren(element);
@@ -182,6 +222,14 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     const keyboard = keyboardRef.current;
     if (keyboard) {
       keyboard.onkeydown = (keysym) => {
+        const mods = keyboard.modifiers as GuacamoleNs.Keyboard.ModifierState | undefined;
+        if (keysym === KEYSYM.enter && mods?.ctrl === true && mods.alt) {
+          // Ctrl+Alt+Enter toggles Focus mode. Ctrl and Alt already went to the remote
+          // computer, so let go of them there too.
+          keyboard.reset();
+          toggleViewRef.current();
+          return false;
+        }
         clientRef.current?.sendKeyEvent(1, keysym);
         return false;
       };
@@ -196,6 +244,39 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     client.onname = (name) => {
       setRemoteName(name);
     };
+    // One end per connection attempt: the server's `error` instruction, the tunnel closing and
+    // the client's DISCONNECTED state can all report the same failure.
+    let ended = false;
+    const failed = (code: number, message: string | undefined) => {
+      if (stale() || ended) return;
+      ended = true;
+      setPhase("closed");
+      setUnstable(false);
+      keyboardRef.current?.reset();
+      abortUploads();
+      const text = describeStatus(code, message);
+      if (wasReady.current && isTransientStatus(code) && attempts.current < MAX_AUTO_RECONNECTS) {
+        attempts.current += 1;
+        const delay = 1000 * 2 ** (attempts.current - 1);
+        setNotice(
+          `${text} Reconnecting in ${String(delay / 1000)} s (attempt ${String(attempts.current)} of ${String(MAX_AUTO_RECONNECTS)}).`,
+        );
+        reconnectTimer.current = setTimeout(() => {
+          startRef.current();
+        }, delay);
+        return;
+      }
+      setError(text);
+    };
+    const closedQuietly = () => {
+      if (stale() || ended) return;
+      ended = true;
+      setPhase("closed");
+      setUnstable(false);
+      keyboardRef.current?.reset();
+      abortUploads();
+      if (wasReady.current) setNotice("The connection was closed.");
+    };
     client.onstatechange = (state) => {
       if (stale()) return;
       // 3 CONNECTED, 5 DISCONNECTED (Guacamole.Client.State).
@@ -207,29 +288,23 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
         rescale();
         viewportRef.current?.focus();
       } else if (state === 5) {
-        setPhase("closed");
+        closedQuietly();
       }
     };
     client.onerror = (status) => {
+      failed(status.code, status.message);
+    };
+    // Guacamole.Client never looks at its tunnel's health: without these, a dropped WebSocket
+    // (server restart, network, guacd crash) left the tab saying "Connected" over a frozen
+    // picture.
+    tunnel.onerror = (status) => {
+      failed(status.code, status.message);
+    };
+    tunnel.onstatechange = (state) => {
       if (stale()) return;
-      setPhase("closed");
-      const message = describeStatus(status.code, status.message);
-      if (
-        wasReady.current &&
-        isTransientStatus(status.code) &&
-        attempts.current < MAX_AUTO_RECONNECTS
-      ) {
-        attempts.current += 1;
-        const delay = 1000 * 2 ** (attempts.current - 1);
-        setNotice(
-          `${message} Reconnecting in ${String(delay / 1000)} s (attempt ${String(attempts.current)} of ${String(MAX_AUTO_RECONNECTS)}).`,
-        );
-        reconnectTimer.current = setTimeout(() => {
-          startRef.current();
-        }, delay);
-        return;
-      }
-      setError(message);
+      if (state === TUNNEL_UNSTABLE) setUnstable(true);
+      else if (state === TUNNEL_OPEN) setUnstable(false);
+      else if (state === TUNNEL_CLOSED) closedQuietly();
     };
     client.onrequired = (parameters) => {
       setAnswers({});
@@ -281,13 +356,14 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     const viewport = viewportRef.current;
     const width = viewport?.clientWidth ?? 1024;
     const height = viewport?.clientHeight ?? 768;
+    sentSizeRef.current = nextRemoteSize(null, width, height);
     try {
       client.connect(tunnelData(created.token, width, height, browserTimezone()));
     } catch {
       setPhase("closed");
       setError("Could not open the remote session tunnel.");
     }
-  }, [connectionId, rescale, teardown, updateTransfer]);
+  }, [abortUploads, connectionId, rescale, teardown, updateTransfer]);
 
   useEffect(() => {
     startRef.current = () => {
@@ -302,12 +378,23 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     const viewport = viewportRef.current;
     let observer: ResizeObserver | null = null;
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    let releaseKeys: () => void = () => undefined;
     const kickoff = setTimeout(() => {
       void loadGuacamole()
         .then((Guacamole) => {
           if (disposed.current || !viewport) return;
           guacRef.current = Guacamole;
           keyboardRef.current = new Guacamole.Keyboard(viewport);
+          // Keys held while focus leaves the session would stay "down" on the remote side.
+          const release = () => {
+            keyboardRef.current?.reset();
+          };
+          viewport.addEventListener("blur", release);
+          window.addEventListener("blur", release);
+          releaseKeys = () => {
+            viewport.removeEventListener("blur", release);
+            window.removeEventListener("blur", release);
+          };
           startRef.current();
         })
         .catch(() => {
@@ -319,9 +406,18 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
           const client = clientRef.current;
-          if (client && viewport && viewport.clientWidth > 0 && viewport.clientHeight > 0) {
-            // RDP with display-update follows the tab; VNC/Telnet ignore it and we scale instead.
-            client.sendSize(viewport.clientWidth, viewport.clientHeight);
+          if (client && viewport) {
+            // RDP follows the tab (display-update); VNC/Telnet ignore it and we scale instead.
+            // Only real size changes are sent: each one re-lays out the remote desktop.
+            const next = nextRemoteSize(
+              sentSizeRef.current,
+              viewport.clientWidth,
+              viewport.clientHeight,
+            );
+            if (next) {
+              sentSizeRef.current = next;
+              client.sendSize(next.width, next.height);
+            }
           }
           rescale();
         }, RESIZE_DEBOUNCE_MS);
@@ -334,6 +430,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
       clearTimeout(kickoff);
       clearTimeout(resizeTimer);
       observer?.disconnect();
+      releaseKeys();
       teardown();
       keyboardRef.current = null;
     };
@@ -363,6 +460,24 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
   const ready = phase === "ready";
   const closed = phase === "closed";
 
+  // Entering or leaving Focus/Full screen: keep typing going to the remote computer. The
+  // ResizeObserver then sends one size update once the new layout has settled.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      viewportRef.current?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [view.mode]);
+
+  /** Keyboard input goes to the viewport; hand focus back after any toolbar action. */
+  const focusSession = () => {
+    requestAnimationFrame(() => {
+      viewportRef.current?.focus();
+    });
+  };
+
   const sendKeys = (keys: number[]) => {
     const client = clientRef.current;
     if (!client) return;
@@ -379,6 +494,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     writer.sendText(text);
     writer.sendEnd();
     setNotice("Clipboard sent to the remote computer. Paste there with Ctrl+V.");
+    focusSession();
   };
 
   const pasteFromBrowser = () => {
@@ -394,10 +510,50 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     );
   };
 
+  const uploadOne = (file: File, id: number): Promise<void> =>
+    new Promise((resolve) => {
+      const client = clientRef.current;
+      const Guacamole = guacRef.current;
+      if (!client || !Guacamole) {
+        updateTransfer(id, { state: "failed", message: "Not connected" });
+        resolve();
+        return;
+      }
+      const stream = client.createFileStream(file.type || "application/octet-stream", file.name);
+      const writer = new Guacamole.ArrayBufferWriter(stream);
+      const settle = (patch: Partial<Transfer>) => {
+        uploadAborts.current.delete(abort);
+        updateTransfer(id, patch);
+        resolve();
+      };
+      const handle = sendFileOverStream(
+        writer,
+        file,
+        {
+          onProgress: (bytes) => {
+            updateTransfer(id, { bytes });
+          },
+          onDone: () => {
+            settle({ bytes: file.size, state: "done" });
+          },
+          onError: (status, reason) => {
+            settle({
+              state: "failed",
+              message: status ? describeStatus(status.code, reason) : reason,
+            });
+          },
+        },
+        { blobBytes: writer.blobLength },
+      );
+      const abort = () => {
+        handle.cancel();
+        settle({ state: "failed", message: "Interrupted: the connection closed" });
+      };
+      uploadAborts.current.add(abort);
+    });
+
   const upload = (files: FileList | null) => {
-    const client = clientRef.current;
-    const Guacamole = guacRef.current;
-    if (!files || !client || !Guacamole) return;
+    if (!files || !clientRef.current || !guacRef.current) return;
     for (const file of Array.from(files)) {
       const id = ++transferSeq.current;
       if (maxUpload !== null && file.size > maxUpload) {
@@ -419,33 +575,10 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
         ...list,
         { id, name: file.name, direction: "up", bytes: 0, total: file.size, state: "running" },
       ]);
-      const stream = client.createFileStream(file.type || "application/octet-stream", file.name);
-      const writer = new Guacamole.BlobWriter(stream);
-      writer.onack = (status) => {
-        if (status.isError()) {
-          updateTransfer(id, {
-            state: "failed",
-            message: describeStatus(status.code, status.message),
-          });
-        }
-      };
-      writer.onprogress = (_blob, offset) => {
-        updateTransfer(id, { bytes: offset });
-      };
-      writer.oncomplete = () => {
-        writer.sendEnd();
-        setTransfers((list) =>
-          list.map((t) =>
-            t.id === id && t.state === "running" ? { ...t, bytes: file.size, state: "done" } : t,
-          ),
-        );
-      };
-      writer.onerror = () => {
-        updateTransfer(id, { state: "failed", message: "Could not read the file" });
-      };
-      writer.sendBlob(file);
+      uploadQueue.current = uploadQueue.current.then(() => uploadOne(file, id));
     }
     if (fileRef.current) fileRef.current.value = "";
+    focusSession();
   };
 
   const typeText = (text: string) => {
@@ -485,212 +618,341 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
   };
 
   const toolbarButton = "!px-2 !py-0.5 text-xs";
+  const immersive = view.mode !== "normal";
+
+  const keyButtons = KEY_ACTIONS.map((action) => (
+    <Button
+      key={action.label}
+      className={toolbarButton}
+      disabled={!ready}
+      title={action.title}
+      onClick={() => {
+        sendKeys(action.keys);
+      }}
+    >
+      {action.label}
+    </Button>
+  ));
 
   return (
-    <div className="flex h-full flex-col bg-white dark:bg-slate-950" data-testid="remote-panel">
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-2 py-1 text-xs dark:border-slate-800">
-        <span
-          data-testid="remote-status"
-          className={`font-medium ${ready ? "text-emerald-600 dark:text-emerald-400" : closed ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400"}`}
-        >
-          {PHASE_LABEL[phase]}
-        </span>
-        <span className="truncate text-slate-500">
-          {protocol.toUpperCase()} · {label}
-          {remoteName ? ` · ${remoteName}` : ""}
-        </span>
-        <div className="ml-auto flex flex-wrap gap-1">
-          {closed ? (
-            <Button className={toolbarButton} onClick={reconnect}>
-              Reconnect
-            </Button>
-          ) : null}
-          <Button
-            className={toolbarButton}
-            aria-pressed={fit}
-            title={
-              fit ? "Showing the whole screen; click for 1:1 pixels" : "Fit the screen to the tab"
-            }
-            onClick={() => {
-              fitRef.current = !fit;
-              setFit(!fit);
-              rescale();
-            }}
-          >
-            {fit ? "Fit" : "1:1"}
-          </Button>
-          <Button
-            className={toolbarButton}
-            disabled={!ready}
-            aria-expanded={clipboardOpen}
-            onClick={() => {
-              setClipboardOpen((v) => !v);
-            }}
-          >
-            Clipboard
-          </Button>
-          <Button
-            className={toolbarButton}
-            disabled={!ready}
-            onClick={pasteFromBrowser}
-            title="Send this computer's clipboard to the remote one"
-          >
-            Paste
-          </Button>
-          {protocol === "rdp" ? (
-            <>
+    <div
+      ref={rootRef}
+      className="relative flex h-full flex-col bg-white dark:bg-slate-950"
+      data-testid="remote-panel"
+      data-view-mode={view.mode}
+    >
+      {immersive ? null : (
+        <>
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-2 py-1 text-xs dark:border-slate-800">
+            <span
+              data-testid="remote-status"
+              className={`font-medium ${ready && !unstable ? "text-emerald-600 dark:text-emerald-400" : closed ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400"}`}
+            >
+              {ready && unstable ? "Connection unstable" : PHASE_LABEL[phase]}
+            </span>
+            <span className="truncate text-slate-500">
+              {protocol.toUpperCase()} · {label}
+              {remoteName ? ` · ${remoteName}` : ""}
+            </span>
+            <div className="ml-auto flex flex-wrap gap-1">
+              {closed ? (
+                <Button className={toolbarButton} onClick={reconnect}>
+                  Reconnect
+                </Button>
+              ) : null}
+              <Button
+                className={toolbarButton}
+                aria-pressed={fit}
+                title={
+                  fit
+                    ? "Showing the whole screen; click for 1:1 pixels"
+                    : "Fit the screen to the tab"
+                }
+                onClick={() => {
+                  fitRef.current = !fit;
+                  setFit(!fit);
+                  rescale();
+                  focusSession();
+                }}
+              >
+                {fit ? "Fit" : "1:1"}
+              </Button>
+              <SessionViewButtons view={view} className={toolbarButton} />
               <Button
                 className={toolbarButton}
                 disabled={!ready}
-                onClick={() => fileRef.current?.click()}
-                title="Upload into the redirected PitikaConsole drive (needs drive redirection on the connection)"
-              >
-                Upload
-              </Button>
-              <input
-                ref={fileRef}
-                type="file"
-                multiple
-                hidden
-                data-testid="remote-upload"
-                onChange={(e) => {
-                  upload(e.target.files);
+                aria-expanded={clipboardOpen}
+                onClick={() => {
+                  setClipboardOpen((v) => !v);
                 }}
-              />
-            </>
-          ) : null}
-          <Button
-            className={toolbarButton}
-            disabled={!ready}
-            title="Show the on-screen keyboard (touch devices)"
-            onClick={() => typingRef.current?.focus()}
+              >
+                Clipboard
+              </Button>
+              <Button
+                className={toolbarButton}
+                disabled={!ready}
+                onClick={pasteFromBrowser}
+                title="Send this computer's clipboard to the remote one"
+              >
+                Paste
+              </Button>
+              {protocol === "rdp" ? (
+                <Button
+                  className={toolbarButton}
+                  disabled={!ready}
+                  onClick={() => fileRef.current?.click()}
+                  title="Upload into the redirected PitikaConsole drive (needs drive redirection on the connection)"
+                >
+                  Upload
+                </Button>
+              ) : null}
+              <Button
+                className={toolbarButton}
+                disabled={!ready}
+                title="Show the on-screen keyboard (touch devices)"
+                onClick={() => typingRef.current?.focus()}
+              >
+                Keyboard
+              </Button>
+              {!closed ? (
+                <Button variant="ghost" className={toolbarButton} onClick={disconnect}>
+                  Disconnect
+                </Button>
+              ) : null}
+            </div>
+          </div>
+          <div
+            className="flex flex-wrap items-center gap-1 border-b border-slate-200 px-2 py-1 text-xs dark:border-slate-800"
+            role="toolbar"
+            aria-label="Special keys"
           >
-            Keyboard
-          </Button>
-          {!closed ? (
-            <Button variant="ghost" className={toolbarButton} onClick={disconnect}>
-              Disconnect
-            </Button>
-          ) : null}
-        </div>
-      </div>
-      <div
-        className="flex flex-wrap items-center gap-1 border-b border-slate-200 px-2 py-1 text-xs dark:border-slate-800"
-        role="toolbar"
-        aria-label="Special keys"
-      >
-        {KEY_ACTIONS.map((action) => (
-          <Button
-            key={action.label}
-            className={toolbarButton}
-            disabled={!ready}
-            title={action.title}
-            onClick={() => {
-              sendKeys(action.keys);
-            }}
-          >
-            {action.label}
-          </Button>
-        ))}
+            {keyButtons}
+            <input
+              ref={typingRef}
+              aria-label="Type on the remote computer"
+              placeholder="Type here (touch keyboard)"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              disabled={!ready}
+              className="ml-auto w-44 rounded border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") sendKeys([KEYSYM.enter]);
+                else if (e.key === "Backspace") sendKeys([KEYSYM.backspace]);
+                else return;
+                e.preventDefault();
+              }}
+              onChange={(e) => {
+                typeText(e.target.value);
+                e.target.value = "";
+              }}
+            />
+          </div>
+        </>
+      )}
+      {protocol === "rdp" ? (
         <input
-          ref={typingRef}
-          aria-label="Type on the remote computer"
-          placeholder="Type here (touch keyboard)"
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          disabled={!ready}
-          className="ml-auto w-44 rounded border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") sendKeys([KEYSYM.enter]);
-            else if (e.key === "Backspace") sendKeys([KEYSYM.backspace]);
-            else return;
-            e.preventDefault();
-          }}
+          ref={fileRef}
+          type="file"
+          multiple
+          hidden
+          data-testid="remote-upload"
           onChange={(e) => {
-            typeText(e.target.value);
-            e.target.value = "";
+            upload(e.target.files);
           }}
         />
-      </div>
-      {error && closed ? (
+      ) : null}
+      <div className="relative min-h-0 flex-1">
         <div
-          role="alert"
-          className="border-b border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-200"
+          ref={viewportRef}
+          tabIndex={0}
+          data-testid="remote-viewport"
+          aria-label={`Remote screen of ${label}`}
+          className={`absolute inset-0 bg-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${fit ? "overflow-hidden" : "overflow-auto"}`}
+          onMouseDown={() => viewportRef.current?.focus()}
         >
-          {error}
+          <div ref={displayRef} className="inline-block" data-testid="remote-display" />
         </div>
-      ) : null}
-      {notice ? (
-        <div role="status" className="px-3 py-1 text-xs text-slate-600 dark:text-slate-400">
-          {notice}
-        </div>
-      ) : null}
-      {clipboardOpen ? (
-        <div className="flex items-start gap-2 border-b border-slate-200 px-2 py-1 text-xs dark:border-slate-800">
-          <textarea
-            aria-label="Remote clipboard"
-            value={clipboardText}
-            rows={3}
-            onChange={(e) => {
-              setClipboardText(e.target.value);
-            }}
-            className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-          />
-          <div className="flex flex-col gap-1">
-            <Button
-              className={toolbarButton}
-              onClick={() => {
-                sendClipboard(clipboardText);
-              }}
+        {/* Messages, the clipboard box and transfers float over the screen: if they took
+            space from it, every one of them would resize the remote desktop. */}
+        <div
+          className={`pointer-events-none absolute inset-x-2 z-20 flex flex-col items-stretch gap-1 sm:left-auto sm:w-[28rem] ${immersive ? "top-8" : "top-2"}`}
+          data-testid="remote-overlays"
+        >
+          {error && closed ? (
+            <div
+              role="alert"
+              className="pointer-events-auto rounded border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800 shadow dark:border-rose-900 dark:bg-rose-950 dark:text-rose-200"
             >
-              Send
-            </Button>
-            <Button
-              className={toolbarButton}
-              onClick={() => {
-                void platform.clipboard.writeText(clipboardText).then(
-                  () => {
-                    setNotice("Copied to this computer's clipboard.");
-                  },
-                  () => {
-                    setNotice("The browser did not allow clipboard access.");
-                  },
-                );
-              }}
+              {error}
+            </div>
+          ) : null}
+          {notice ? (
+            <div
+              role="status"
+              className="pointer-events-auto flex items-start gap-2 rounded border border-slate-300 bg-white/95 px-3 py-1 text-xs text-slate-700 shadow dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-300"
             >
-              Copy here
-            </Button>
-          </div>
+              <span className="flex-1">{notice}</span>
+              <button
+                type="button"
+                aria-label="Dismiss"
+                className="text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                onClick={() => {
+                  setNotice(null);
+                  focusSession();
+                }}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+          {view.fullscreenError ? (
+            <div
+              role="status"
+              className="pointer-events-auto rounded border border-amber-300 bg-amber-50 px-3 py-1 text-xs text-amber-800 shadow dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
+            >
+              {view.fullscreenError}
+            </div>
+          ) : null}
+          {clipboardOpen ? (
+            <div
+              className="pointer-events-auto flex items-start gap-2 rounded border border-slate-300 bg-white/95 p-2 text-xs shadow dark:border-slate-700 dark:bg-slate-900/95"
+              data-testid="remote-clipboard"
+            >
+              <textarea
+                aria-label="Remote clipboard"
+                value={clipboardText}
+                rows={3}
+                onChange={(e) => {
+                  setClipboardText(e.target.value);
+                }}
+                className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              />
+              <div className="flex flex-col gap-1">
+                <Button
+                  className={toolbarButton}
+                  onClick={() => {
+                    sendClipboard(clipboardText);
+                  }}
+                >
+                  Send
+                </Button>
+                <Button
+                  className={toolbarButton}
+                  onClick={() => {
+                    void platform.clipboard.writeText(clipboardText).then(
+                      () => {
+                        setNotice("Copied to this computer's clipboard.");
+                      },
+                      () => {
+                        setNotice("The browser did not allow clipboard access.");
+                      },
+                    );
+                  }}
+                >
+                  Copy here
+                </Button>
+                <Button
+                  variant="ghost"
+                  className={toolbarButton}
+                  onClick={() => {
+                    setClipboardOpen(false);
+                    focusSession();
+                  }}
+                >
+                  Close
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {transfers.length > 0 ? (
+            <div
+              className="pointer-events-auto rounded border border-slate-300 bg-white/95 px-3 py-1 text-xs shadow dark:border-slate-700 dark:bg-slate-900/95"
+              data-testid="remote-transfers"
+            >
+              <ul className="max-h-24 overflow-y-auto">
+                {transfers.map((t) => (
+                  <li key={t.id} className="flex gap-2">
+                    <span>{t.direction === "up" ? "Upload" : "Download"}</span>
+                    <span className="truncate font-medium">{t.name}</span>
+                    <span className="text-slate-500">
+                      {t.state === "running"
+                        ? `${String(Math.round(t.bytes / 1024))} KiB${t.total ? ` of ${String(Math.round(t.total / 1024))} KiB` : ""}`
+                        : t.state === "done"
+                          ? "done"
+                          : `failed${t.message ? `: ${t.message}` : ""}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {transfers.every((t) => t.state !== "running") ? (
+                <button
+                  type="button"
+                  className="mt-1 text-slate-500 underline hover:text-slate-900 dark:hover:text-slate-100"
+                  onClick={() => {
+                    setTransfers([]);
+                    focusSession();
+                  }}
+                >
+                  Clear
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
-      ) : null}
-      {transfers.length > 0 ? (
-        <ul className="max-h-24 overflow-y-auto border-b border-slate-200 px-3 py-1 text-xs dark:border-slate-800">
-          {transfers.map((t) => (
-            <li key={t.id} className="flex gap-2">
-              <span>{t.direction === "up" ? "Upload" : "Download"}</span>
-              <span className="truncate font-medium">{t.name}</span>
-              <span className="text-slate-500">
-                {t.state === "running"
-                  ? `${String(Math.round(t.bytes / 1024))} KiB${t.total ? ` of ${String(Math.round(t.total / 1024))} KiB` : ""}`
-                  : t.state === "done"
-                    ? "done"
-                    : `failed${t.message ? `: ${t.message}` : ""}`}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <div
-        ref={viewportRef}
-        tabIndex={0}
-        data-testid="remote-viewport"
-        aria-label={`Remote screen of ${label}`}
-        className={`relative min-h-0 flex-1 bg-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${fit ? "overflow-hidden" : "overflow-auto"}`}
-        onMouseDown={() => viewportRef.current?.focus()}
-      >
-        <div ref={displayRef} className="inline-block" data-testid="remote-display" />
       </div>
+      <SessionFloatingBar view={view} label={`${protocol.toUpperCase()} · ${label}`}>
+        <span
+          className={
+            ready && !unstable ? "text-emerald-400" : closed ? "text-rose-400" : "text-amber-400"
+          }
+          data-testid="remote-floating-status"
+        >
+          {ready && unstable ? "Unstable" : PHASE_LABEL[phase]}
+        </span>
+        {closed ? (
+          <Button className={toolbarButton} onClick={reconnect}>
+            Reconnect
+          </Button>
+        ) : null}
+        <Button
+          className={toolbarButton}
+          aria-expanded={keysOpen}
+          onClick={() => {
+            setKeysOpen((v) => !v);
+          }}
+        >
+          Keys
+        </Button>
+        <Button
+          className={toolbarButton}
+          disabled={!ready}
+          aria-expanded={clipboardOpen}
+          onClick={() => {
+            setClipboardOpen((v) => !v);
+          }}
+        >
+          Clipboard
+        </Button>
+        {protocol === "rdp" ? (
+          <Button
+            className={toolbarButton}
+            disabled={!ready}
+            onClick={() => fileRef.current?.click()}
+          >
+            Upload
+          </Button>
+        ) : null}
+        {keysOpen ? (
+          <div
+            role="toolbar"
+            aria-label="Special keys (floating)"
+            className="flex basis-full flex-wrap justify-center gap-1"
+          >
+            {keyButtons}
+          </div>
+        ) : null}
+      </SessionFloatingBar>
       <Dialog
         open={required !== null && required.length > 0}
         title="Sign in to the remote computer"

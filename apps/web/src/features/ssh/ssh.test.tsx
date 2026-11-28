@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workspace } from "../workspace/Workspace";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useTerminalsStore } from "../../stores/terminals";
+import { useSessionViewStore } from "../../stores/sessionView";
 import { mockApi } from "../../test/fakeApi";
 import { breadcrumbs } from "./paths";
 
@@ -126,6 +127,15 @@ describe("TerminalPanel", () => {
     expect(Object.values(useTerminalsStore.getState().byPanel)).toEqual([
       expect.objectContaining({ phase: "ready", sessionId: SESSION_ID }),
     ]);
+
+    // Focus mode: the toolbar gives way to the floating bar; Exit brings it back.
+    await userEvent.click(screen.getByRole("button", { name: "Focus" }));
+    expect(screen.getByTestId("terminal-panel")).toHaveAttribute("data-view-mode", "focus");
+    expect(useSessionViewStore.getState().focusPanelId).toBe("terminal:test");
+    expect(screen.getByTestId("terminal-status")).not.toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Exit focus" }));
+    expect(screen.getByTestId("terminal-panel")).toHaveAttribute("data-view-mode", "normal");
+    expect(useSessionViewStore.getState().focusPanelId).toBeNull();
   });
 
   it("shows a clear error when the host key changed", async () => {

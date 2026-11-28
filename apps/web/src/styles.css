@@ -22,3 +22,8 @@ body {
     sans-serif;
   -webkit-tap-highlight-color: transparent;
 }
+
+/* Focus mode (a session fills the window): hide the dockview sub-tab strip too. */
+.pc-focus-mode .dv-tabs-and-actions-container {
+  display: none !important;
+}

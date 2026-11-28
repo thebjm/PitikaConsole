@@ -10,8 +10,20 @@
   "Open RDP/VNC/Telnet" buttons on the device edit tab.
 - **Scaling:** **Fit** (default) scales the remote screen down to the tab; **1:1** shows real
   pixels with scrollbars. **RDP follows the tab size**: the first size comes from the tab and
-  later resizes are sent as `size` (guacd uses the RDP display-update channel). Set a fixed
-  width/height on the connection to turn that off. VNC and Telnet keep their size and are scaled.
+  later resizes are sent as `size` (guacd uses the RDP display-update channel). Only real size
+  changes are sent (even width, at least 8 px difference, 400 ms after the layout settles).
+  The connection's **Resize** option picks "Follow the tab live" (default, display-update),
+  "Reconnect at the new size" or "Keep the first size and scale"; a fixed width/height also
+  turns it off. VNC and Telnet keep their size and are scaled.
+- **Focus and Full screen** (RDP/VNC/Telnet and SSH tabs): **Focus** hides the header, user
+  menu, sidebar, banners, status bar and the sub-tab strip so the session fills the browser
+  window; **Full screen** puts the session on the whole monitor (browser Fullscreen API). In
+  both, a small bar at the top shows for a moment, then tucks into a handle that comes back
+  when the pointer reaches the top edge (or the handle is tapped). It has the status,
+  **Keys** (the special keys bar), **Clipboard**, **Upload**, a switch to the other mode and
+  **Exit**. Esc leaves Full screen (browser rule); **Ctrl+Alt+Enter** toggles Focus (and leaves
+  Full screen) without reaching the remote computer. If the browser refuses full screen, Focus
+  is used instead. Keyboard focus returns to the session after every switch.
 - **Keyboard:** typing goes to the remote computer while the screen has focus (click it).
   The **special keys bar** sends Ctrl+Alt+Del, Win, Esc, Tab, Alt+Tab and the arrows. On
   phones/tablets **Keyboard** focuses a small text box that brings up the on-screen keyboard;
@@ -25,10 +37,16 @@
 - **File transfer (RDP):** with "File transfer drive" on the connection, the remote computer
   shows a drive named **PitikaConsole**. **Upload** puts files into it (size limit shown before
   sending); files the remote user copies into the drive's **Download** folder are sent to the
-  browser as downloads. Progress is listed under the toolbar.
+  browser as downloads. Progress is listed over the top right of the screen. Uploads run one
+  at a time, one 6 KiB blob per guacd acknowledgement.
 - **Sign-in prompt:** if a connection has no saved credential (or the remote asks again), the
   tab asks for username/password/domain and sends them to guacd through the server. They are
   not saved.
+- **Messages float over the screen** (notices, errors, the Clipboard box, transfers) instead of
+  pushing it down, so they never resize the remote desktop.
+- **Connection health:** the tab watches the WebSocket tunnel itself (Guacamole.Client does not):
+  "Connection unstable" when nothing arrived for a while, and Disconnected (plus auto-reconnect
+  where it applies) when the tunnel drops, instead of a frozen picture labelled Connected.
 - **Reconnect:** a Reconnect button after any close; a drop after the session was connected
   (guacd/upstream timeout or error) reconnects automatically with backoff (1, 2, 4, 8, 16 s,
   5 tries). Wrong passwords, admin "end session" and sign-out never auto-reconnect. Errors use
@@ -125,6 +143,59 @@
 - **Separate session limit** for remote desktops so SSH tabs and RDP tabs do not starve each
   other.
 
+## Follow-up (2026-11-28): "the remote window freezes after Upload or sending the clipboard"
+
+Reported on nmsserver with the real guacd 1.6.0 and a Windows 11 PC: after **Send** on the
+clipboard (the "Clipboard sent…" notice appeared) or an **Upload**, the picture stopped
+updating while the status still said Connected.
+
+**Root causes found**
+
+1. **The tab never noticed a dead tunnel.** `Guacamole.Client` only hooks its tunnel's
+   `oninstruction`; it ignores the tunnel's `onerror`/`onstatechange`. Whenever the WebSocket
+   closed or guacamole-common-js closed it itself, the panel kept showing "Connected" over the
+   last frame: the "freeze". Now the panel watches the tunnel (Disconnected + auto-reconnect,
+   "Connection unstable" on silence).
+2. **Uploads broke the tunnel.** guacd 1.6.0 acknowledges the `file` instruction itself
+   ("OK (STREAM BEGIN)", `src/protocols/rdp/upload.c`) and then every blob. `Guacamole.BlobWriter`
+   treats every ack as "send the next chunk", so the extra first ack starts a second read on the
+   same `FileReader`. With a busy RDP screen the next ack arrives while that read is still running,
+   `readAsArrayBuffer` throws `InvalidStateError` inside the WebSocket message handler, and
+   guacamole-common-js closes the tunnel with "The object is in an invalid state." (reproduced
+   with the real library in `upload.test.ts`, and end-to-end with real guacamole-common-js,
+   the real server and a guacd-like fake). Replaced by `upload.ts`: wait for guacd's first ack,
+   exactly one blob in flight, no parallel reads, one `end`, uploads queued one at a time.
+3. **Every notice resized the remote desktop.** The notice line, the Clipboard box and the
+   transfers list were rows above the screen, so showing them shrank it and sent an RDP
+   display-update resize (the screenshot shows the desktop scaled down to the new, narrower
+   size). Each resize makes Windows re-layout the desktop, and guacd 1.6.0 has open bugs around
+   resizes (e.g. GUACAMOLE-2183, guacd crashing when the browser window is resized). Now those
+   float over the screen, and only real size changes are sent (see Scaling). If a PC still has
+   trouble, set the connection's **Resize** to "Reconnect at the new size" or "Keep the first
+   size and scale".
+4. **guacd hanging up was reported as success.** If guacd's connection process exits without a
+   word (a crash), the server closed the WebSocket with status 0, which guacamole-common-js
+   treats as a clean close. Now the browser gets an error ("The remote desktop service (guacd)
+   dropped the connection unexpectedly. Check the guacd container log.", status 0x0203) and the
+   audit log's `session.close` reason says so. A normal `disconnect`/`error` from guacd still
+   closes quietly.
+
+Also: keyboard focus goes back to the screen after Send, Upload, Fit and the keys bar, and held
+keys are released on the remote side when the screen or the window loses focus (no stuck
+Ctrl/Alt).
+
+The server relay itself was checked against guacd/guacamole-common-js 1.6.0 behaviour and was
+correct: acks for client streams are forwarded, stream indexes for each direction are tracked
+separately, lengths are counted in code points, the internal ping is answered locally, and
+backpressure pauses/resumes guacd reads. New integration tests pin that down with a fake guacd
+that behaves like the real one (frames on its own, upload acks with guacd's exact messages,
+no clipboard acks, non-ASCII clipboard text and mimetypes).
+
+**Not verifiable here:** a real guacd/Windows pair. If the freeze still happens, the tab should
+now say Disconnected (with the reason) instead of freezing; check
+`docker logs pitika-guacd` and the audit log's `session.close` reason, and try Resize = "Keep
+the first size and scale" on the connection.
+
 ## Testing on nmsserver
 
 guacd is already running there (`pitika-guacd`, `127.0.0.1:4822`), which matches the defaults,
@@ -159,10 +230,15 @@ would mean the container itself).
    Microsoft account use the account e-mail and its password). Security **Any** or **NLA**;
    tick **Ignore the server certificate** (Windows uses a self-signed cert).
 4. Open RDP from the chooser: the desktop should appear and follow the tab size. Try Ctrl+Alt+Del
-   from the keys bar, copy text both ways, resize the tab.
-5. File transfer: tick **File transfer drive**, reconnect, upload a file, open "This PC" →
-   **PitikaConsole** on Windows; copy a file into its **Download** folder to get it in the browser.
-6. Sessions page: the RDP session is listed; **End** closes it with a message in the tab.
+   from the keys bar, copy text both ways (Clipboard → Send several times: the screen keeps
+   updating and keeps its size), resize the tab.
+5. Focus and Full screen: **Focus** (or Ctrl+Alt+Enter) and **Full screen** in the toolbar;
+   move the pointer to the top edge for the floating bar, try **Keys** → Ctrl+Alt+Del, **Exit**,
+   Esc in Full screen, Ctrl+Alt+Enter again. The desktop should resize once to the new size.
+6. File transfer: tick **File transfer drive**, reconnect, upload a file (try a few MB and
+   several files at once), open "This PC" → **PitikaConsole** on Windows; copy a file into its
+   **Download** folder to get it in the browser. The screen should keep updating meanwhile.
+7. Sessions page: the RDP session is listed; **End** closes it with a message in the tab.
 
 **VNC** (for example on nmsserver itself or another Linux VM)
 
@@ -200,6 +276,20 @@ containers (they do not conflict: the Compose one has no published port).
 - `pnpm audit --audit-level=high`: no high/critical. (One moderate, the existing esbuild
   advisory under `drizzle-kit`, dev only.)
 - Vite dev mode starts and serves the app and the guacamole module.
+
+### Follow-up results (2026-11-28, after the freeze report)
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm build`: pass. `pnpm audit --audit-level=high`: no
+  high/critical (same moderate dev-only esbuild advisory).
+- `pnpm test`: **242 passed** (server 125, web 74, shared 33, deploy 10). New: uploader unit
+  tests plus a test showing the stock `BlobWriter` throwing under guacd's ack order; panel tests
+  for tunnel loss/instability, overlays not resizing, focus returning, uploads one blob per ack,
+  resize de-duplication, Focus/Full screen/Ctrl+Alt+Enter (StrictMode); AppShell hiding its
+  chrome in Focus; SSH Focus; server tests with a guacd-like fake (upload acks, display keeps
+  flowing, non-ASCII clipboard both ways, guacd hang-up reported as an error, normal guacd
+  disconnect); `resizeMethod` schema/params. The panel and server tests fail on the previous
+  code.
+- Vite dev mode serves every changed module.
 
 ## Not verified here (no Docker, guacd or remote targets on the build machine)
 

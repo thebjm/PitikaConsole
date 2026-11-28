@@ -320,6 +320,10 @@ const HttpUrlSchema = z
   .max(2048);
 
 /** Per-protocol connection options. Unknown keys are rejected so typos surface early. */
+/** RDP `resize-method` choices; "none" means PitikaConsole does not ask guacd to resize. */
+export const RDP_RESIZE_METHODS = ["display-update", "reconnect", "none"] as const;
+export type RdpResizeMethod = (typeof RDP_RESIZE_METHODS)[number];
+
 export const ConnectionOptionsSchemas = {
   ssh: z.strictObject({
     jumpHost: JumpHostSchema.optional(),
@@ -337,6 +341,11 @@ export const ConnectionOptionsSchemas = {
     /** Fixed desktop size. Leave both unset to follow the tab size (resized live). */
     width: z.number().int().min(320).max(7680).optional(),
     height: z.number().int().min(200).max(4320).optional(),
+    /**
+     * How the remote desktop follows the tab size: "display-update" resizes the live session
+     * (default), "reconnect" reconnects at the new size, "none" keeps the first size and scales.
+     */
+    resizeMethod: z.enum(RDP_RESIZE_METHODS).optional(),
     colorDepth: ColorDepthSchema.default(24),
     clipboard: z.boolean().default(true),
     /** Redirect a per-session drive for file transfer (upload into it, download from it). */

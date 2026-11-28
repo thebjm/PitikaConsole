@@ -180,6 +180,18 @@ describe("buildGuacParams", () => {
     expect(params.has("resize-method")).toBe(false);
   });
 
+  it("lets a connection choose how the desktop follows the tab size", () => {
+    const resize = (options: Record<string, unknown>) =>
+      build(resolveGuacPlan(view([password]), connection("rdp", options), true)).get(
+        "resize-method",
+      );
+    expect(resize({})).toBe("display-update");
+    expect(resize({ resizeMethod: "display-update" })).toBe("display-update");
+    expect(resize({ resizeMethod: "reconnect" })).toBe("reconnect");
+    expect(resize({ resizeMethod: "none" })).toBeUndefined();
+    expect(resize({ resizeMethod: "reconnect", width: 1280, height: 720 })).toBeUndefined();
+  });
+
   it("adds a server-controlled drive only when asked", () => {
     const plan = resolveGuacPlan(
       view([password]),

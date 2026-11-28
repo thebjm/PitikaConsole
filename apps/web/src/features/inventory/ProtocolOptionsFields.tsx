@@ -111,6 +111,17 @@ export function ProtocolOptionsFields({ protocol, optionsJson, onChange }: Props
           }}
         />
         <SelectField
+          label="Resize"
+          value={str("resizeMethod")}
+          onChange={(e) => {
+            set("resizeMethod", e.target.value === "" ? undefined : e.target.value);
+          }}
+        >
+          <option value="">Follow the tab live (default)</option>
+          <option value="reconnect">Reconnect at the new size</option>
+          <option value="none">Keep the first size and scale</option>
+        </SelectField>
+        <SelectField
           label="Keyboard layout (remote)"
           value={str("keyboardLayout")}
           onChange={(e) => {

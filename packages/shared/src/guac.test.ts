@@ -22,6 +22,10 @@ describe("guacd protocol options", () => {
       }),
     ).toMatchObject({ keyboardLayout: "de-de-qwertz", width: 1920 });
     expect(RDP_KEYBOARD_LAYOUTS).toContain("en-us-qwerty");
+    expect(ConnectionOptionsSchemas.rdp.parse({ resizeMethod: "reconnect" })).toMatchObject({
+      resizeMethod: "reconnect",
+    });
+    expect(ConnectionOptionsSchemas.rdp.safeParse({ resizeMethod: "stretch" }).success).toBe(false);
   });
 
   it("refuses unknown or dangerous fields", () => {

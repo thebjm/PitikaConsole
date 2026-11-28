@@ -244,8 +244,9 @@ export function buildGuacParams(plan: GuacPlanRef, context: GuacBuildContext): M
       set("height", fixed ? options.height : context.client.height);
       set("dpi", context.client.dpi);
       set("color-depth", options.colorDepth);
-      // Follow the tab size live, unless a fixed size was chosen.
-      set("resize-method", fixed ? null : "display-update");
+      // Follow the tab size (live by default), unless a fixed size or "none" was chosen.
+      const resize = options.resizeMethod ?? "display-update";
+      set("resize-method", fixed || resize === "none" ? null : resize);
       set("server-layout", options.keyboardLayout);
       set("disable-audio", !options.audio);
       set("console", options.console);
