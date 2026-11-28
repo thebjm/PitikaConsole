@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { FunctionComponent } from "react";
 import { DockviewReact, themeDark, themeLight } from "dockview-react";
 import type { DockviewReadyEvent, IDockviewPanelProps } from "dockview-react";
@@ -26,21 +26,26 @@ const components: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
 export function Workspace() {
   const theme = useThemeStore((state) => state.theme);
   const setApi = useWorkspaceStore((state) => state.setApi);
+  // Keep the dockview API in a ref so a remount (React StrictMode runs effect
+  // cleanup and setup twice in development) can publish it again: dockview
+  // only fires onReady once per instance.
+  const apiRef = useRef<DockviewReadyEvent["api"] | null>(null);
 
   const onReady = useCallback(
     (event: DockviewReadyEvent) => {
+      apiRef.current = event.api;
       setApi(event.api);
       event.api.addPanel({ id: "welcome", component: "welcome", title: "Welcome" });
     },
     [setApi],
   );
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    if (apiRef.current) setApi(apiRef.current);
+    return () => {
       setApi(null);
-    },
-    [setApi],
-  );
+    };
+  }, [setApi]);
 
   return (
     <div className="h-full w-full" data-testid="workspace">

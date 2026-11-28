@@ -10,7 +10,11 @@ export interface KdfParams {
 }
 
 /** OWASP-recommended range for an interactive unlock on a small home server: 64 MiB, t=3. */
-export const DEFAULT_KDF_PARAMS: KdfParams = { memoryKib: 64 * 1024, iterations: 3, parallelism: 1 };
+export const DEFAULT_KDF_PARAMS: KdfParams = {
+  memoryKib: 64 * 1024,
+  iterations: 3,
+  parallelism: 1,
+};
 
 export const KEY_BYTES = 32;
 export const SALT_BYTES = 16;
