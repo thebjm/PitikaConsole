@@ -150,4 +150,66 @@ describe("DeviceForm", () => {
     expect(screen.getByLabelText("Name")).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
   });
+  it("picks another SSH connection as the jump host and reads it back when editing", async () => {
+    const onSubmit = vi.fn();
+    const bastion = {
+      connectionId: "0190a0a0-0000-7000-8000-000000000501",
+      label: "bastion (10.0.0.1:22)",
+    };
+    const { unmount } = render(
+      <DeviceForm
+        groups={[]}
+        credentials={credentials}
+        jumpTargets={[bastion]}
+        onSubmit={onSubmit}
+      />,
+    );
+    await userEvent.type(screen.getByLabelText("Name"), "inner");
+    await userEvent.type(screen.getByLabelText("Host"), "10.0.1.5");
+    await userEvent.selectOptions(screen.getByLabelText("Jump host (ProxyJump)"), bastion.label);
+    await userEvent.click(screen.getByRole("button", { name: "Create device" }));
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+      connections: [
+        { protocol: "ssh", options: { jumpHost: { connectionId: bastion.connectionId } } },
+      ],
+    });
+    unmount();
+
+    const device: Device = {
+      id: "0190a0a0-0000-7000-8000-000000000601",
+      name: "inner",
+      host: "10.0.1.5",
+      tags: [],
+      groupId: null,
+      osType: "linux",
+      notes: null,
+      favorite: false,
+      createdAt: "2026-11-28T10:00:00.000Z",
+      updatedAt: "2026-11-28T10:00:00.000Z",
+      connections: [
+        {
+          id: "0190a0a0-0000-7000-8000-000000000602",
+          deviceId: "0190a0a0-0000-7000-8000-000000000601",
+          protocol: "ssh",
+          port: 22,
+          credentialId: null,
+          options: { jumpHost: { connectionId: bastion.connectionId }, keepaliveSeconds: 30 },
+          createdAt: "2026-11-28T10:00:00.000Z",
+        },
+      ],
+    };
+    render(
+      <DeviceForm
+        initial={device}
+        groups={[]}
+        credentials={[]}
+        jumpTargets={[bastion]}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText("Jump host (ProxyJump)")).toHaveValue(bastion.connectionId);
+    expect(screen.getByLabelText(/Advanced options/)).toHaveValue(
+      JSON.stringify({ keepaliveSeconds: 30 }, null, 2),
+    );
+  });
 });

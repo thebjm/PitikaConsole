@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { SyntheticEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Device, DeviceStatusValue, Group } from "@pitikaconsole/shared";
@@ -7,6 +7,8 @@ import { errorMessage } from "../lib/errors";
 import { useHasRole } from "../lib/session";
 import { useDeviceStatusStore } from "../stores/deviceStatus";
 import { useWorkspaceStore } from "../stores/workspace";
+import { editPanelRequest, sshPanelRequest } from "../lib/connect";
+import { ConnectChooser } from "../features/inventory/ConnectChooser";
 
 interface SidebarProps {
   open: boolean;
@@ -40,35 +42,87 @@ function matches(
 function DeviceRow({ device, depth }: { device: Device; depth: number }) {
   const status = useDeviceStatusStore((s) => s.byId[device.id]?.status ?? "unknown");
   const openPanel = useWorkspaceStore((s) => s.openPanel);
+  const canConnect = useHasRole("operator");
+  const [choosing, setChoosing] = useState(false);
+  const rowRef = useRef<HTMLButtonElement>(null);
+  // Credential labels only (never secrets); the list endpoint is operator-only.
+  const credentials = useQuery({
+    queryKey: queryKeys.credentials,
+    queryFn: ({ signal }) => apiClient.listCredentials(signal),
+    enabled: choosing && canConnect,
+  });
+
+  const close = useCallback(() => {
+    setChoosing(false);
+  }, []);
+  const closeAndFocus = useCallback(() => {
+    setChoosing(false);
+    rowRef.current?.focus();
+  }, []);
+  const edit = () => {
+    setChoosing(false);
+    openPanel(editPanelRequest(device));
+  };
+
   return (
-    <li role="treeitem" aria-selected={false}>
-      <button
-        type="button"
-        onClick={() => {
-          openPanel({
-            id: `device:${device.id}`,
-            component: "device",
-            title: device.name,
-            params: { deviceId: device.id },
-          });
-        }}
-        className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
-        style={{ paddingLeft: `${String(0.5 + depth * 0.75)}rem` }}
-        title={`${device.host} · ${status}`}
-      >
-        <span
-          aria-label={status}
-          role="img"
-          className={`inline-block h-2 w-2 shrink-0 rounded-full ${DOT[status]}`}
+    <li role="treeitem" aria-selected={false} className="group/row relative">
+      <div className="flex items-center">
+        <button
+          ref={rowRef}
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={choosing}
+          onClick={() => {
+            setChoosing((v) => !v);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setChoosing(true);
+          }}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
+          style={{ paddingLeft: `${String(0.5 + depth * 0.75)}rem` }}
+          title={`${device.host} · ${status}`}
+        >
+          <span
+            aria-label={status}
+            role="img"
+            className={`inline-block h-2 w-2 shrink-0 rounded-full ${DOT[status]}`}
+          />
+          <span className="truncate">{device.name}</span>
+          {device.favorite ? (
+            <span className="text-amber-500" aria-label="favorite">
+              ★
+            </span>
+          ) : null}
+          <span className="ml-auto truncate text-xs text-slate-500">{device.host}</span>
+        </button>
+        <button
+          type="button"
+          onClick={edit}
+          aria-label={`${canConnect ? "Edit" : "View"} ${device.name}`}
+          title={canConnect ? "Edit device" : "View details"}
+          className="ml-1 shrink-0 rounded px-1.5 py-1 text-xs text-slate-400 opacity-0 hover:bg-slate-100 hover:text-slate-700 focus:opacity-100 group-hover/row:opacity-100 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+        >
+          <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="currentColor">
+            <path d="M11.7 1.3a1 1 0 0 1 1.4 0l1.6 1.6a1 1 0 0 1 0 1.4l-8.4 8.4-3.3.9.9-3.3 7.8-7.8z" />
+          </svg>
+        </button>
+      </div>
+      {choosing ? (
+        <ConnectChooser
+          device={device}
+          canConnect={canConnect}
+          canEdit={canConnect}
+          credentials={credentials.data}
+          onConnect={(connection) => {
+            setChoosing(false);
+            if (connection.protocol === "ssh") openPanel(sshPanelRequest(device, connection));
+          }}
+          onEdit={edit}
+          onClose={close}
+          onEscape={closeAndFocus}
         />
-        <span className="truncate">{device.name}</span>
-        {device.favorite ? (
-          <span className="text-amber-500" aria-label="favorite">
-            ★
-          </span>
-        ) : null}
-        <span className="ml-auto truncate text-xs text-slate-500">{device.host}</span>
-      </button>
+      ) : null}
     </li>
   );
 }

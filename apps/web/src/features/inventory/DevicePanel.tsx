@@ -5,8 +5,10 @@ import { apiClient, queryKeys } from "../../lib/api";
 import { useHasRole } from "../../lib/session";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useDeviceStatusStore } from "../../stores/deviceStatus";
+import { connectionLabel } from "../../lib/inventory";
+import { editPanelRequest, sshPanelRequest } from "../../lib/connect";
 import { DeviceForm } from "./DeviceForm";
-import type { ConnectionResult, DeviceFormResult } from "./DeviceForm";
+import type { ConnectionResult, DeviceFormResult, JumpTarget } from "./DeviceForm";
 
 export interface DevicePanelParams {
   deviceId?: string;
@@ -57,6 +59,18 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
     queryFn: ({ signal }) => apiClient.listCredentials(signal),
     enabled: canEdit,
   });
+  const allDevices = useQuery({
+    queryKey: queryKeys.devices(),
+    queryFn: ({ signal }) => apiClient.listDevices({}, signal),
+    enabled: canEdit,
+  });
+  const jumpTargets: JumpTarget[] = (allDevices.data ?? []).flatMap((d) =>
+    d.id === deviceId
+      ? []
+      : d.connections
+          .filter((c) => c.protocol === "ssh")
+          .map((c) => ({ connectionId: c.id, label: connectionLabel(d, c) })),
+  );
   const device = useQuery({
     queryKey: queryKeys.device(deviceId ?? "new"),
     queryFn: ({ signal }) => apiClient.getDevice(deviceId ?? "", signal),
@@ -86,14 +100,9 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
       if (!deviceId) {
         // Swap the "New device" tab for the saved device.
         api.close();
-        openPanel({
-          id: `device:${saved.id}`,
-          component: "device",
-          title: saved.name,
-          params: { deviceId: saved.id },
-        });
+        openPanel(editPanelRequest(saved));
       } else {
-        api.setTitle(saved.name);
+        api.setTitle(`Edit · ${saved.name}`);
       }
     },
   });
@@ -123,6 +132,26 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
           Only add devices you own or are authorized to manage.
         </p>
       )}
+      {device.data && canEdit && device.data.connections.some((c) => c.protocol === "ssh") ? (
+        // Secondary shortcut: the usual way to connect is clicking the device in the sidebar.
+        <div className="mb-4 flex flex-wrap gap-2" data-testid="connect-buttons">
+          {device.data.connections
+            .filter((c) => c.protocol === "ssh")
+            .map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
+                onClick={() => {
+                  openPanel(sshPanelRequest(device.data, c));
+                }}
+              >
+                Open SSH{c.port !== 22 ? ` :${String(c.port)}` : ""}
+                {c.credentialId === null ? " (no credential)" : ""}
+              </button>
+            ))}
+        </div>
+      ) : null}
       {loading ? (
         <p className="text-sm text-slate-500">Loading…</p>
       ) : device.isError ? (
@@ -135,6 +164,7 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
           {...(device.data ? { initial: device.data } : {})}
           groups={groups.data ?? []}
           credentials={credentials.data ?? []}
+          jumpTargets={jumpTargets}
           readOnly={!canEdit}
           submitting={save.isPending}
           error={save.error ?? remove.error}

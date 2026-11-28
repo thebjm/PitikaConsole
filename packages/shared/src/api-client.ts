@@ -50,6 +50,22 @@ import type {
   WsTicketResponse,
 } from "./domain.js";
 import { API_ROUTES, ApiErrorBodySchema, CSRF_HEADER, HealthResponseSchema } from "./schemas.js";
+import {
+  CreateSessionResponseSchema,
+  HostKeyListSchema,
+  SftpLimitsSchema,
+  SftpListResponseSchema,
+  SftpOkResponseSchema,
+  TunnelSessionListSchema,
+} from "./ssh.js";
+import type {
+  CreateSessionResponse,
+  HostKey,
+  SftpLimits,
+  SftpListResponse,
+  SftpOkResponse,
+  TunnelSession,
+} from "./ssh.js";
 import type { HealthResponse } from "./schemas.js";
 
 export class ApiError extends Error {
@@ -127,6 +143,29 @@ export interface ApiClient {
   listAudit(query?: AuditQuery, signal?: AbortSignal): Promise<AuditPage>;
   exportInventory(signal?: AbortSignal): Promise<InventoryExport>;
   createWsTicket(): Promise<WsTicketResponse>;
+
+  /** Open an SSH session for a saved connection; returns a single-use tunnel token. */
+  createSession(connectionId: string): Promise<CreateSessionResponse>;
+  listSessions(signal?: AbortSignal): Promise<TunnelSession[]>;
+  closeSession(id: string): Promise<void>;
+  listHostKeys(signal?: AbortSignal): Promise<HostKey[]>;
+  deleteHostKey(id: string): Promise<void>;
+
+  sftpLimits(signal?: AbortSignal): Promise<SftpLimits>;
+  sftpList(sessionId: string, path?: string, signal?: AbortSignal): Promise<SftpListResponse>;
+  sftpMkdir(sessionId: string, path: string): Promise<SftpOkResponse>;
+  sftpRename(sessionId: string, from: string, to: string): Promise<SftpOkResponse>;
+  sftpDelete(sessionId: string, path: string): Promise<SftpOkResponse>;
+  /** Upload raw bytes into `directory/name`. `overwrite` replaces an existing file. */
+  sftpUpload(
+    sessionId: string,
+    directory: string,
+    name: string,
+    body: Blob,
+    overwrite?: boolean,
+  ): Promise<SftpOkResponse>;
+  /** URL for a browser download (GET with the session cookie). */
+  sftpDownloadUrl(sessionId: string, path: string): string;
 }
 
 export function normalizeBaseUrl(baseUrl: string): string {
@@ -286,5 +325,70 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       ),
     exportInventory: (signal) => get(API_ROUTES.export, InventoryExportSchema, signal),
     createWsTicket: () => send("POST", API_ROUTES.wsTicket, WsTicketResponseSchema),
+
+    createSession: (connectionId) =>
+      send("POST", API_ROUTES.sessions, CreateSessionResponseSchema, { connectionId }),
+    listSessions: async (signal) =>
+      (await get(API_ROUTES.sessions, TunnelSessionListSchema, signal)).items,
+    closeSession: (id) => remove(`${API_ROUTES.sessions}/${enc(id)}`),
+    listHostKeys: async (signal) =>
+      (await get(API_ROUTES.hostKeys, HostKeyListSchema, signal)).items,
+    deleteHostKey: (id) => remove(`${API_ROUTES.hostKeys}/${enc(id)}`),
+
+    sftpLimits: (signal) => get(`${API_ROUTES.sftp}/limits`, SftpLimitsSchema, signal),
+    sftpList: (sessionId, path, signal) =>
+      get(
+        `${API_ROUTES.sftp}/${enc(sessionId)}/list${toQueryString({ path })}`,
+        SftpListResponseSchema,
+        signal,
+      ),
+    sftpMkdir: (sessionId, path) =>
+      send("POST", `${API_ROUTES.sftp}/${enc(sessionId)}/mkdir`, SftpOkResponseSchema, { path }),
+    sftpRename: (sessionId, from, to) =>
+      send("POST", `${API_ROUTES.sftp}/${enc(sessionId)}/rename`, SftpOkResponseSchema, {
+        from,
+        to,
+      }),
+    sftpDelete: (sessionId, path) =>
+      send("POST", `${API_ROUTES.sftp}/${enc(sessionId)}/delete`, SftpOkResponseSchema, {
+        path,
+        confirm: true,
+      }),
+    sftpUpload: async (sessionId, directory, name, body, overwrite = false) => {
+      const headers: Record<string, string> = {
+        accept: "application/json",
+        "content-type": "application/octet-stream",
+      };
+      if (csrfToken !== null) headers[CSRF_HEADER] = csrfToken;
+      const query = toQueryString({ path: directory, name, overwrite: overwrite ? "true" : "" });
+      const response = await doFetch(
+        `${baseUrl}${API_ROUTES.sftp}/${enc(sessionId)}/upload${query}`,
+        {
+          method: "POST",
+          headers,
+          body,
+          credentials: baseUrl === "" ? "same-origin" : "include",
+        },
+      );
+      const data: unknown = await response.json().catch(() => undefined);
+      if (!response.ok) {
+        const parsed = ApiErrorBodySchema.safeParse(data);
+        if (parsed.success) {
+          throw new ApiError(response.status, parsed.data.error.code, parsed.data.error.message);
+        }
+        throw new ApiError(response.status, "http_error", `Upload failed with ${response.status}`);
+      }
+      const parsed = SftpOkResponseSchema.safeParse(data);
+      if (!parsed.success) {
+        throw new ApiError(
+          response.status,
+          "invalid_response",
+          "Server returned an unexpected body",
+        );
+      }
+      return parsed.data;
+    },
+    sftpDownloadUrl: (sessionId, path) =>
+      `${baseUrl}${API_ROUTES.sftp}/${enc(sessionId)}/download${toQueryString({ path })}`,
   };
 }

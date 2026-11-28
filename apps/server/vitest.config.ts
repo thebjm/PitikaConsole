@@ -13,5 +13,7 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
     environment: "node",
+    // The SSH integration tests run real ssh2 handshakes (pure-JS crypto) on slow CI machines.
+    testTimeout: 30_000,
   },
 });

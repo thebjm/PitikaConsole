@@ -359,6 +359,28 @@ export class AuthService {
     );
   }
 
+  /**
+   * Activity on a long-lived tunnel (typing in a terminal) counts as use of the browser session,
+   * so a user working only in SSH is not signed out by the idle timeout. The absolute lifetime
+   * still applies. Written at most once a minute.
+   */
+  touchSession(sessionId: string): void {
+    const row = this.db
+      .select({ lastSeenAt: sessions.lastSeenAt })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get();
+    if (row === undefined) return;
+    const now = this.now();
+    if (now - Date.parse(row.lastSeenAt) < LAST_SEEN_WRITE_INTERVAL_MS) return;
+    if (now - Date.parse(row.lastSeenAt) >= this.policy.sessionIdleMs) return;
+    this.db
+      .update(sessions)
+      .set({ lastSeenAt: nowIso(now) })
+      .where(eq(sessions.id, sessionId))
+      .run();
+  }
+
   deleteSession(sessionId: string): void {
     this.db.delete(sessions).where(eq(sessions.id, sessionId)).run();
   }

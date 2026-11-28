@@ -65,11 +65,19 @@ export function UserMenu() {
           role="menu"
           className="absolute right-0 z-30 mt-1 w-56 rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >
+          {item("Devices", { id: "devices", component: "devices", title: "Devices" })}
           {isOperator
             ? item("Credentials", {
                 id: "credentials",
                 component: "credentials",
                 title: "Credentials",
+              })
+            : null}
+          {isOperator
+            ? item("Sessions & host keys", {
+                id: "sessions",
+                component: "sessions",
+                title: "Sessions",
               })
             : null}
           {isAdmin ? item("Users", { id: "users", component: "users", title: "Users" }) : null}

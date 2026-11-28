@@ -26,7 +26,13 @@ PitikaConsole server to your devices.
 - Append-only audit log with a viewer for admins
 - SQLite database (Drizzle ORM, versioned migrations) in `PITIKA_DATA_DIR` (default `./data`)
 
-Opening sessions (SSH, RDP, …) from a connection arrives in Phase 2–3. Phase 0 still applies:
+**Phase 2: SSH tabs.** Open SSH from a device: xterm.js terminal sub-tabs with resize,
+copy/paste, find and reconnect; password or key auth from the vault; host key trust-on-first-use
+with a clear mismatch error; jump host (ProxyJump); SFTP browser (upload, download, new folder,
+rename, delete) with size limits; sessions and host keys page; everything audited. Details:
+[docs/PHASE_2.md](docs/PHASE_2.md).
+
+RDP, VNC and Telnet arrive in Phase 3. Phase 0 still applies:
 single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 [docs/PHASE_1.md](docs/PHASE_1.md).
 
@@ -34,8 +40,8 @@ single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 | ----- | ----------------------------------------------------------------- | ----------- |
 | 0     | Scaffold, shell, Compose, CI                                      | done        |
 | 1     | Auth (Argon2id, TOTP, roles), inventory (SQLite/Drizzle), vault   | done        |
-| 2     | SSH tabs (xterm.js ↔ ssh2), key auth, jump host, SFTP             | next        |
-| 3     | guacd: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | planned     |
+| 2     | SSH tabs (xterm.js ↔ ssh2), key auth, jump host, SFTP             | done (PR)   |
+| 3     | guacd: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | next        |
 | 4     | Web tabs through the built-in reverse proxy                       | planned     |
 | 5     | Services: systemd, Windows services, Docker, audit log viewer     | planned     |
 | 6     | Discovery, importers, command palette, recordings, PWA polish     | planned     |
@@ -160,6 +166,7 @@ export them. Defaults keep everything on loopback.
 - [Native apps plan (not started)](docs/NATIVE_APPS.md)
 - [Phase 0 report](docs/PHASE_0.md)
 - [Phase 1 report](docs/PHASE_1.md)
+- [Phase 2 report](docs/PHASE_2.md)
 
 ## Authorized use
 

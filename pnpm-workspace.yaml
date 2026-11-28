@@ -9,6 +9,10 @@ saveExact: true
 # Only these dependencies may run install scripts (esbuild fetches its native binary; used by tsx).
 allowBuilds:
   esbuild: true
+  # ssh2 and its optional cpu-features try to compile native crypto helpers. Both are denied on
+  # purpose: ssh2 falls back to Node's built-in crypto, so no compiler is needed anywhere.
+  ssh2: false
+  cpu-features: false
 
 # pnpm holds back releases younger than its minimum release age. These two were newer than that
 # window when the lockfile was created; remove the entries once they age past it.

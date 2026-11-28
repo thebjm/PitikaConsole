@@ -8,15 +8,17 @@ afterEach(() => {
 
 // jsdom lacks these browser APIs; the platform layer and dockview use them.
 if (typeof window.matchMedia !== "function") {
-  window.matchMedia = (query: string): MediaQueryList =>
-    ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      dispatchEvent: () => false,
-    }) as unknown as MediaQueryList;
+  // xterm.js still calls the legacy addListener/removeListener pair.
+  const legacy = { ["addListener"]: () => undefined, ["removeListener"]: () => undefined };
+  window.matchMedia = (query: string): MediaQueryList => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => false,
+    ...legacy,
+  });
 }
 
 if (typeof globalThis.ResizeObserver !== "function") {

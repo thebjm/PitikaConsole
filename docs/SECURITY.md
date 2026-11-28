@@ -23,8 +23,10 @@ server like a bastion host.
 | Credential secrets are write-only through the API                                        | **Done (Phase 1)**: `GET /credentials` returns metadata + `hasPassphrase` only; export and audit never contain secrets; tested      |
 | Control WebSocket needs a signed-in session                                              | **Done (Phase 1)**: single-use 30 s ticket from `POST /ws/ticket`; sockets closed (4401) on logout/disable/role change; tested      |
 | Append-only audit log                                                                    | **Done (Phase 1)**: no update/delete routes; SQLite triggers reject `UPDATE`/`DELETE` on `audit_log`; tested                        |
-| Raw credentials never reach the frontend; protocol parameters built server-side          | Phase 2–3 (design in ARCHITECTURE.md §4.3)                                                                                          |
-| WebSocket tunnels need an authenticated, short-lived, single-use token                   | Phase 2–3                                                                                                                           |
+| Raw credentials never reach the frontend; protocol parameters built server-side          | **Done for SSH (Phase 2)**: secrets decrypted only at tunnel attach, never in responses/WS/logs/audit; tested. guacd: Phase 3       |
+| WebSocket tunnels need an authenticated, short-lived, single-use token                   | **Done for SSH (Phase 2)**: 30 s single-use token (hash stored), Origin check, closed (4401) on sign-out; tested. guacd: Phase 3    |
+| SSH host keys verified                                                                   | **Done (Phase 2)**: trust on first use with a browser prompt, stored per `host:port`, mismatch refused before auth; tested          |
+| Viewers cannot open sessions; SFTP writes and sessions audited                           | **Done (Phase 2)**: operator+ for sessions/SFTP, owner-only SFTP; `session.*`, `hostkey.*`, `sftp.*` audit entries; tested          |
 | Reverse proxy serves only URLs saved in the inventory (no open proxy / SSRF)             | Phase 4                                                                                                                             |
 | Every service action confirmed, role-checked and audited                                 | Phase 5                                                                                                                             |
 
@@ -84,6 +86,28 @@ server like a bastion host.
 - Keep the default loopback binding. If you bind to a LAN address
   (`PITIKA_ALLOW_NON_LOOPBACK=true`), MFA becomes mandatory for every user automatically; put
   Caddy (HTTPS) in front so cookies are `Secure`.
+
+## Phase 2 SSH and SFTP
+
+- **Who:** operators and admins open sessions; viewers cannot (a shell is a write capability).
+  Only the session owner can use its SFTP channel. Admins can list and end anyone's session and
+  are the only ones who can forget a trusted host key.
+- **Secrets:** the vault must be unlocked to open a session (423 otherwise). The server reads
+  the password or private key when the WebSocket attaches, hands it to `ssh2` and drops it.
+  Locking the vault stops new sessions; running ones continue until closed.
+- **Host keys:** the first connection to a `host:port` pauses and shows the SHA-256
+  fingerprint in the browser; nothing is stored until the user trusts it. Afterwards a
+  different key (or key type) is refused before any credential is sent, and the error shows
+  both fingerprints. Forgetting a key (admin) is audited. Jump hosts are verified the same way.
+- **Audit, not recording:** session open/close (duration, byte counts), terminations, host key
+  decisions and every SFTP upload/download/mkdir/rename/delete are logged with paths. Keystrokes,
+  terminal output and commands are never logged.
+- **Limits:** per-user session cap, connect and prompt timeouts, upload/download size caps
+  (enforced while streaming), 64 KiB WebSocket frames, backpressure on slow browsers.
+- **SFTP paths:** control characters refused, POSIX-normalised, `/` cannot be deleted, delete
+  needs `confirm: true`; the remote account's own permissions apply (no chroot).
+- **CSP:** unchanged (`style-src 'self'`); xterm's runtime CSS is applied through a
+  constructable stylesheet instead of `unsafe-inline`.
 
 ## Reporting a problem
 

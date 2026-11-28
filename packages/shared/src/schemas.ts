@@ -26,6 +26,10 @@ export const API_ROUTES = {
   credentials: `${API_PREFIX}/credentials`,
   audit: `${API_PREFIX}/audit`,
   export: `${API_PREFIX}/export`,
+  sessions: `${API_PREFIX}/sessions`,
+  sshTunnel: `${API_PREFIX}/tunnels/ssh`,
+  sftp: `${API_PREFIX}/sftp`,
+  hostKeys: `${API_PREFIX}/host-keys`,
 } as const;
 
 /** Header carrying the per-session CSRF token on every state-changing request. */

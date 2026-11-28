@@ -133,7 +133,7 @@ web login (password → TOTP, errors) and device form (validation, edit, read-on
 - **Rate-limit counters are in memory** (reset on restart, per process). Account lockout is in
   the database and survives restarts.
 - **Credentials are stored but not used yet**: SSH (Phase 2) and RDP/VNC/Telnet (Phase 3) will
-  use them server-side.
+  use them server-side. (Update: SSH uses them since Phase 2, see PHASE_2.md.)
 - **Reachability is TCP only** (no ICMP, which needs raw sockets). Devices with no connection
   show "unknown".
 - **Docker Compose not run** on the build machine.
