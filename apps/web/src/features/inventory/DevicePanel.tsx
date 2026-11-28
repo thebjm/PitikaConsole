@@ -6,6 +6,7 @@ import { useHasRole } from "../../lib/session";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useDeviceStatusStore } from "../../stores/deviceStatus";
 import { connectionLabel } from "../../lib/inventory";
+import { editPanelRequest, sshPanelRequest } from "../../lib/connect";
 import { DeviceForm } from "./DeviceForm";
 import type { ConnectionResult, DeviceFormResult, JumpTarget } from "./DeviceForm";
 
@@ -99,14 +100,9 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
       if (!deviceId) {
         // Swap the "New device" tab for the saved device.
         api.close();
-        openPanel({
-          id: `device:${saved.id}`,
-          component: "device",
-          title: saved.name,
-          params: { deviceId: saved.id },
-        });
+        openPanel(editPanelRequest(saved));
       } else {
-        api.setTitle(saved.name);
+        api.setTitle(`Edit · ${saved.name}`);
       }
     },
   });
@@ -137,30 +133,23 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
         </p>
       )}
       {device.data && canEdit && device.data.connections.some((c) => c.protocol === "ssh") ? (
+        // Secondary shortcut: the usual way to connect is clicking the device in the sidebar.
         <div className="mb-4 flex flex-wrap gap-2" data-testid="connect-buttons">
           {device.data.connections
             .filter((c) => c.protocol === "ssh")
-            .map((c) => {
-              const label = connectionLabel(device.data, c);
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-500"
-                  onClick={() => {
-                    openPanel({
-                      id: `terminal:${c.id}:${String(Date.now())}`,
-                      component: "terminal",
-                      title: `SSH: ${device.data.name}`,
-                      params: { connectionId: c.id, label },
-                    });
-                  }}
-                >
-                  Open SSH{c.port !== 22 ? ` :${String(c.port)}` : ""}
-                  {c.credentialId === null ? " (no credential)" : ""}
-                </button>
-              );
-            })}
+            .map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
+                onClick={() => {
+                  openPanel(sshPanelRequest(device.data, c));
+                }}
+              >
+                Open SSH{c.port !== 22 ? ` :${String(c.port)}` : ""}
+                {c.credentialId === null ? " (no credential)" : ""}
+              </button>
+            ))}
         </div>
       ) : null}
       {loading ? (

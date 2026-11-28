@@ -25,8 +25,9 @@ export function WelcomePanel() {
         <li>Save logins under Credentials in the user menu, then pick them on a connection.</li>
         <li>After a server restart, an admin unlocks the vault from the yellow banner.</li>
         <li>
-          Open a device with an SSH connection and press Open SSH. The first connection asks you to
-          check the host key fingerprint; Files opens the SFTP browser for that session.
+          Click a device in the sidebar to pick one of its connections (SSH opens a terminal). The
+          pencil, or Edit device in that menu, opens the device settings. The first SSH connection
+          asks you to check the host key fingerprint; Files opens the SFTP browser.
         </li>
         <li>Admins manage users and read the audit log from the user menu.</li>
       </ul>

@@ -4,9 +4,9 @@
 
 **Terminal sub-tab** (`apps/web/src/features/ssh/TerminalPanel.tsx`)
 
-- xterm.js 6 with the fit, search and web-links addons in a dockview sub-tab. Open it from a
-  device: every SSH connection gets an **Open SSH** button (several tabs per connection are
-  fine).
+- xterm.js 6 with the fit, search and web-links addons in a dockview sub-tab. Open it by
+  clicking the device in the sidebar and picking the SSH entry (several tabs per connection are
+  fine). See "Connect chooser" below.
 - Resize follows the panel (ResizeObserver → fit → `resize` message → `window-change`).
 - Copy/paste: toolbar buttons and **Ctrl+Shift+C / Ctrl+Shift+V** (through the platform
   clipboard layer, so a native shell can replace it); plain Ctrl+V and right-click paste work
@@ -74,6 +74,31 @@
 **Device form:** SSH connections get a **Jump host (ProxyJump)** picker listing SSH connections
 of other devices.
 
+## Connect chooser and device settings (UX follow-up)
+
+Requested after the first nmsserver test: clicking a device should ask which connection to use,
+and editing should live on its own page.
+
+- **Click (or Enter, or right-click) a device** in the sidebar: a menu under the row lists every
+  connection configured on that device: protocol, port (or the URL for web), credential label
+  (never a secret) and "via jump host". It is shown even when there is only one connection.
+- **SSH** opens a terminal sub-tab straight away (host-key prompt as before). RDP/VNC/Telnet
+  ("Coming in Phase 3"), web ("Phase 4") and Windows services/Docker ("Phase 5") are listed but
+  disabled. An SSH connection without a credential is disabled with a hint to pick one.
+- **Edit device…** at the bottom of the menu, or the pencil that appears on hover/focus at the
+  end of the row, opens the device settings tab, titled `Edit · <name>` (panel id
+  `device:<id>`, separate from `terminal:…` session tabs). That is the existing form: name,
+  host, group, OS, tags, notes and any number of connections (SSH, RDP, web… on one device).
+- No connections yet: the menu says so and offers **Add connection…**, which opens the settings
+  tab.
+- Keyboard: arrows/Home/End move inside the menu, Enter picks, Esc closes and returns focus to the
+  row, Tab or a click outside closes.
+- RBAC: viewers see the menu but session entries are disabled ("Viewers can't open sessions") and
+  the last entry is **View details…** (read-only form, as before). The credential list is only
+  fetched for operators and admins.
+- The settings tab keeps small secondary **Open SSH** buttons as a shortcut; the sidebar menu is
+  the main way to connect.
+
 ## Decisions
 
 | Topic           | Decision                                                                                                                                                                                                                                                     |
@@ -115,7 +140,7 @@ On FOX-PC (Git Bash): `ssh -L 5174:localhost:5174 nmsadmin@192.168.77.129`, then
 1. Sign in (password + code) and **unlock the vault** from the yellow banner (sessions need it).
 2. User menu → Credentials → add `nmsadmin` with the account's password (or a private key).
 3. Add a device: host `127.0.0.1`, protocol SSH, port 22, credential `nmsadmin`. Save.
-4. Press **Open SSH**. Compare the fingerprint with
+4. Click the device in the sidebar and pick **SSH**. Compare the fingerprint with
    `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on nmsserver (use the file matching the
    key type shown), then **Trust and connect**.
 5. Try: `top` and resize the browser window, Copy/Paste, Find, close the tab, open again (no
