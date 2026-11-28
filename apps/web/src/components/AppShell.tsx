@@ -2,12 +2,16 @@ import { useEffect, useState } from "react";
 import { Sidebar } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
 import { ThemeToggle } from "./ThemeToggle";
+import { UserMenu } from "./UserMenu";
+import { VaultBanner } from "../features/vault/VaultBanner";
+import { useLiveEvents } from "../lib/useLiveEvents";
 import { Workspace } from "../features/workspace/Workspace";
 import { useThemeStore } from "../stores/theme";
 
 export function AppShell() {
   const theme = useThemeStore((state) => state.theme);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  useLiveEvents();
 
   useEffect(() => {
     const root = document.documentElement;
@@ -31,10 +35,12 @@ export function AppShell() {
         </button>
         <img src="/icon.svg" alt="" className="h-6 w-6" />
         <span className="font-semibold">PitikaConsole</span>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-1">
           <ThemeToggle />
+          <UserMenu />
         </div>
       </header>
+      <VaultBanner />
       <div className="relative flex min-h-0 flex-1">
         <Sidebar
           open={sidebarOpen}

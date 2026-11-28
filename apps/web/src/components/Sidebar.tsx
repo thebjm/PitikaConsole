@@ -1,36 +1,349 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import type { SyntheticEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Device, DeviceStatusValue, Group } from "@pitikaconsole/shared";
+import { apiClient, queryKeys } from "../lib/api";
+import { errorMessage } from "../lib/errors";
+import { useHasRole } from "../lib/session";
+import { useDeviceStatusStore } from "../stores/deviceStatus";
+import { useWorkspaceStore } from "../stores/workspace";
 
 interface SidebarProps {
   open: boolean;
   onClose: () => void;
 }
 
-/**
- * Device tree. The inventory API lands in Phase 1; until then the tree shows its empty state
- * and the search box filters nothing, so the layout is final and only the data source changes.
- */
+const DOT: Record<DeviceStatusValue, string> = {
+  online: "bg-emerald-500",
+  offline: "bg-rose-500",
+  unknown: "bg-slate-400",
+};
+
+function matches(
+  device: Device,
+  query: string,
+  tag: string | null,
+  favoritesOnly: boolean,
+): boolean {
+  if (favoritesOnly && !device.favorite) return false;
+  if (tag !== null && !device.tags.includes(tag)) return false;
+  if (query === "") return true;
+  const q = query.toLowerCase();
+  return (
+    device.name.toLowerCase().includes(q) ||
+    device.host.toLowerCase().includes(q) ||
+    device.tags.some((t) => t.includes(q)) ||
+    (device.notes ?? "").toLowerCase().includes(q)
+  );
+}
+
+function DeviceRow({ device, depth }: { device: Device; depth: number }) {
+  const status = useDeviceStatusStore((s) => s.byId[device.id]?.status ?? "unknown");
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
+  return (
+    <li role="treeitem" aria-selected={false}>
+      <button
+        type="button"
+        onClick={() => {
+          openPanel({
+            id: `device:${device.id}`,
+            component: "device",
+            title: device.name,
+            params: { deviceId: device.id },
+          });
+        }}
+        className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
+        style={{ paddingLeft: `${String(0.5 + depth * 0.75)}rem` }}
+        title={`${device.host} · ${status}`}
+      >
+        <span
+          aria-label={status}
+          role="img"
+          className={`inline-block h-2 w-2 shrink-0 rounded-full ${DOT[status]}`}
+        />
+        <span className="truncate">{device.name}</span>
+        {device.favorite ? (
+          <span className="text-amber-500" aria-label="favorite">
+            ★
+          </span>
+        ) : null}
+        <span className="ml-auto truncate text-xs text-slate-500">{device.host}</span>
+      </button>
+    </li>
+  );
+}
+
+interface TreeData {
+  childGroups: Map<string | null, Group[]>;
+  devicesByGroup: Map<string | null, Device[]>;
+}
+
+function countDevices(tree: TreeData, id: string): number {
+  return (
+    (tree.devicesByGroup.get(id)?.length ?? 0) +
+    (tree.childGroups.get(id) ?? []).reduce((n, g) => n + countDevices(tree, g.id), 0)
+  );
+}
+
+function GroupNode({
+  group,
+  depth,
+  tree,
+  filtering,
+  canEdit,
+}: {
+  group: Group;
+  depth: number;
+  tree: TreeData;
+  filtering: boolean;
+  canEdit: boolean;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const queryClient = useQueryClient();
+  const onError = (error: unknown) => {
+    window.alert(errorMessage(error));
+  };
+  const rename = useMutation({
+    mutationFn: (name: string) => apiClient.updateGroup(group.id, { name }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.groups }),
+    onError,
+  });
+  const remove = useMutation({
+    mutationFn: () => apiClient.deleteGroup(group.id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.groups }),
+    onError,
+  });
+
+  const total = countDevices(tree, group.id);
+  if (filtering && total === 0) return null;
+
+  const children = tree.childGroups.get(group.id) ?? [];
+  const devices = tree.devicesByGroup.get(group.id) ?? [];
+  return (
+    <li role="treeitem" aria-expanded={expanded} aria-selected={false}>
+      <div
+        className="group flex items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800/50"
+        style={{ paddingLeft: `${String(0.5 + depth * 0.75)}rem` }}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setExpanded((v) => !v);
+          }}
+          className="flex min-w-0 flex-1 items-center gap-1 text-left"
+          aria-label={`${expanded ? "Collapse" : "Expand"} ${group.name}`}
+        >
+          <span aria-hidden="true" className="w-3 text-slate-400">
+            {expanded ? "▾" : "▸"}
+          </span>
+          <span className="truncate">{group.name}</span>
+          <span className="text-xs font-normal text-slate-400">{total}</span>
+        </button>
+        {canEdit ? (
+          <span className="hidden gap-1 text-xs font-normal group-focus-within:flex group-hover:flex">
+            <button
+              type="button"
+              className="text-slate-500 hover:underline"
+              onClick={() => {
+                const name = window.prompt("Rename group", group.name);
+                if (name && name.trim() !== group.name) rename.mutate(name.trim());
+              }}
+            >
+              Rename
+            </button>
+            <button
+              type="button"
+              className="text-slate-500 hover:underline"
+              onClick={() => {
+                if (window.confirm(`Delete group ${group.name}? It must be empty.`))
+                  remove.mutate();
+              }}
+            >
+              Delete
+            </button>
+          </span>
+        ) : null}
+      </div>
+      {expanded ? (
+        <ul role="group">
+          {children.map((child) => (
+            <GroupNode
+              key={child.id}
+              group={child}
+              depth={depth + 1}
+              tree={tree}
+              filtering={filtering}
+              canEdit={canEdit}
+            />
+          ))}
+          {devices.map((device) => (
+            <DeviceRow key={device.id} device={device} depth={depth + 1} />
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+function NewGroupForm({ groups, onDone }: { groups: Group[]; onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState("");
+  const [parentId, setParentId] = useState("");
+  const create = useMutation({
+    mutationFn: () =>
+      apiClient.createGroup({ name: name.trim(), parentId: parentId === "" ? null : parentId }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.groups });
+      onDone();
+    },
+  });
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault();
+    if (name.trim() !== "") create.mutate();
+  };
+  return (
+    <form
+      onSubmit={submit}
+      className="mb-2 space-y-1.5 rounded-md border border-slate-200 p-2 dark:border-slate-700"
+      aria-label="New group"
+    >
+      <input
+        aria-label="Group name"
+        value={name}
+        onChange={(e) => {
+          setName(e.target.value);
+        }}
+        placeholder="Group name"
+        className="w-full rounded border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-700"
+      />
+      <select
+        aria-label="Parent group"
+        value={parentId}
+        onChange={(e) => {
+          setParentId(e.target.value);
+        }}
+        className="w-full rounded border border-slate-300 bg-transparent px-1 py-1 text-sm dark:border-slate-700"
+      >
+        <option value="">Top level</option>
+        {groups.map((g) => (
+          <option key={g.id} value={g.id}>
+            {g.name}
+          </option>
+        ))}
+      </select>
+      {create.error ? (
+        <p role="alert" className="text-xs text-rose-600">
+          {errorMessage(create.error)}
+        </p>
+      ) : null}
+      <div className="flex gap-2 text-sm">
+        <button type="submit" className="font-medium text-sky-600 dark:text-sky-400">
+          Add
+        </button>
+        <button type="button" onClick={onDone} className="text-slate-500">
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const CHIP = "rounded-full border px-2 py-0.5 text-xs";
+const CHIP_OFF = "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300";
+
+/** Device tree: nested groups, tag and favorite filters, search, and live online/offline dots. */
 export function Sidebar({ open, onClose }: SidebarProps) {
+  const canEdit = useHasRole("operator");
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
   const [query, setQuery] = useState("");
+  const [tag, setTag] = useState<string | null>(null);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [addingGroup, setAddingGroup] = useState(false);
+
+  const groups = useQuery({
+    queryKey: queryKeys.groups,
+    queryFn: ({ signal }) => apiClient.listGroups(signal),
+  });
+  const devices = useQuery({
+    queryKey: queryKeys.devices(),
+    queryFn: ({ signal }) => apiClient.listDevices({}, signal),
+  });
+
+  const allDevices = useMemo(() => devices.data ?? [], [devices.data]);
+  const allGroups = useMemo(() => groups.data ?? [], [groups.data]);
+  const tags = useMemo(() => [...new Set(allDevices.flatMap((d) => d.tags))].sort(), [allDevices]);
+  const trimmed = query.trim();
+  const filtering = trimmed !== "" || tag !== null || favoritesOnly;
+
+  const tree = useMemo<TreeData>(() => {
+    const known = new Set(allGroups.map((g) => g.id));
+    const childGroups = new Map<string | null, Group[]>();
+    for (const group of allGroups) {
+      const parent = group.parentId !== null && known.has(group.parentId) ? group.parentId : null;
+      childGroups.set(parent, [...(childGroups.get(parent) ?? []), group]);
+    }
+    for (const list of childGroups.values()) list.sort((a, b) => a.name.localeCompare(b.name));
+    const devicesByGroup = new Map<string | null, Device[]>();
+    for (const device of allDevices) {
+      if (!matches(device, trimmed, tag, favoritesOnly)) continue;
+      const key = device.groupId !== null && known.has(device.groupId) ? device.groupId : null;
+      devicesByGroup.set(key, [...(devicesByGroup.get(key) ?? []), device]);
+    }
+    return { childGroups, devicesByGroup };
+  }, [allGroups, allDevices, trimmed, tag, favoritesOnly]);
+
+  const visibleCount = [...tree.devicesByGroup.values()].reduce((n, list) => n + list.length, 0);
+  const topGroups = tree.childGroups.get(null) ?? [];
+  const ungrouped = tree.devicesByGroup.get(null) ?? [];
 
   return (
     <aside
       aria-label="Devices"
       className={`${open ? "flex" : "hidden"} absolute inset-y-0 left-0 z-20 w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white md:static md:flex md:w-64 dark:border-slate-800 dark:bg-slate-900`}
     >
-      <div className="flex items-center justify-between px-3 pt-3 pb-2">
+      <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
         <h2 className="text-xs font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
           Devices
         </h2>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded px-2 py-1 text-sm text-slate-500 hover:bg-slate-100 md:hidden dark:hover:bg-slate-800"
-          aria-label="Close device list"
-        >
-          Close
-        </button>
+        <div className="flex items-center gap-1">
+          {canEdit ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingGroup(true);
+                }}
+                className="rounded px-1.5 py-0.5 text-xs text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                + Group
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  openPanel({
+                    id: "device:new",
+                    component: "device",
+                    title: "New device",
+                    params: {},
+                  });
+                }}
+                className="rounded px-1.5 py-0.5 text-xs font-medium text-sky-700 hover:bg-slate-100 dark:text-sky-400 dark:hover:bg-slate-800"
+              >
+                + Device
+              </button>
+            </>
+          ) : null}
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded px-2 py-1 text-sm text-slate-500 hover:bg-slate-100 md:hidden dark:hover:bg-slate-800"
+            aria-label="Close device list"
+          >
+            Close
+          </button>
+        </div>
       </div>
-      <div className="px-3 pb-3">
+      <div className="space-y-2 px-3 pb-3">
         <label className="sr-only" htmlFor="device-search">
           Search devices
         </label>
@@ -44,16 +357,76 @@ export function Sidebar({ open, onClose }: SidebarProps) {
           placeholder="Search devices, tags…"
           className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
         />
-      </div>
-      <div role="tree" aria-label="Device tree" className="flex-1 overflow-y-auto px-3 pb-3">
-        <div className="rounded-md border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
-          <p className="font-medium text-slate-700 dark:text-slate-200">No devices yet</p>
-          <p className="mt-1">
-            {query.trim() === ""
-              ? "Device inventory arrives in Phase 1: add servers, PCs, NAS, routers and IoT devices, grouped and tagged."
-              : `No devices match “${query.trim()}”.`}
-          </p>
+        <div className="flex flex-wrap gap-1" aria-label="Filters">
+          <button
+            type="button"
+            aria-pressed={favoritesOnly}
+            onClick={() => {
+              setFavoritesOnly((v) => !v);
+            }}
+            className={`${CHIP} ${favoritesOnly ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200" : CHIP_OFF}`}
+          >
+            ★ Favorites
+          </button>
+          {tags.map((t) => (
+            <button
+              key={t}
+              type="button"
+              aria-pressed={tag === t}
+              onClick={() => {
+                setTag((current) => (current === t ? null : t));
+              }}
+              className={`${CHIP} ${tag === t ? "border-sky-400 bg-sky-50 text-sky-800 dark:bg-sky-950 dark:text-sky-200" : CHIP_OFF}`}
+            >
+              #{t}
+            </button>
+          ))}
         </div>
+      </div>
+      <div className="flex-1 overflow-y-auto px-3 pb-3">
+        {addingGroup ? (
+          <NewGroupForm
+            groups={allGroups}
+            onDone={() => {
+              setAddingGroup(false);
+            }}
+          />
+        ) : null}
+        {devices.isError || groups.isError ? (
+          <p role="alert" className="text-sm text-rose-600">
+            {errorMessage(devices.error ?? groups.error)}
+          </p>
+        ) : null}
+        {devices.isSuccess && allDevices.length === 0 && allGroups.length === 0 ? (
+          <div className="rounded-md border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            <p className="font-medium text-slate-700 dark:text-slate-200">No devices yet</p>
+            <p className="mt-1">
+              {canEdit
+                ? "Add servers, PCs, NAS, routers and IoT devices with + Device, and organise them with groups and tags."
+                : "An operator or admin can add devices."}
+            </p>
+          </div>
+        ) : null}
+        {devices.isSuccess && filtering && visibleCount === 0 ? (
+          <p className="text-sm text-slate-500">
+            {trimmed !== "" ? `No devices match “${trimmed}”.` : "No devices match these filters."}
+          </p>
+        ) : null}
+        <ul role="tree" aria-label="Device tree">
+          {topGroups.map((group) => (
+            <GroupNode
+              key={group.id}
+              group={group}
+              depth={0}
+              tree={tree}
+              filtering={filtering}
+              canEdit={canEdit}
+            />
+          ))}
+          {ungrouped.map((device) => (
+            <DeviceRow key={device.id} device={device} depth={0} />
+          ))}
+        </ul>
       </div>
     </aside>
   );

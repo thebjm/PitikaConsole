@@ -1,5 +1,55 @@
 import type { z } from "zod";
-import { API_ROUTES, ApiErrorBodySchema, HealthResponseSchema } from "./schemas.js";
+import {
+  AuditPageSchema,
+  CredentialListSchema,
+  CredentialSchema,
+  ConnectionSchema,
+  DeviceListSchema,
+  DeviceSchema,
+  DeviceStatusListSchema,
+  GroupListSchema,
+  GroupSchema,
+  InventoryExportSchema,
+  LoginResponseSchema,
+  MeResponseSchema,
+  MfaEnrollResponseSchema,
+  SetupStatusSchema,
+  UserListSchema,
+  UserSchema,
+  VaultStatusSchema,
+  WsTicketResponseSchema,
+} from "./domain.js";
+import type {
+  AuditPage,
+  AuditQuery,
+  Connection,
+  ConnectionInput,
+  CreateCredentialRequest,
+  CreateDeviceRequest,
+  CreateGroupRequest,
+  CreateUserRequest,
+  Credential,
+  Device,
+  DeviceListQuery,
+  DeviceStatus,
+  Group,
+  InventoryExport,
+  LoginRequest,
+  LoginResponse,
+  MeResponse,
+  MfaEnrollResponse,
+  SetupRequest,
+  SetupStatus,
+  UpdateConnectionRequest,
+  UpdateCredentialRequest,
+  UpdateDeviceRequest,
+  UpdateGroupRequest,
+  UpdateUserRequest,
+  User,
+  VaultStatus,
+  WsTicketResponse,
+} from "./domain.js";
+import { API_ROUTES, ApiErrorBodySchema, CSRF_HEADER, HealthResponseSchema } from "./schemas.js";
 import type { HealthResponse } from "./schemas.js";
 
 export class ApiError extends Error {
@@ -25,11 +75,58 @@ export interface ApiClientOptions {
   fetch?: typeof globalThis.fetch;
 }
 
+type Method = "GET" | "POST" | "PATCH" | "DELETE";
+
 export interface ApiClient {
   readonly baseUrl: string;
-  getHealth(signal?: AbortSignal): Promise<HealthResponse>;
+  /** Remember the CSRF token from `/auth/me`; it is sent on every state-changing request. */
+  setCsrfToken(token: string | null): void;
   /** Absolute ws:// or wss:// URL for a WebSocket route, resolved against baseUrl or the page origin. */
   wsUrl(path: string, pageOrigin?: string): string;
+
+  getHealth(signal?: AbortSignal): Promise<HealthResponse>;
+
+  getSetupStatus(signal?: AbortSignal): Promise<SetupStatus>;
+  setup(body: SetupRequest): Promise<LoginResponse>;
+  login(body: LoginRequest): Promise<LoginResponse>;
+  submitMfa(code: string): Promise<LoginResponse>;
+  logout(): Promise<void>;
+  me(signal?: AbortSignal): Promise<MeResponse>;
+  enrollMfa(): Promise<MfaEnrollResponse>;
+  verifyMfa(code: string): Promise<LoginResponse>;
+
+  listUsers(signal?: AbortSignal): Promise<User[]>;
+  createUser(body: CreateUserRequest): Promise<User>;
+  updateUser(id: string, body: UpdateUserRequest): Promise<User>;
+
+  getVaultStatus(signal?: AbortSignal): Promise<VaultStatus>;
+  unlockVault(masterPassword: string): Promise<VaultStatus>;
+  lockVault(): Promise<VaultStatus>;
+
+  listGroups(signal?: AbortSignal): Promise<Group[]>;
+  createGroup(body: CreateGroupRequest): Promise<Group>;
+  updateGroup(id: string, body: UpdateGroupRequest): Promise<Group>;
+  deleteGroup(id: string): Promise<void>;
+
+  listDevices(query?: DeviceListQuery, signal?: AbortSignal): Promise<Device[]>;
+  getDevice(id: string, signal?: AbortSignal): Promise<Device>;
+  createDevice(body: CreateDeviceRequest): Promise<Device>;
+  updateDevice(id: string, body: UpdateDeviceRequest): Promise<Device>;
+  deleteDevice(id: string): Promise<void>;
+  getDeviceStatuses(signal?: AbortSignal): Promise<DeviceStatus[]>;
+
+  createConnection(deviceId: string, body: ConnectionInput): Promise<Connection>;
+  updateConnection(id: string, body: UpdateConnectionRequest): Promise<Connection>;
+  deleteConnection(id: string): Promise<void>;
+
+  listCredentials(signal?: AbortSignal): Promise<Credential[]>;
+  createCredential(body: CreateCredentialRequest): Promise<Credential>;
+  updateCredential(id: string, body: UpdateCredentialRequest): Promise<Credential>;
+  deleteCredential(id: string): Promise<void>;
+
+  listAudit(query?: AuditQuery, signal?: AbortSignal): Promise<AuditPage>;
+  exportInventory(signal?: AbortSignal): Promise<InventoryExport>;
+  createWsTicket(): Promise<WsTicketResponse>;
 }
 
 export function normalizeBaseUrl(baseUrl: string): string {
@@ -42,42 +139,79 @@ export function normalizeBaseUrl(baseUrl: string): string {
   return url.origin + url.pathname.replace(/\/+$/, "");
 }
 
+function toQueryString(query: Record<string, string | number | undefined> | undefined): string {
+  if (query === undefined) return "";
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  const text = params.toString();
+  return text === "" ? "" : `?${text}`;
+}
+
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const baseUrl = normalizeBaseUrl(options.baseUrl);
   // Resolve the global fetch at call time so it can be replaced (tests, native shells) after import.
   const doFetch: typeof globalThis.fetch =
     options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  let csrfToken: string | null = null;
 
-  async function getJson<S extends z.ZodType>(
+  async function request<S extends z.ZodType>(
+    method: Method,
     path: string,
-    schema: S,
+    schema: S | null,
+    body?: unknown,
     signal?: AbortSignal,
   ): Promise<z.infer<S>> {
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (body !== undefined) headers["content-type"] = "application/json";
+    if (method !== "GET" && csrfToken !== null) headers[CSRF_HEADER] = csrfToken;
     const init: RequestInit = {
-      method: "GET",
-      headers: { accept: "application/json" },
-      credentials: "same-origin",
+      method,
+      headers,
+      // Same-origin by default; a native shell pointing at another origin needs cookies too.
+      credentials: baseUrl === "" ? "same-origin" : "include",
     };
+    if (body !== undefined) init.body = JSON.stringify(body);
     if (signal) init.signal = signal;
     const response = await doFetch(`${baseUrl}${path}`, init);
-    const body: unknown = await response.json().catch(() => undefined);
+    const data: unknown =
+      response.status === 204 ? undefined : await response.json().catch(() => undefined);
     if (!response.ok) {
-      const parsed = ApiErrorBodySchema.safeParse(body);
+      const parsed = ApiErrorBodySchema.safeParse(data);
       if (parsed.success) {
         throw new ApiError(response.status, parsed.data.error.code, parsed.data.error.message);
       }
       throw new ApiError(response.status, "http_error", `Request failed with ${response.status}`);
     }
-    const parsed = schema.safeParse(body);
+    if (schema === null) return undefined as z.infer<S>;
+    const parsed = schema.safeParse(data);
     if (!parsed.success) {
       throw new ApiError(response.status, "invalid_response", "Server returned an unexpected body");
     }
     return parsed.data;
   }
 
+  const get = <S extends z.ZodType>(path: string, schema: S, signal?: AbortSignal) =>
+    request("GET", path, schema, undefined, signal);
+  const send = <S extends z.ZodType>(method: Method, path: string, schema: S, body?: unknown) =>
+    request(method, path, schema, body ?? {});
+  const remove = async (path: string): Promise<void> => {
+    await request("DELETE", path, null);
+  };
+  const enc = encodeURIComponent;
+  /** Session-creating calls return a fresh CSRF token; keep it for the next request. */
+  const remember = async (pending: Promise<LoginResponse>): Promise<LoginResponse> => {
+    const result = await pending;
+    csrfToken = result.csrfToken;
+    return result;
+  };
+
   return {
     baseUrl,
-    getHealth: (signal) => getJson(API_ROUTES.health, HealthResponseSchema, signal),
+    setCsrfToken(token) {
+      csrfToken = token;
+    },
     wsUrl(path, pageOrigin) {
       const origin = baseUrl !== "" ? baseUrl : pageOrigin;
       if (origin === undefined || origin === "") {
@@ -87,5 +221,70 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       return url.toString();
     },
+
+    getHealth: (signal) => get(API_ROUTES.health, HealthResponseSchema, signal),
+
+    getSetupStatus: (signal) => get(API_ROUTES.setupStatus, SetupStatusSchema, signal),
+    setup: (body) => remember(send("POST", API_ROUTES.setup, LoginResponseSchema, body)),
+    login: (body) => remember(send("POST", API_ROUTES.login, LoginResponseSchema, body)),
+    submitMfa: (code) => remember(send("POST", API_ROUTES.mfa, LoginResponseSchema, { code })),
+    logout: async () => {
+      await request("POST", API_ROUTES.logout, null, {});
+      csrfToken = null;
+    },
+    me: async (signal) => {
+      const me = await get(API_ROUTES.me, MeResponseSchema, signal);
+      csrfToken = me.csrfToken;
+      return me;
+    },
+    enrollMfa: () => send("POST", API_ROUTES.mfaEnroll, MfaEnrollResponseSchema),
+    verifyMfa: (code) =>
+      remember(send("POST", API_ROUTES.mfaVerify, LoginResponseSchema, { code })),
+
+    listUsers: async (signal) => (await get(API_ROUTES.users, UserListSchema, signal)).items,
+    createUser: (body) => send("POST", API_ROUTES.users, UserSchema, body),
+    updateUser: (id, body) => send("PATCH", `${API_ROUTES.users}/${enc(id)}`, UserSchema, body),
+
+    getVaultStatus: (signal) => get(API_ROUTES.vaultStatus, VaultStatusSchema, signal),
+    unlockVault: (masterPassword) =>
+      send("POST", API_ROUTES.vaultUnlock, VaultStatusSchema, { masterPassword }),
+    lockVault: () => send("POST", API_ROUTES.vaultLock, VaultStatusSchema),
+
+    listGroups: async (signal) => (await get(API_ROUTES.groups, GroupListSchema, signal)).items,
+    createGroup: (body) => send("POST", API_ROUTES.groups, GroupSchema, body),
+    updateGroup: (id, body) => send("PATCH", `${API_ROUTES.groups}/${enc(id)}`, GroupSchema, body),
+    deleteGroup: (id) => remove(`${API_ROUTES.groups}/${enc(id)}`),
+
+    listDevices: async (query, signal) =>
+      (await get(`${API_ROUTES.devices}${toQueryString(query)}`, DeviceListSchema, signal)).items,
+    getDevice: (id, signal) => get(`${API_ROUTES.devices}/${enc(id)}`, DeviceSchema, signal),
+    createDevice: (body) => send("POST", API_ROUTES.devices, DeviceSchema, body),
+    updateDevice: (id, body) =>
+      send("PATCH", `${API_ROUTES.devices}/${enc(id)}`, DeviceSchema, body),
+    deleteDevice: (id) => remove(`${API_ROUTES.devices}/${enc(id)}`),
+    getDeviceStatuses: async (signal) =>
+      (await get(API_ROUTES.deviceStatus, DeviceStatusListSchema, signal)).items,
+
+    createConnection: (deviceId, body) =>
+      send("POST", `${API_ROUTES.devices}/${enc(deviceId)}/connections`, ConnectionSchema, body),
+    updateConnection: (id, body) =>
+      send("PATCH", `${API_ROUTES.connections}/${enc(id)}`, ConnectionSchema, body),
+    deleteConnection: (id) => remove(`${API_ROUTES.connections}/${enc(id)}`),
+
+    listCredentials: async (signal) =>
+      (await get(API_ROUTES.credentials, CredentialListSchema, signal)).items,
+    createCredential: (body) => send("POST", API_ROUTES.credentials, CredentialSchema, body),
+    updateCredential: (id, body) =>
+      send("PATCH", `${API_ROUTES.credentials}/${enc(id)}`, CredentialSchema, body),
+    deleteCredential: (id) => remove(`${API_ROUTES.credentials}/${enc(id)}`),
+
+    listAudit: (query, signal) =>
+      get(
+        `${API_ROUTES.audit}${toQueryString(query as Record<string, string | number | undefined>)}`,
+        AuditPageSchema,
+        signal,
+      ),
+    exportInventory: (signal) => get(API_ROUTES.export, InventoryExportSchema, signal),
+    createWsTicket: () => send("POST", API_ROUTES.wsTicket, WsTicketResponseSchema),
   };
 }

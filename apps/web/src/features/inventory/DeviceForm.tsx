@@ -1,0 +1,403 @@
+import { useState } from "react";
+import type { SyntheticEvent } from "react";
+import {
+  OsTypeSchema,
+  ProtocolSchema,
+  defaultPort,
+  isValidHost,
+  parseConnectionOptions,
+} from "@pitikaconsole/shared";
+import type { Credential, Device, Group, OsType, Protocol } from "@pitikaconsole/shared";
+import { Button, ErrorText, SelectField, TextArea, TextField } from "../../components/ui";
+import { groupPaths } from "../../lib/inventory";
+
+export interface ConnectionResult {
+  /** Present for connections that already exist on the server. */
+  id?: string;
+  protocol: Protocol;
+  /** Undefined means "use the protocol default". */
+  port?: number;
+  credentialId: string | null;
+  options: Record<string, unknown>;
+}
+
+export interface DeviceFormResult {
+  fields: {
+    name: string;
+    host: string;
+    tags: string[];
+    groupId: string | null;
+    osType: OsType;
+    notes: string | null;
+    favorite: boolean;
+  };
+  connections: ConnectionResult[];
+}
+
+interface ConnectionDraft {
+  key: string;
+  id?: string;
+  protocol: Protocol;
+  port: string;
+  credentialId: string;
+  url: string;
+  optionsJson: string;
+}
+
+const PROTOCOL_LABELS: Record<Protocol, string> = {
+  ssh: "SSH",
+  rdp: "RDP",
+  vnc: "VNC",
+  telnet: "Telnet",
+  web: "Web UI",
+  winrm: "WinRM",
+  docker: "Docker",
+};
+
+let draftCounter = 0;
+const nextKey = () => {
+  draftCounter += 1;
+  return `c${String(draftCounter)}`;
+};
+
+function toDraft(connection: Device["connections"][number]): ConnectionDraft {
+  const { url, ...rest } = connection.options;
+  return {
+    key: nextKey(),
+    id: connection.id,
+    protocol: connection.protocol,
+    port: String(connection.port),
+    credentialId: connection.credentialId ?? "",
+    url: typeof url === "string" ? url : "",
+    optionsJson: Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : "",
+  };
+}
+
+function emptyDraft(protocol: Protocol = "ssh"): ConnectionDraft {
+  return { key: nextKey(), protocol, port: "", credentialId: "", url: "", optionsJson: "" };
+}
+
+interface DeviceFormProps {
+  initial?: Device;
+  groups: Group[];
+  credentials: Credential[];
+  /** Viewers see the form read-only. */
+  readOnly?: boolean;
+  submitting?: boolean;
+  error?: unknown;
+  onSubmit: (result: DeviceFormResult) => void;
+  onDelete?: () => void;
+}
+
+/** Create/edit form for a device and its connections. Validates with the shared schemas. */
+export function DeviceForm({
+  initial,
+  groups,
+  credentials,
+  readOnly = false,
+  submitting = false,
+  error,
+  onSubmit,
+  onDelete,
+}: DeviceFormProps) {
+  const [name, setName] = useState(initial?.name ?? "");
+  const [host, setHost] = useState(initial?.host ?? "");
+  const [tags, setTags] = useState(initial?.tags.join(", ") ?? "");
+  const [groupId, setGroupId] = useState(initial?.groupId ?? "");
+  const [osType, setOsType] = useState<OsType>(initial?.osType ?? "linux");
+  const [notes, setNotes] = useState(initial?.notes ?? "");
+  const [favorite, setFavorite] = useState(initial?.favorite ?? false);
+  const [connections, setConnections] = useState<ConnectionDraft[]>(
+    initial ? initial.connections.map(toDraft) : [emptyDraft()],
+  );
+  const [problems, setProblems] = useState<string[]>([]);
+
+  const patchConnection = (key: string, patch: Partial<ConnectionDraft>) => {
+    setConnections((list) => list.map((c) => (c.key === key ? { ...c, ...patch } : c)));
+  };
+
+  const validate = (): DeviceFormResult | string[] => {
+    const errors: string[] = [];
+    if (name.trim() === "") errors.push("Name is required.");
+    if (!isValidHost(host.trim())) errors.push("Host must be an IP address or a hostname.");
+    const results: ConnectionResult[] = [];
+    connections.forEach((draft, index) => {
+      const label = `Connection ${String(index + 1)} (${PROTOCOL_LABELS[draft.protocol]})`;
+      let options: Record<string, unknown> = {};
+      if (draft.optionsJson.trim() !== "") {
+        try {
+          const parsed: unknown = JSON.parse(draft.optionsJson);
+          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+            throw new Error();
+          options = parsed as Record<string, unknown>;
+        } catch {
+          errors.push(`${label}: options must be a JSON object.`);
+          return;
+        }
+      }
+      if (draft.protocol === "web") {
+        if (draft.url.trim() === "") {
+          errors.push(`${label}: URL is required.`);
+          return;
+        }
+        options = { ...options, url: draft.url.trim() };
+      }
+      const checked = parseConnectionOptions(draft.protocol, options);
+      if (!checked.success) {
+        const issue = checked.error.issues[0];
+        errors.push(
+          `${label}: ${issue?.path.join(".") ?? ""} ${issue?.message ?? "invalid options"}`.trim(),
+        );
+        return;
+      }
+      let port: number | undefined;
+      if (draft.port.trim() !== "") {
+        port = Number(draft.port);
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          errors.push(`${label}: port must be 1–65535.`);
+          return;
+        }
+      }
+      results.push({
+        ...(draft.id ? { id: draft.id } : {}),
+        protocol: draft.protocol,
+        ...(port !== undefined ? { port } : {}),
+        credentialId: draft.credentialId === "" ? null : draft.credentialId,
+        options,
+      });
+    });
+    if (errors.length > 0) return errors;
+    return {
+      fields: {
+        name: name.trim(),
+        host: host.trim(),
+        tags: tags
+          .split(",")
+          .map((tag) => tag.trim().toLowerCase())
+          .filter((tag) => tag !== ""),
+        groupId: groupId === "" ? null : groupId,
+        osType,
+        notes: notes.trim() === "" ? null : notes,
+        favorite,
+      },
+      connections: results,
+    };
+  };
+
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault();
+    const result = validate();
+    if (Array.isArray(result)) {
+      setProblems(result);
+      return;
+    }
+    setProblems([]);
+    onSubmit(result);
+  };
+
+  return (
+    <form onSubmit={submit} className="max-w-2xl space-y-4" aria-label="Device" noValidate>
+      <fieldset disabled={readOnly} className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TextField
+            label="Name"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+            }}
+            required
+            placeholder="pve-01"
+          />
+          <TextField
+            label="Host"
+            value={host}
+            onChange={(e) => {
+              setHost(e.target.value);
+            }}
+            required
+            placeholder="192.168.1.10 or nas.home.arpa"
+          />
+          <SelectField
+            label="Group"
+            value={groupId}
+            onChange={(e) => {
+              setGroupId(e.target.value);
+            }}
+          >
+            <option value="">No group</option>
+            {groupPaths(groups).map((group) => (
+              <option key={group.id} value={group.id}>
+                {group.path}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField
+            label="OS type"
+            value={osType}
+            onChange={(e) => {
+              setOsType(OsTypeSchema.parse(e.target.value));
+            }}
+          >
+            {OsTypeSchema.options.map((os) => (
+              <option key={os} value={os}>
+                {os}
+              </option>
+            ))}
+          </SelectField>
+          <TextField
+            label="Tags"
+            hint="Comma-separated, e.g. proxmox, lab"
+            value={tags}
+            onChange={(e) => {
+              setTags(e.target.value);
+            }}
+            className="sm:col-span-2"
+          />
+          <TextArea
+            label="Notes"
+            value={notes}
+            onChange={(e) => {
+              setNotes(e.target.value);
+            }}
+            className="sm:col-span-2"
+          />
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={favorite}
+              onChange={(e) => {
+                setFavorite(e.target.checked);
+              }}
+            />
+            Favorite
+          </label>
+        </div>
+
+        <section aria-label="Connections" className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold">Connections</h2>
+            {!readOnly ? (
+              <Button
+                onClick={() => {
+                  setConnections((list) => [...list, emptyDraft()]);
+                }}
+              >
+                Add connection
+              </Button>
+            ) : null}
+          </div>
+          {connections.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              No connections. Status checks need at least one.
+            </p>
+          ) : null}
+          {connections.map((draft, index) => (
+            <div
+              key={draft.key}
+              className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-3 dark:border-slate-800"
+              data-testid="connection-row"
+            >
+              <SelectField
+                label={`Protocol ${String(index + 1)}`}
+                value={draft.protocol}
+                onChange={(e) => {
+                  patchConnection(draft.key, { protocol: ProtocolSchema.parse(e.target.value) });
+                }}
+              >
+                {ProtocolSchema.options.map((protocol) => (
+                  <option key={protocol} value={protocol}>
+                    {PROTOCOL_LABELS[protocol]}
+                  </option>
+                ))}
+              </SelectField>
+              <TextField
+                label="Port"
+                inputMode="numeric"
+                value={draft.port}
+                placeholder={String(defaultPort(draft.protocol))}
+                onChange={(e) => {
+                  patchConnection(draft.key, { port: e.target.value.replace(/\D/g, "") });
+                }}
+              />
+              <SelectField
+                label="Credential"
+                value={draft.credentialId}
+                onChange={(e) => {
+                  patchConnection(draft.key, { credentialId: e.target.value });
+                }}
+              >
+                <option value="">None</option>
+                {credentials.map((credential) => (
+                  <option key={credential.id} value={credential.id}>
+                    {credential.label}
+                    {credential.username ? ` (${credential.username})` : ""}
+                  </option>
+                ))}
+              </SelectField>
+              {draft.protocol === "web" ? (
+                <TextField
+                  label="URL"
+                  type="url"
+                  value={draft.url}
+                  placeholder="https://192.168.1.10:8006/"
+                  onChange={(e) => {
+                    patchConnection(draft.key, { url: e.target.value });
+                  }}
+                  className="sm:col-span-3"
+                />
+              ) : null}
+              <TextArea
+                label="Advanced options (JSON, optional)"
+                value={draft.optionsJson}
+                placeholder={
+                  draft.protocol === "rdp" ? '{ "security": "nla", "ignoreCert": true }' : "{}"
+                }
+                onChange={(e) => {
+                  patchConnection(draft.key, { optionsJson: e.target.value });
+                }}
+                className="font-mono sm:col-span-3"
+              />
+              {!readOnly ? (
+                <div className="sm:col-span-3">
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setConnections((list) => list.filter((c) => c.key !== draft.key));
+                    }}
+                  >
+                    Remove connection {index + 1}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </section>
+      </fieldset>
+
+      {problems.length > 0 ? (
+        <ul
+          role="alert"
+          className="list-disc space-y-0.5 pl-5 text-sm text-rose-600 dark:text-rose-400"
+        >
+          {problems.map((problem) => (
+            <li key={problem}>{problem}</li>
+          ))}
+        </ul>
+      ) : null}
+      <ErrorText error={error} />
+
+      {!readOnly ? (
+        <div className="flex gap-2">
+          <Button type="submit" variant="primary" disabled={submitting}>
+            {submitting ? "Saving…" : initial ? "Save changes" : "Create device"}
+          </Button>
+          {onDelete ? (
+            <Button variant="danger" onClick={onDelete} className="ml-auto">
+              Delete device
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </form>
+  );
+}

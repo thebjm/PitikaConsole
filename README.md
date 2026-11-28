@@ -10,23 +10,31 @@ PitikaConsole server to your devices.
 
 ## Status
 
-**Phase 0: scaffold.** What works today:
+**Phase 1: auth, inventory and vault.** What works today:
 
-- pnpm monorepo: `apps/web` (React + Vite PWA shell), `apps/server` (Fastify API),
-  `packages/shared` (types, zod schemas, API client)
-- Single-tab UI: device sidebar (empty until Phase 1), dockview sub-tabs (drag, split, close),
-  status bar with live server health and WebSocket latency, dark/light theme, installable manifest
-- `GET /api/v1/health` and the `/api/v1/ws` control channel (ping/pong)
-- Docker Compose stack: server + guacd + Caddy (HTTPS on `127.0.0.1:8443`)
-- CI: lint, typecheck, tests, build, dependency audit, image build and Trivy scan
+- First-run setup wizard: create the admin account and the vault master password
+- Sign-in with Argon2id passwords and TOTP two-factor (mandatory for admins), server-side
+  sessions in HTTP-only cookies, CSRF protection, rate limiting and account lockout
+- Roles admin / operator / viewer; admins manage users (create, change role, disable, reset
+  password or 2FA)
+- Encrypted credential vault (Argon2id + XChaCha20-Poly1305): locked after every restart, unlock
+  from the banner, auto-locks after 15 idle minutes; secrets are write-only in the API and UI
+- Inventory: nested groups, devices (tags, OS type, notes, favourites), connections
+  (SSH, RDP, VNC, Telnet, web, WinRM, Docker) with per-protocol options and a credential picker;
+  search and filter by text, tag, group and favourites; JSON export without secrets
+- Online/offline dots from a TCP reachability check, pushed live over the authenticated WebSocket
+- Append-only audit log with a viewer for admins
+- SQLite database (Drizzle ORM, versioned migrations) in `PITIKA_DATA_DIR` (default `./data`)
 
-There is **no login yet** (Phase 1). Keep it on loopback until then.
+Opening sessions (SSH, RDP, …) from a connection arrives in Phase 2–3. Phase 0 still applies:
+single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
+[docs/PHASE_1.md](docs/PHASE_1.md).
 
 | Phase | Scope                                                             | State       |
 | ----- | ----------------------------------------------------------------- | ----------- |
 | 0     | Scaffold, shell, Compose, CI                                      | done        |
-| 1     | Auth (Argon2id, TOTP, roles), inventory (SQLite/Drizzle), vault   | next        |
-| 2     | SSH tabs (xterm.js ↔ ssh2), key auth, jump host, SFTP             | planned     |
+| 1     | Auth (Argon2id, TOTP, roles), inventory (SQLite/Drizzle), vault   | done        |
+| 2     | SSH tabs (xterm.js ↔ ssh2), key auth, jump host, SFTP             | next        |
 | 3     | guacd: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | planned     |
 | 4     | Web tabs through the built-in reverse proxy                       | planned     |
 | 5     | Services: systemd, Windows services, Docker, audit log viewer     | planned     |
@@ -50,6 +58,19 @@ pnpm dev
 
 Open <http://127.0.0.1:5173>. Vite serves the web app with hot reload and proxies `/api` (REST and
 WebSocket) to the server on `127.0.0.1:8080`. Stop with `Ctrl+C`.
+
+**First run:** the app opens the setup wizard. Choose the admin username and password, then a
+separate vault master password, then scan the QR code with an authenticator app (Google
+Authenticator, Aegis, 1Password, …) and enter a code. After every server restart, sign in and
+unlock the vault from the yellow banner before adding or changing credential secrets.
+
+Data lives in `apps/server/data/` when started with `pnpm dev`/`pnpm start` (set
+`PITIKA_DATA_DIR` to move it): `pitikaconsole.db` (SQLite) and `auth.key` (encrypts 2FA secrets).
+Back up **both** files together; the folder is git-ignored. There is no way to recover a lost
+vault master password.
+
+No compiler or `sudo` is needed: `better-sqlite3` and `@node-rs/argon2` install prebuilt
+binaries for Linux x64/arm64 (glibc and musl), Windows and macOS, and libsodium is WebAssembly.
 
 On Windows, run the same commands in PowerShell or Windows Terminal. If PowerShell blocks
 `pnpm.ps1` with an execution-policy error, run `pnpm.cmd install` and `pnpm.cmd dev` instead.
@@ -108,18 +129,28 @@ export them. Defaults keep everything on loopback.
 
 ## Configuration
 
-| Variable                    | Default     | Meaning                                                          |
-| --------------------------- | ----------- | ---------------------------------------------------------------- |
-| `PITIKA_HOST`               | `127.0.0.1` | Server bind address                                              |
-| `PITIKA_PORT`               | `8080`      | Server port                                                      |
-| `PITIKA_ALLOW_NON_LOOPBACK` | `false`     | Required to bind anything other than loopback                    |
-| `PITIKA_LOG_LEVEL`          | `info`      | `fatal`…`trace`, `silent`                                        |
-| `PITIKA_ALLOWED_ORIGINS`    | (empty)     | Extra origins allowed to open WebSockets, comma-separated        |
-| `PITIKA_TRUST_PROXY`        | `false`     | Trust `X-Forwarded-*` (set by Compose because Caddy is in front) |
-| `PITIKA_WEB_DIST_DIR`       | (empty)     | Built web app to serve; empty = API only                         |
-| `PITIKA_HTTPS_PORT`         | `8443`      | Compose: host port for Caddy                                     |
-| `PITIKA_BIND_ADDRESS`       | `127.0.0.1` | Compose: host interface for Caddy                                |
-| `PITIKA_SITE_ADDRESS`       | `localhost` | Compose: hostname Caddy serves                                   |
+| Variable                             | Default     | Meaning                                                          |
+| ------------------------------------ | ----------- | ---------------------------------------------------------------- |
+| `PITIKA_HOST`                        | `127.0.0.1` | Server bind address                                              |
+| `PITIKA_PORT`                        | `8080`      | Server port                                                      |
+| `PITIKA_ALLOW_NON_LOOPBACK`          | `false`     | Required to bind anything other than loopback                    |
+| `PITIKA_LOG_LEVEL`                   | `info`      | `fatal`…`trace`, `silent`                                        |
+| `PITIKA_ALLOWED_ORIGINS`             | (empty)     | Extra origins allowed to open WebSockets, comma-separated        |
+| `PITIKA_TRUST_PROXY`                 | `false`     | Trust `X-Forwarded-*` (set by Compose because Caddy is in front) |
+| `PITIKA_WEB_DIST_DIR`                | (empty)     | Built web app to serve; empty = API only                         |
+| `PITIKA_DATA_DIR`                    | `./data`    | SQLite database and `auth.key` (relative to the server's folder) |
+| `PITIKA_COOKIE_SECURE`               | `auto`      | `auto` = Secure cookies when `NODE_ENV=production`; `true/false` |
+| `PITIKA_SESSION_TTL_HOURS`           | `12`        | Absolute session lifetime                                        |
+| `PITIKA_SESSION_IDLE_MINUTES`        | `120`       | Sign out after this long without requests                        |
+| `PITIKA_VAULT_IDLE_MINUTES`          | `15`        | Lock the vault after this long unused; `0` = never               |
+| `PITIKA_REQUIRE_MFA_FOR_ALL`         | `false`     | Require 2FA for every user (forced on for non-loopback binds)    |
+| `PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE` | `10`        | Per-IP limit on setup/login/2FA/unlock requests                  |
+| `PITIKA_STATUS_INTERVAL_SECONDS`     | `30`        | Device reachability check interval; `0` = off                    |
+| `PITIKA_STATUS_TIMEOUT_MS`           | `3000`      | TCP connect timeout for the reachability check                   |
+| `PITIKA_DATABASE_URL`                | (empty)     | Reserved for PostgreSQL (planned); setting it is rejected today  |
+| `PITIKA_HTTPS_PORT`                  | `8443`      | Compose: host port for Caddy                                     |
+| `PITIKA_BIND_ADDRESS`                | `127.0.0.1` | Compose: host interface for Caddy                                |
+| `PITIKA_SITE_ADDRESS`                | `localhost` | Compose: hostname Caddy serves                                   |
 
 ## Documentation
 
@@ -128,10 +159,11 @@ export them. Defaults keep everything on loopback.
 - [Protocols](docs/PROTOCOLS.md)
 - [Native apps plan (not started)](docs/NATIVE_APPS.md)
 - [Phase 0 report](docs/PHASE_0.md)
+- [Phase 1 report](docs/PHASE_1.md)
 
 ## Authorized use
 
 PitikaConsole is a tool for administering **your own** infrastructure, or infrastructure you have
 **explicit permission** to manage. Do not use it to access, scan or control systems without
 authorization. Discovery scans, remote sessions and service actions are logged to the audit log
-(from Phase 1) so you can review what was done and by whom.
+so you can review what was done and by whom.

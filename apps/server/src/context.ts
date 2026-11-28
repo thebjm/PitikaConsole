@@ -1,0 +1,187 @@
+import type {
+  FastifyInstance,
+  FastifyReply,
+  FastifyRequest,
+  preHandlerAsyncHookHandler,
+} from "fastify";
+import { API_PREFIX, CSRF_HEADER, roleAtLeast } from "@pitikaconsole/shared";
+import type { Role, SessionState } from "@pitikaconsole/shared";
+import type { z } from "zod";
+import type { AuditLog } from "./audit/audit-log.js";
+import type { AuthService, ClientInfo, ResolvedSession } from "./auth/service.js";
+import type { ServerConfig } from "./config.js";
+import type { Db } from "./db/index.js";
+import type { EventHub, WsTicketStore } from "./events/hub.js";
+import type { InventoryRepository } from "./inventory/repository.js";
+import { HttpError, badRequest, forbidden, unauthorized } from "./lib/errors.js";
+import { safeEqual } from "./lib/ids.js";
+import type { StatusMonitor } from "./status/monitor.js";
+import type { Vault } from "./vault/vault.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    /** Resolved from the session cookie by the onRequest hook; null when signed out. */
+    auth: ResolvedSession | null;
+  }
+}
+
+/** Everything route modules need, created once in buildApp. */
+export interface AppContext {
+  config: ServerConfig;
+  db: Db;
+  auth: AuthService;
+  vault: Vault;
+  audit: AuditLog;
+  inventory: InventoryRepository;
+  hub: EventHub;
+  tickets: WsTicketStore;
+  monitor: StatusMonitor;
+  cookieName: string;
+}
+
+export function sessionCookieName(secure: boolean): string {
+  // The __Host- prefix makes the browser refuse the cookie unless it is Secure, path=/ and
+  // host-only, which rules out subdomain cookie injection.
+  return secure ? "__Host-pitika_session" : "pitika_session";
+}
+
+export function clientInfo(request: FastifyRequest): ClientInfo {
+  const agent = request.headers["user-agent"];
+  return { ip: request.ip, userAgent: typeof agent === "string" ? agent : null };
+}
+
+export function setSessionCookie(ctx: AppContext, reply: FastifyReply, token: string): void {
+  void reply.setCookie(ctx.cookieName, token, {
+    httpOnly: true,
+    secure: ctx.config.cookieSecure,
+    sameSite: "strict",
+    path: "/",
+    maxAge: Math.floor(ctx.config.sessionTtlMs / 1000),
+  });
+}
+
+export function clearSessionCookie(ctx: AppContext, reply: FastifyReply): void {
+  void reply.clearCookie(ctx.cookieName, {
+    httpOnly: true,
+    secure: ctx.config.cookieSecure,
+    sameSite: "strict",
+    path: "/",
+  });
+}
+
+/** Parse a body/query with a zod schema, turning the first issue into a 400. */
+export function parse<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
+  const result = schema.safeParse(value ?? {});
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    const path = issue?.path.length ? `${issue.path.join(".")}: ` : "";
+    throw badRequest(`${path}${issue?.message ?? "Invalid request"}`, "validation_failed");
+  }
+  return result.data;
+}
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+export function isOriginAllowed(request: FastifyRequest, allowedOrigins: string[]): boolean {
+  const origin = request.headers.origin;
+  if (origin === undefined) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (allowedOrigins.includes(parsed.origin)) return true;
+  const host = request.headers.host;
+  return host !== undefined && parsed.host === host;
+}
+
+/**
+ * Root-level hooks: resolve the session from its cookie for every API request, and on every
+ * state-changing request check the Origin and, when a session exists, the CSRF token header.
+ */
+export function installAuthHooks(app: FastifyInstance, ctx: AppContext): void {
+  app.decorateRequest("auth", null);
+
+  app.addHook("onRequest", (request, _reply, done) => {
+    if (request.url.startsWith(API_PREFIX)) {
+      const token = request.cookies[ctx.cookieName];
+      request.auth = token === undefined ? null : ctx.auth.resolveSession(token);
+    }
+    done();
+  });
+
+  app.addHook("preHandler", (request, _reply, done) => {
+    if (SAFE_METHODS.has(request.method) || !request.url.startsWith(API_PREFIX)) {
+      done();
+      return;
+    }
+    if (!isOriginAllowed(request, ctx.config.allowedOrigins)) {
+      done(forbidden("Origin not allowed", "origin_not_allowed"));
+      return;
+    }
+    if (request.auth !== null) {
+      const header = request.headers[CSRF_HEADER];
+      if (typeof header !== "string" || !safeEqual(header, request.auth.session.csrfToken)) {
+        done(forbidden("Missing or invalid CSRF token", "csrf_invalid"));
+        return;
+      }
+    }
+    done();
+  });
+}
+
+/** The signed-in user, or a 401/403 when the request may not proceed. */
+export function requireRole(ctx: AppContext, minimum: Role): preHandlerAsyncHookHandler {
+  // eslint-disable-next-line @typescript-eslint/require-await -- Fastify wants an async hook here.
+  return async (request) => {
+    const auth = request.auth;
+    if (auth === null) throw unauthorized();
+    if (auth.session.state === "mfa_enrollment_required") {
+      throw forbidden("Set up two-factor authentication first", "mfa_enrollment_required");
+    }
+    if (auth.session.state !== "authenticated") throw unauthorized("Finish signing in first");
+    if (!roleAtLeast(auth.user.role, minimum)) {
+      ctx.audit.record({
+        action: "access.denied",
+        result: "denied",
+        userId: auth.user.id,
+        username: auth.user.username,
+        target: `${request.method} ${request.routeOptions.url ?? request.url.split("?")[0] ?? ""}`,
+        detail: { required: minimum, role: auth.user.role },
+        clientIp: request.ip,
+      });
+      throw forbidden();
+    }
+  };
+}
+
+/** For the MFA endpoints: any session in one of the listed states. */
+export function requireSessionState(states: SessionState[]): preHandlerAsyncHookHandler {
+  // eslint-disable-next-line @typescript-eslint/require-await -- Fastify wants an async hook here.
+  return async (request) => {
+    const auth = request.auth;
+    if (auth === null) throw unauthorized();
+    if (!states.includes(auth.session.state)) {
+      throw new HttpError(409, "wrong_session_state", "This step does not apply to your session");
+    }
+  };
+}
+
+/** Narrow request.auth after a guard ran. */
+export function authOf(request: FastifyRequest): ResolvedSession {
+  if (request.auth === null) throw unauthorized();
+  return request.auth;
+}
+
+/** Audit helper with the actor and client IP filled in from the request. */
+export function auditFor(ctx: AppContext, request: FastifyRequest) {
+  return (event: Omit<Parameters<AuditLog["record"]>[0], "userId" | "username" | "clientIp">) => {
+    ctx.audit.record({
+      ...event,
+      userId: request.auth?.user.id ?? null,
+      username: request.auth?.user.username ?? null,
+      clientIp: request.ip,
+    });
+  };
+}

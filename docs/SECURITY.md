@@ -18,18 +18,72 @@ server like a bastion host.
 | Secrets never written to logs                                                            | **Done (Phase 0)**: pino redaction of auth/cookie headers and secret-named fields; query strings stripped from request logs; tested |
 | Server container hardening                                                               | **Done (Phase 0)**: non-root user, read-only root FS, all capabilities dropped, `no-new-privileges`                                 |
 | Pinned dependencies, audit and image scan in CI                                          | **Done (Phase 0)**: exact versions + lockfile, `pnpm audit --audit-level=high`, Trivy; actions pinned by SHA                        |
-| Login, Argon2id, TOTP MFA, secure HTTP-only cookies, CSRF, rate-limited login, RBAC      | Phase 1                                                                                                                             |
-| Encrypted vault (Argon2id KEK, XChaCha20-Poly1305), unlock after restart, idle auto-lock | Phase 1                                                                                                                             |
+| Login, Argon2id, TOTP MFA, secure HTTP-only cookies, CSRF, rate-limited login, RBAC      | **Done (Phase 1)**: see "Phase 1 identity and vault" below; RBAC denials per role tested                                            |
+| Encrypted vault (Argon2id KEK, XChaCha20-Poly1305), unlock after restart, idle auto-lock | **Done (Phase 1)**: locked at start, admin unlocks, key zeroed on lock / 15 min idle; tamper + wrong-password tests                 |
+| Credential secrets are write-only through the API                                        | **Done (Phase 1)**: `GET /credentials` returns metadata + `hasPassphrase` only; export and audit never contain secrets; tested      |
+| Control WebSocket needs a signed-in session                                              | **Done (Phase 1)**: single-use 30 s ticket from `POST /ws/ticket`; sockets closed (4401) on logout/disable/role change; tested      |
+| Append-only audit log                                                                    | **Done (Phase 1)**: no update/delete routes; SQLite triggers reject `UPDATE`/`DELETE` on `audit_log`; tested                        |
 | Raw credentials never reach the frontend; protocol parameters built server-side          | Phase 2–3 (design in ARCHITECTURE.md §4.3)                                                                                          |
 | WebSocket tunnels need an authenticated, short-lived, single-use token                   | Phase 2–3                                                                                                                           |
 | Reverse proxy serves only URLs saved in the inventory (no open proxy / SSRF)             | Phase 4                                                                                                                             |
 | Every service action confirmed, role-checked and audited                                 | Phase 5                                                                                                                             |
 
-## Until Phase 1 ships
+## Phase 1 identity and vault
 
-Phase 0 has no login. Keep the default loopback bindings. Do not set `PITIKA_BIND_ADDRESS` to a
-LAN address or `PITIKA_ALLOW_NON_LOOPBACK=true` outside the Compose network until
-authentication and MFA exist.
+**Accounts and sessions**
+
+- Passwords: Argon2id (`@node-rs/argon2`, 46 MiB, t=2, p=1, from the OWASP recommendations).
+  Strength check on every new password, shared by server and UI: at least 12 characters, three
+  character classes unless 16+ characters, at least 5 distinct characters, not containing the
+  username, not on a small common-password list. Unknown usernames still run a dummy hash, so timing does not reveal
+  which usernames exist.
+- Lockout: 5 wrong passwords lock the account for 15 minutes (`423 account_locked`). On top of
+  that, `@fastify/rate-limit` allows `PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE` (default 10) requests
+  per minute per client IP to setup, login, MFA, MFA-verify and vault-unlock (`429`). The limiter
+  is in memory, so it resets on restart.
+- TOTP: RFC 6238 (SHA-1, 6 digits, 30 s, ±1 step), each step accepted once (replay-protected).
+  5 wrong codes end the half-signed-in session. Enrolment shows an otpauth URI and a QR code
+  (SVG rendered server-side) and must be confirmed with a valid code.
+- MFA policy: **admins must enrol** — until they do, their session can only enrol, view itself
+  or log out. When the server binds to a non-loopback address, or
+  `PITIKA_REQUIRE_MFA_FOR_ALL=true`, every user must enrol.
+- Sessions: random 256-bit token in an HTTP-only, `SameSite=Strict`, `Path=/` cookie;
+  `Secure` with the `__Host-` prefix when `PITIKA_COOKIE_SECURE` is on (default: on when
+  `NODE_ENV=production`). Only the token's SHA-256 is stored. Absolute lifetime 12 h, idle
+  timeout 2 h (both configurable). Logout, disabling a user, changing their role or password, or
+  resetting their MFA revokes their sessions and closes their WebSockets.
+- CSRF: every `POST/PATCH/PUT/DELETE` under `/api/v1` with a session must carry the session's
+  `x-csrf-token` header (constant-time compare), and any request that has an `Origin` header must
+  match the host or `PITIKA_ALLOWED_ORIGINS`. `text/plain` bodies are refused (415), so simple
+  cross-site form posts cannot reach JSON routes.
+- RBAC: viewer (read inventory and status), operator (+ change inventory and credentials), admin
+  (+ users, vault unlock/lock, audit, export). Denials return 403 and are audited as
+  `access.denied`. The last enabled admin cannot be disabled or demoted; nobody can disable or
+  demote themselves.
+
+**Vault**
+
+- Setup stores an Argon2id salt and parameters (64 MiB, t=3, p=1) plus a verification blob in
+  `vault_meta`. The master password must pass the strength check and differ from the admin
+  login password.
+- The derived 32-byte key lives only in a libsodium buffer in memory. The vault is **locked
+  after every start**; an admin unlocks it (`POST /vault/unlock`, rate-limited, audited). Lock,
+  idle timeout (`PITIKA_VAULT_IDLE_MINUTES`, default 15, reset by vault use) and shutdown call
+  `sodium_memzero` on the key.
+- Credential secrets and passphrases: XChaCha20-Poly1305 with a fresh 24-byte nonce, the
+  record id and column bound as associated data (a blob copied to another row fails to decrypt).
+  Writing a secret while locked returns `423 vault_locked`; editing label/username does not need
+  the vault.
+- TOTP secrets are sealed the same way but with `auth.key` (random, 0600, in the data dir),
+  because MFA must work while the vault is locked. See ARCHITECTURE.md §5.
+- **There is no recovery for a lost master password.** Back up `pitikaconsole.db` and `auth.key`
+  together; either one alone is not enough to restore logins with MFA.
+
+**Exposure**
+
+- Keep the default loopback binding. If you bind to a LAN address
+  (`PITIKA_ALLOW_NON_LOOPBACK=true`), MFA becomes mandatory for every user automatically; put
+  Caddy (HTTPS) in front so cookies are `Secure`.
 
 ## Reporting a problem
 

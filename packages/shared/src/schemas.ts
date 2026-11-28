@@ -6,11 +6,41 @@ export const API_PREFIX = "/api/v1";
 export const API_ROUTES = {
   health: `${API_PREFIX}/health`,
   ws: `${API_PREFIX}/ws`,
+  wsTicket: `${API_PREFIX}/ws/ticket`,
+  setupStatus: `${API_PREFIX}/setup/status`,
+  setup: `${API_PREFIX}/setup`,
+  login: `${API_PREFIX}/auth/login`,
+  mfa: `${API_PREFIX}/auth/mfa`,
+  logout: `${API_PREFIX}/auth/logout`,
+  me: `${API_PREFIX}/auth/me`,
+  mfaEnroll: `${API_PREFIX}/auth/mfa/enroll`,
+  mfaVerify: `${API_PREFIX}/auth/mfa/verify`,
+  users: `${API_PREFIX}/users`,
+  vaultStatus: `${API_PREFIX}/vault/status`,
+  vaultUnlock: `${API_PREFIX}/vault/unlock`,
+  vaultLock: `${API_PREFIX}/vault/lock`,
+  groups: `${API_PREFIX}/groups`,
+  devices: `${API_PREFIX}/devices`,
+  deviceStatus: `${API_PREFIX}/devices/status`,
+  connections: `${API_PREFIX}/connections`,
+  credentials: `${API_PREFIX}/credentials`,
+  audit: `${API_PREFIX}/audit`,
+  export: `${API_PREFIX}/export`,
 } as const;
 
-/** Roles from the spec. Enforced from Phase 1; exported now so client and server agree. */
+/** Header carrying the per-session CSRF token on every state-changing request. */
+export const CSRF_HEADER = "x-csrf-token";
+
+/** Roles from the spec, lowest privilege last. */
 export const RoleSchema = z.enum(["admin", "operator", "viewer"]);
 export type Role = z.infer<typeof RoleSchema>;
+
+const ROLE_RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
+
+/** True when `role` grants at least the privileges of `minimum`. */
+export function roleAtLeast(role: Role, minimum: Role): boolean {
+  return ROLE_RANK[role] >= ROLE_RANK[minimum];
+}
 
 /** Protocols a Connection can use (spec data model). */
 export const ProtocolSchema = z.enum(["ssh", "rdp", "vnc", "telnet", "web", "winrm", "docker"]);
@@ -59,6 +89,21 @@ export const WsServerMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("error"),
     code: z.enum(["invalid_message", "message_too_large"]),
     message: z.string(),
+  }),
+  z.object({
+    type: z.literal("device.status"),
+    deviceId: z.uuid(),
+    status: z.enum(["online", "offline", "unknown"]),
+    checkedAt: z.iso.datetime().nullable(),
+    latencyMs: z.number().nonnegative().nullable(),
+  }),
+  z.object({
+    type: z.literal("vault.state"),
+    locked: z.boolean(),
+  }),
+  z.object({
+    type: z.literal("inventory.changed"),
+    entity: z.enum(["device", "group", "credential", "connection"]),
   }),
 ]);
 export type WsServerMessage = z.infer<typeof WsServerMessageSchema>;

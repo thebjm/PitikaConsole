@@ -9,33 +9,52 @@ import { StatusBar } from "./StatusBar";
 import { ThemeToggle } from "./ThemeToggle";
 import { useControlChannelStore } from "../stores/controlChannel";
 import { useThemeStore } from "../stores/theme";
+import { useDeviceStatusStore } from "../stores/deviceStatus";
+import { SessionContext } from "../lib/session";
+import { adminSession, mockApi } from "../test/fakeApi";
 
 function withQuery(ui: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return <QueryClientProvider client={client}>{ui}</QueryClientProvider>;
 }
 
-const healthBody = {
-  status: "ok",
-  name: "pitikaconsole",
-  version: "0.1.0",
-  apiVersion: "v1",
-  uptimeSeconds: 12,
-  time: "2026-11-27T17:00:00.000Z",
-};
+const GROUP_ID = "0190a0a0-0000-7000-8000-000000000101";
+const device = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  name,
+  host: `${name}.home.arpa`,
+  tags: [],
+  groupId: null,
+  osType: "linux",
+  notes: null,
+  favorite: false,
+  createdAt: "2026-11-28T10:00:00.000Z",
+  updatedAt: "2026-11-28T10:00:00.000Z",
+  connections: [],
+  ...extra,
+});
+
+function withSession(ui: ReactNode) {
+  return withQuery(<SessionContext.Provider value={adminSession}>{ui}</SessionContext.Provider>);
+}
 
 beforeEach(() => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof fetch>().mockImplementation(() =>
-      Promise.resolve(
-        new Response(JSON.stringify(healthBody), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      ),
-    ),
-  );
+  mockApi({
+    "GET /api/v1/groups": { items: [] },
+    "GET /api/v1/devices": { items: [] },
+    "GET /api/v1/devices/status": { items: [] },
+    "GET /api/v1/vault/status": {
+      initialized: true,
+      locked: true,
+      idleTimeoutSeconds: 900,
+      autoLockAt: null,
+    },
+    "POST /api/v1/ws/ticket": () => ({
+      status: 401,
+      body: { error: { code: "unauthorized", message: "no" } },
+    }),
+  });
+  useDeviceStatusStore.setState({ byId: {} });
   useThemeStore.getState().setTheme("dark");
   useControlChannelStore.setState({ status: "connecting", latencyMs: null });
 });
@@ -84,18 +103,69 @@ describe("ThemeToggle", () => {
 
 describe("Sidebar", () => {
   it("shows the empty device tree and echoes the search", async () => {
-    render(<Sidebar open onClose={() => undefined} />);
-    expect(screen.getByRole("tree", { name: "Device tree" })).toHaveTextContent("No devices yet");
+    render(withSession(<Sidebar open onClose={() => undefined} />));
+    expect(await screen.findByText("No devices yet")).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Search devices"), "nas");
-    expect(screen.getByRole("tree")).toHaveTextContent("No devices match “nas”.");
+    expect(screen.getByText("No devices match “nas”.")).toBeInTheDocument();
+  });
+
+  it("nests devices under groups, filters by tag and favorites, and shows status dots", async () => {
+    mockApi({
+      "GET /api/v1/groups": {
+        items: [
+          { id: GROUP_ID, name: "Homelab", parentId: null, createdAt: "2026-11-28T10:00:00.000Z" },
+        ],
+      },
+      "GET /api/v1/devices": {
+        items: [
+          device("0190a0a0-0000-7000-8000-000000000201", "pve-01", {
+            groupId: GROUP_ID,
+            tags: ["proxmox"],
+          }),
+          device("0190a0a0-0000-7000-8000-000000000202", "nas", {
+            favorite: true,
+            tags: ["storage"],
+          }),
+        ],
+      },
+    });
+    useDeviceStatusStore.setState({
+      byId: {
+        "0190a0a0-0000-7000-8000-000000000201": {
+          deviceId: "0190a0a0-0000-7000-8000-000000000201",
+          status: "online",
+          checkedAt: "2026-11-28T10:00:00.000Z",
+          latencyMs: 2,
+        },
+      },
+    });
+    render(withSession(<Sidebar open onClose={() => undefined} />));
+    const tree = await screen.findByRole("tree", { name: "Device tree" });
+    await waitFor(() => {
+      expect(tree).toHaveTextContent("pve-01");
+    });
+    expect(tree).toHaveTextContent("Homelab");
+    expect(screen.getByRole("img", { name: "online" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "unknown" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "#storage" }));
+    expect(tree).toHaveTextContent("nas");
+    expect(tree).not.toHaveTextContent("pve-01");
+    await userEvent.click(screen.getByRole("button", { name: "#storage" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "★ Favorites" }));
+    expect(tree).not.toHaveTextContent("Homelab");
+    expect(tree).toHaveTextContent("nas");
   });
 });
 
 describe("AppShell", () => {
   it("renders header, device sidebar, workspace and status bar, and applies the theme", async () => {
-    render(withQuery(<AppShell />));
+    render(withSession(<AppShell />));
     expect(screen.getByText("PitikaConsole", { selector: "span" })).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "Devices" })).toBeInTheDocument();
+    expect(await screen.findByText("Vault locked.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /admin/ })).toBeInTheDocument();
     expect(screen.getByTestId("workspace")).toBeInTheDocument();
     expect(document.documentElement).toHaveClass("dark");
 

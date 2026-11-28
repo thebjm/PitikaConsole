@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { HealthResponseSchema } from "@pitikaconsole/shared";
-import { buildApp } from "./app.js";
-import { loadConfig } from "./config.js";
-
-const config = loadConfig({ NODE_ENV: "test", PITIKA_LOG_LEVEL: "silent" });
+import { testApp } from "./test/helpers.js";
 
 let app: FastifyInstance | undefined;
 
@@ -15,7 +12,7 @@ afterEach(async () => {
 
 describe("GET /api/v1/health", () => {
   it("returns a schema-valid ok body", async () => {
-    app = await buildApp({ config, startedAt: Date.now() - 2000 });
+    app = await testApp({ startedAt: Date.now() - 2000 });
     const response = await app.inject({ method: "GET", url: "/api/v1/health" });
 
     expect(response.statusCode).toBe(200);
@@ -28,7 +25,7 @@ describe("GET /api/v1/health", () => {
   });
 
   it("sends a strict CSP and other security headers", async () => {
-    app = await buildApp({ config });
+    app = await testApp();
     const response = await app.inject({ method: "GET", url: "/api/v1/health" });
     const csp = String(response.headers["content-security-policy"]);
 
@@ -43,7 +40,7 @@ describe("GET /api/v1/health", () => {
 
 describe("unknown routes", () => {
   it("return a JSON 404 under the API prefix", async () => {
-    app = await buildApp({ config });
+    app = await testApp();
     const response = await app.inject({ method: "GET", url: "/api/v1/nope" });
 
     expect(response.statusCode).toBe(404);

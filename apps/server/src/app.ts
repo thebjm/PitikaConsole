@@ -1,16 +1,38 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import Fastify from "fastify";
-import type { FastifyInstance, FastifyServerOptions } from "fastify";
+import type { FastifyError, FastifyInstance, FastifyServerOptions } from "fastify";
+import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
 import { API_PREFIX, WS_MAX_MESSAGE_BYTES } from "@pitikaconsole/shared";
 import type { ApiErrorBody } from "@pitikaconsole/shared";
+import { AuditLog } from "./audit/audit-log.js";
+import { auditRoutes } from "./audit/routes.js";
+import { AuthKey } from "./auth/auth-key.js";
+import { PasswordHasher } from "./auth/password.js";
+import type { PasswordHashParams } from "./auth/password.js";
+import { authRoutes } from "./auth/routes.js";
+import { AuthService, DEFAULT_AUTH_POLICY } from "./auth/service.js";
+import { userRoutes } from "./auth/user-routes.js";
 import type { ServerConfig } from "./config.js";
+import type { AppContext } from "./context.js";
+import { installAuthHooks, sessionCookieName } from "./context.js";
+import { openDatabase } from "./db/index.js";
+import { EventHub, WsTicketStore } from "./events/hub.js";
+import { InventoryRepository } from "./inventory/repository.js";
+import { inventoryRoutes } from "./inventory/routes.js";
+import { HttpError } from "./lib/errors.js";
 import { loggerOptions } from "./logger.js";
 import { healthRoute } from "./routes/health.js";
 import { wsRoute } from "./routes/ws.js";
+import { StatusMonitor } from "./status/monitor.js";
+import type { Probe } from "./status/monitor.js";
+import type { KdfParams } from "./vault/crypto.js";
+import { Vault, VaultLockedError } from "./vault/vault.js";
+import { vaultRoutes } from "./vault/routes.js";
 import { SERVER_VERSION } from "./version.js";
 
 export interface BuildAppOptions {
@@ -18,6 +40,18 @@ export interface BuildAppOptions {
   /** Override the logger, e.g. a capture stream in tests. Defaults to the redacting pino logger. */
   logger?: FastifyServerOptions["logger"];
   startedAt?: number;
+  /** Test hooks: cheaper Argon2 parameters, a fake clock and a fake reachability probe. */
+  kdfParams?: KdfParams;
+  passwordHashParams?: PasswordHashParams;
+  now?: () => number;
+  probe?: Probe;
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Services behind the routes; exposed for tests and the entry point. */
+    ctx: AppContext;
+  }
 }
 
 /**
@@ -44,39 +78,158 @@ export const CONTENT_SECURITY_POLICY = {
   },
 };
 
+const STATUS_CODES: Record<number, string> = {
+  400: "bad_request",
+  401: "unauthorized",
+  403: "forbidden",
+  404: "not_found",
+  405: "method_not_allowed",
+  409: "conflict",
+  413: "payload_too_large",
+  415: "unsupported_media_type",
+  423: "locked",
+  429: "rate_limited",
+};
+
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const { config } = options;
+  const now = options.now ?? Date.now;
   const app = Fastify({
     logger: options.logger ?? loggerOptions(config),
     trustProxy: config.trustProxy,
     bodyLimit: 1024 * 1024,
   });
 
+  // ───────────── Services ─────────────
+  const database = openDatabase(config.dataDir);
+  const authKey = await AuthKey.load(config.dataDir);
+  const audit = new AuditLog(database.db, now);
+  const hub = new EventHub();
+  const inventory = new InventoryRepository(database.db, now);
+  const auth = new AuthService(
+    database.db,
+    new PasswordHasher(options.passwordHashParams),
+    authKey,
+    {
+      ...DEFAULT_AUTH_POLICY,
+      sessionTtlMs: config.sessionTtlMs,
+      sessionIdleMs: config.sessionIdleMs,
+      mfaRequiredForAll: config.requireMfaForAll,
+    },
+    now,
+  );
+  const vault = new Vault({
+    db: database.db,
+    idleTimeoutMs: config.vaultIdleMs,
+    now,
+    ...(options.kdfParams ? { kdfParams: options.kdfParams } : {}),
+    onChange: ({ locked, reason }) => {
+      hub.broadcast({ type: "vault.state", locked });
+      if (reason === "idle") audit.record({ action: "vault.autolock", result: "success" });
+    },
+  });
+  const monitor = new StatusMonitor({
+    listTargets: () => inventory.statusTargets(),
+    onChange: (status) => {
+      hub.broadcast({ type: "device.status", ...status });
+    },
+    intervalMs: config.statusIntervalMs,
+    timeoutMs: config.statusTimeoutMs,
+    now,
+    ...(options.probe ? { probe: options.probe } : {}),
+  });
+  const ctx: AppContext = {
+    config,
+    db: database.db,
+    auth,
+    vault,
+    audit,
+    inventory,
+    hub,
+    tickets: new WsTicketStore(30_000, now),
+    monitor,
+    cookieName: sessionCookieName(config.cookieSecure),
+  };
+  app.decorate("ctx", ctx);
+
+  const sessionPurge = setInterval(() => {
+    auth.purgeExpiredSessions();
+  }, 10 * 60_000);
+  sessionPurge.unref();
+
+  app.addHook("onReady", (done) => {
+    vault.startAutoLock();
+    monitor.start();
+    if (config.requireMfaForAll) {
+      app.log.info("MFA is required for every account on this server");
+    }
+    done();
+  });
+  app.addHook("onClose", (_instance, done) => {
+    clearInterval(sessionPurge);
+    monitor.stop();
+    vault.stop();
+    hub.closeAll();
+    database.close();
+    done();
+  });
+
+  // ───────────── HTTP plumbing ─────────────
   await app.register(helmet, {
     contentSecurityPolicy: CONTENT_SECURITY_POLICY,
     crossOriginEmbedderPolicy: false,
     hsts: config.env === "production",
   });
+  await app.register(cookie);
+  await app.register(rateLimit, { global: false });
   await app.register(websocket, { options: { maxPayload: WS_MAX_MESSAGE_BYTES } });
 
-  app.setErrorHandler((error: { statusCode?: number; message: string }, request, reply) => {
-    const status =
-      error.statusCode !== undefined && error.statusCode >= 400 ? error.statusCode : 500;
+  // JSON only: a text/plain body is a "simple" cross-site request that skips CORS preflight.
+  app.removeContentTypeParser("text/plain");
+
+  app.setErrorHandler((error: FastifyError | HttpError | Error, request, reply) => {
+    if (error instanceof HttpError) {
+      return reply.code(error.statusCode).headers(error.headers).send(error.toBody());
+    }
+    if (error instanceof VaultLockedError) {
+      const body: ApiErrorBody = {
+        error: {
+          code: "vault_locked",
+          message: "The vault is locked. An admin must unlock it first.",
+        },
+      };
+      return reply.code(423).send(body);
+    }
+    const statusCode = "statusCode" in error ? error.statusCode : undefined;
+    const status = statusCode !== undefined && statusCode >= 400 ? statusCode : 500;
     if (status >= 500) request.log.error({ err: error }, "request failed");
     const body: ApiErrorBody = {
       error: {
-        code: status >= 500 ? "internal_error" : "bad_request",
-        message: status >= 500 ? "Internal server error" : error.message,
+        code: status >= 500 ? "internal_error" : (STATUS_CODES[status] ?? "bad_request"),
+        message:
+          status >= 500
+            ? "Internal server error"
+            : status === 429
+              ? "Too many requests. Wait a minute and try again."
+              : error.message,
       },
     };
     return reply.code(status).send(body);
   });
 
+  installAuthHooks(app, ctx);
+
+  // ───────────── Routes ─────────────
   await app.register(healthRoute, {
     version: SERVER_VERSION,
-    startedAt: options.startedAt ?? Date.now(),
+    startedAt: options.startedAt ?? now(),
   });
-  await app.register(wsRoute, { allowedOrigins: config.allowedOrigins });
+  await app.register(authRoutes, { ctx });
+  await app.register(userRoutes, { ctx });
+  await app.register(vaultRoutes, { ctx });
+  await app.register(inventoryRoutes, { ctx });
+  await app.register(auditRoutes, { ctx });
+  await app.register(wsRoute, { ctx });
 
   const webRoot = config.webDistDir === undefined ? undefined : resolve(config.webDistDir);
   if (webRoot !== undefined) {

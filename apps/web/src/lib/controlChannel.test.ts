@@ -39,12 +39,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const ticketed = (onEvent?: (message: unknown) => void) => ({
+  createSocket: factory,
+  getTicket: () => Promise.resolve("t-1"),
+  ...(onEvent ? { onEvent } : {}),
+});
+
 describe("startControlChannel", () => {
-  it("connects to the same-origin ws URL, pings and records latency", () => {
-    const stop = startControlChannel(factory);
+  it("fetches a ticket, connects to the same-origin ws URL, pings and records latency", async () => {
+    const stop = startControlChannel(ticketed());
+    await vi.advanceTimersByTimeAsync(0);
     const socket = sockets[0];
     if (!socket) throw new Error("no socket");
-    expect(socket.url).toBe(`ws://${window.location.host}/api/v1/ws`);
+    expect(socket.url).toBe(`ws://${window.location.host}/api/v1/ws?ticket=t-1`);
 
     socket.open();
     expect(useControlChannelStore.getState().status).toBe("open");
@@ -60,15 +67,44 @@ describe("startControlChannel", () => {
     expect(useControlChannelStore.getState().status).toBe("closed");
   });
 
-  it("reconnects with back-off after the socket drops", () => {
-    const stop = startControlChannel(factory);
+  it("forwards server events such as device status", async () => {
+    const events: unknown[] = [];
+    const stop = startControlChannel(ticketed((message) => events.push(message)));
+    await vi.advanceTimersByTimeAsync(0);
+    const status = {
+      type: "device.status",
+      deviceId: "0190a0a0-0000-7000-8000-000000000001",
+      status: "online",
+      checkedAt: "2026-11-28T12:00:00.000Z",
+      latencyMs: 3,
+    };
+    sockets[0]?.receive(status);
+    sockets[0]?.receive({ type: "vault.state", locked: true });
+    expect(events).toEqual([status, { type: "vault.state", locked: true }]);
+    stop();
+  });
+
+  it("reconnects with back-off and a fresh ticket after the socket drops", async () => {
+    const getTicket = vi.fn(() => Promise.resolve("t-n"));
+    const stop = startControlChannel({ createSocket: factory, getTicket });
+    await vi.advanceTimersByTimeAsync(0);
     sockets[0]?.open();
     sockets[0]?.close();
     expect(useControlChannelStore.getState().status).toBe("reconnecting");
     expect(sockets).toHaveLength(1);
 
-    vi.advanceTimersByTime(1000);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(sockets).toHaveLength(2);
+    expect(getTicket).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it("retries when no ticket can be obtained (signed out or server down)", async () => {
+    const getTicket = vi.fn(() => Promise.reject(new Error("401")));
+    const stop = startControlChannel({ createSocket: factory, getTicket });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(0);
+    expect(useControlChannelStore.getState().status).toBe("reconnecting");
     stop();
   });
 });

@@ -48,6 +48,28 @@ const EnvSchema = z.object({
   PITIKA_ALLOWED_ORIGINS: originList,
   PITIKA_TRUST_PROXY: booleanFromEnv,
   PITIKA_WEB_DIST_DIR: optionalString,
+  PITIKA_DATA_DIR: z.string().trim().min(1).default("./data"),
+  PITIKA_DATABASE_URL: optionalString,
+  PITIKA_COOKIE_SECURE: z.enum(["true", "false", "1", "0", "auto", ""]).default("auto"),
+  PITIKA_SESSION_TTL_HOURS: z.coerce
+    .number()
+    .min(0.25)
+    .max(24 * 30)
+    .default(12),
+  PITIKA_SESSION_IDLE_MINUTES: z.coerce
+    .number()
+    .min(5)
+    .max(24 * 60)
+    .default(120),
+  PITIKA_VAULT_IDLE_MINUTES: z.coerce
+    .number()
+    .min(0)
+    .max(24 * 60)
+    .default(15),
+  PITIKA_REQUIRE_MFA_FOR_ALL: booleanFromEnv,
+  PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(10),
+  PITIKA_STATUS_INTERVAL_SECONDS: z.coerce.number().int().min(0).max(3600).default(30),
+  PITIKA_STATUS_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(3000),
 });
 
 export interface ServerConfig {
@@ -60,6 +82,20 @@ export interface ServerConfig {
   trustProxy: boolean;
   /** Absolute or relative path to the built web app; undefined means API only. */
   webDistDir: string | undefined;
+  /** Directory for the SQLite database and the auth key file; ":memory:" for tests. */
+  dataDir: string;
+  /** Mark the session cookie Secure (and use the __Host- prefix). */
+  cookieSecure: boolean;
+  sessionTtlMs: number;
+  sessionIdleMs: number;
+  /** 0 disables vault auto-lock. */
+  vaultIdleMs: number;
+  /** TOTP for every role. Always true when the server listens beyond loopback. */
+  requireMfaForAll: boolean;
+  loginRateLimitPerMinute: number;
+  /** 0 disables periodic device status checks. */
+  statusIntervalMs: number;
+  statusTimeoutMs: number;
 }
 
 export class ConfigError extends Error {
@@ -88,6 +124,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     );
   }
 
+  if (parsed.PITIKA_DATABASE_URL !== undefined) {
+    throw new ConfigError(
+      "PITIKA_DATABASE_URL is reserved for the planned PostgreSQL option and is not supported in " +
+        "this build. Leave it unset: SQLite stores its file in PITIKA_DATA_DIR.",
+    );
+  }
+
+  const exposed = !isLoopbackHost(parsed.PITIKA_HOST);
+  const cookieSecure =
+    parsed.PITIKA_COOKIE_SECURE === "auto" || parsed.PITIKA_COOKIE_SECURE === ""
+      ? parsed.NODE_ENV === "production"
+      : parsed.PITIKA_COOKIE_SECURE === "true" || parsed.PITIKA_COOKIE_SECURE === "1";
+
   return {
     env: parsed.NODE_ENV,
     host: parsed.PITIKA_HOST,
@@ -96,5 +145,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     allowedOrigins: parsed.PITIKA_ALLOWED_ORIGINS,
     trustProxy: parsed.PITIKA_TRUST_PROXY,
     webDistDir: parsed.PITIKA_WEB_DIST_DIR,
+    dataDir: parsed.PITIKA_DATA_DIR,
+    cookieSecure,
+    sessionTtlMs: Math.round(parsed.PITIKA_SESSION_TTL_HOURS * 60 * 60 * 1000),
+    sessionIdleMs: Math.round(parsed.PITIKA_SESSION_IDLE_MINUTES * 60 * 1000),
+    vaultIdleMs: Math.round(parsed.PITIKA_VAULT_IDLE_MINUTES * 60 * 1000),
+    // Beyond loopback, every account must use MFA: the spec allows LAN access only behind
+    // HTTPS + login + MFA.
+    requireMfaForAll: parsed.PITIKA_REQUIRE_MFA_FOR_ALL || exposed,
+    loginRateLimitPerMinute: parsed.PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE,
+    statusIntervalMs: parsed.PITIKA_STATUS_INTERVAL_SECONDS * 1000,
+    statusTimeoutMs: parsed.PITIKA_STATUS_TIMEOUT_MS,
   };
 }
