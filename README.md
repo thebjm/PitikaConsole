@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/logo.svg" alt="PitikaConsole logo" width="600"></p>
+
 # PitikaConsole
 
 A self-hosted, local-first remote access hub. One browser tab keeps an inventory of your servers,
@@ -38,6 +40,14 @@ credentials): scaling and RDP auto-resize, special keys bar and touch keyboard, 
 both ways, RDP drive file transfer with limits, reconnect, per-protocol options in the device
 form. Details: [docs/PHASE_3.md](docs/PHASE_3.md).
 
+**Phase 4: Web tabs.** Device web UIs (routers, NAS, printers, …) in iframe sub-tabs with their
+own address bar, back/forward, reload and home, through the built-in reverse proxy
+`/proxy/<connectionId>/…`: only saved URLs (no open proxy), frame-blocking headers removed,
+redirects/links/cookies rewritten, cookies isolated per connection on the server, WebSockets
+relayed, per-connection "ignore certificate errors", optional Host header and basic auth from
+the vault. Device pages run in an opaque-origin sandbox. Details:
+[docs/PHASE_4.md](docs/PHASE_4.md).
+
 Phase 0 still applies:
 single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 [docs/PHASE_1.md](docs/PHASE_1.md).
@@ -47,8 +57,8 @@ single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 | 0     | Scaffold, shell, Compose, CI                                      | done        |
 | 1     | Auth (Argon2id, TOTP, roles), inventory (SQLite/Drizzle), vault   | done        |
 | 2     | SSH tabs (xterm.js ↔ ssh2), key auth, jump host, SFTP             | done        |
-| 3     | guacd: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | done (PR)   |
-| 4     | Web tabs through the built-in reverse proxy                       | planned     |
+| 3     | guacd: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | done        |
+| 4     | Web tabs through the built-in reverse proxy                       | done (PR)   |
 | 5     | Services: systemd, Windows services, Docker, audit log viewer     | planned     |
 | 6     | Discovery, importers, command palette, recordings, PWA polish     | planned     |
 | 7     | Native apps (Tauri v2): only when explicitly requested            | not started |
@@ -68,8 +78,8 @@ pnpm install
 pnpm dev
 ```
 
-Open <http://127.0.0.1:5173>. Vite serves the web app with hot reload and proxies `/api` (REST and
-WebSocket) to the server on `127.0.0.1:8080`. Stop with `Ctrl+C`.
+Open <http://127.0.0.1:5173>. Vite serves the web app with hot reload and proxies `/api` and `/proxy`
+(REST and WebSocket) to the server on `127.0.0.1:8080`. Stop with `Ctrl+C`.
 
 **First run:** the app opens the setup wizard. Choose the admin username and password, then a
 separate vault master password, then scan the QR code with an authenticator app (Google
@@ -161,6 +171,7 @@ export them. Defaults keep everything on loopback.
 | `PITIKA_STATUS_TIMEOUT_MS`           | `3000`               | TCP connect timeout for the reachability check                     |
 | `PITIKA_DATABASE_URL`                | (empty)              | Reserved for PostgreSQL (planned); setting it is rejected today    |
 | `PITIKA_GUACD_HOST` / `_PORT`        | `127.0.0.1` / `4822` | guacd address (Compose: `guacd`); see docs/PHASE_3.md for the rest |
+| `PITIKA_WEB_MAX_SESSIONS_PER_USER`   | `10`                 | Open web tabs per user; see docs/PHASE_4.md for the other limits   |
 | `PITIKA_HTTPS_PORT`                  | `8443`               | Compose: host port for Caddy                                       |
 | `PITIKA_BIND_ADDRESS`                | `127.0.0.1`          | Compose: host interface for Caddy                                  |
 | `PITIKA_SITE_ADDRESS`                | `localhost`          | Compose: hostname Caddy serves                                     |
@@ -174,6 +185,8 @@ export them. Defaults keep everything on loopback.
 - [Phase 0 report](docs/PHASE_0.md)
 - [Phase 1 report](docs/PHASE_1.md)
 - [Phase 2 report](docs/PHASE_2.md)
+- [Phase 3 report](docs/PHASE_3.md)
+- [Phase 4 report](docs/PHASE_4.md)
 
 ## Authorized use
 
@@ -181,3 +194,12 @@ PitikaConsole is a tool for administering **your own** infrastructure, or infras
 **explicit permission** to manage. Do not use it to access, scan or control systems without
 authorization. Discovery scans, remote sessions and service actions are logged to the audit log
 so you can review what was done and by whom.
+
+## Logo
+
+The PitikaConsole logo (a steaming bowl of pitika guarding a console, with RDP, VNC, SSH and more
+around it) was designed by the project owner. The original 1536×1024 artwork is kept unchanged in
+[`docs/assets/brand/PitikaConsole_Neon_Gateway_Logo.svg`](docs/assets/brand/PitikaConsole_Neon_Gateway_Logo.svg)
+(the lossless PNG wrapped in an SVG, because the repository sync only carries text files). The app
+icons are crops of it, stored as base64 in `apps/web/brand/` and written out as real image files by
+the web build (`/favicon.ico`, `/brand/*`).

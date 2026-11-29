@@ -165,6 +165,16 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
   app.post(API_ROUTES.sessions, operator, (request, reply): CreateSessionResponse => {
     const { connectionId } = parse(CreateSessionRequestSchema, request.body);
     const connection = ctx.inventory.getConnection(connectionId);
+    if (connection.protocol === "web") {
+      const created = ctx.web.create(actorOf(request), connectionId);
+      void reply.code(201);
+      return {
+        session: created.session,
+        token: created.token,
+        expiresAt: nowIso(created.expiresAt),
+        web: created.web,
+      };
+    }
     const manager = isGuacProtocol(connection.protocol) ? ctx.guac : sessions;
     const created = manager.create(actorOf(request), connectionId);
     void reply.code(201);
@@ -173,7 +183,7 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
 
   app.get(API_ROUTES.sessions, operator, (request) => {
     const actor = actorOf(request);
-    const items = [...sessions.list(actor), ...ctx.guac.list(actor)];
+    const items = [...sessions.list(actor), ...ctx.guac.list(actor), ...ctx.web.list(actor)];
     items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return { items };
   });
@@ -181,7 +191,11 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
   app.delete(`${API_ROUTES.sessions}/:id`, operator, (request, reply) => {
     const { id } = parse(SessionParamsSchema, request.params);
     const actor = actorOf(request);
-    const closed = ctx.guac.has(id) ? ctx.guac.terminate(actor, id) : sessions.terminate(actor, id);
+    const closed = ctx.web.has(id)
+      ? ctx.web.terminate(actor, id)
+      : ctx.guac.has(id)
+        ? ctx.guac.terminate(actor, id)
+        : sessions.terminate(actor, id);
     if (closed.userId !== actor.userId) {
       auditFor(
         ctx,

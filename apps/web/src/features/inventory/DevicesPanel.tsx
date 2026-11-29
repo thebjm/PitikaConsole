@@ -762,7 +762,7 @@ export function DevicesPanel() {
                           {device.connections.map((c) => (
                             <span
                               key={c.id}
-                              title={webUrl(c) ?? undefined}
+                              title={webUrl(c, device.host) ?? undefined}
                               className="rounded border border-slate-300 px-1.5 py-0.5 font-mono text-[11px] dark:border-slate-700"
                             >
                               {badgeLabel(c)}

@@ -37,4 +37,20 @@ describe("logger redaction", () => {
       expect(output).not.toContain(secret);
     }
   });
+
+  it("keeps web-tab capability tokens and device paths out of request logs", async () => {
+    const { lines, stream } = captureLogger();
+    const app = Fastify({ logger: { ...loggerOptions({ logLevel: "info" }), stream } });
+    app.get("/proxy/*", (_request, reply) => reply.send({ ok: true }));
+    await app.inject({
+      method: "GET",
+      url: "/proxy/conn-1/CapabilityTokenValue123/admin/secret-page",
+    });
+    await app.inject({ method: "GET", url: "/proxy/conn-1/CapabilityTokenValue123" });
+    await app.close();
+    const output = lines.join("");
+    expect(output).toContain("/proxy/conn-1/***");
+    expect(output).not.toContain("CapabilityTokenValue123");
+    expect(output).not.toContain("secret-page");
+  });
 });

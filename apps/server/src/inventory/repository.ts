@@ -1,6 +1,11 @@
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { ConnectionInputSchema, defaultPort, parseConnectionOptions } from "@pitikaconsole/shared";
+import {
+  ConnectionInputSchema,
+  defaultPort,
+  parseConnectionOptions,
+  resolveWebTarget,
+} from "@pitikaconsole/shared";
 import type {
   Connection,
   Credential,
@@ -361,16 +366,15 @@ export class InventoryRepository {
   }
 
   /**
-   * Partial update. Changing the protocol replaces the options (old ones rarely fit the new
-   * protocol); otherwise given options are merged over the stored ones and re-validated.
+   * Partial update. Options, when given, replace the stored ones as a whole (so a cleared field
+   * really goes away); leave `options` out to keep them. Changing the protocol without options
+   * resets them, since old ones rarely fit the new protocol.
    */
   updateConnection(id: string, patch: UpdateConnectionRequest): Connection {
     const current = this.getConnection(id);
     const protocol: Protocol = patch.protocol ?? current.protocol;
     const protocolChanged = protocol !== current.protocol;
-    const mergedOptions = protocolChanged
-      ? (patch.options ?? {})
-      : { ...current.options, ...(patch.options ?? {}) };
+    const mergedOptions = patch.options ?? (protocolChanged ? {} : current.options);
     const parsedOptions = parseConnectionOptions(protocol, mergedOptions);
     if (!parsedOptions.success) {
       const first = parsedOptions.error.issues[0];
@@ -519,19 +523,37 @@ export class InventoryRepository {
 
   statusTargets(): StatusTarget[] {
     const rows = this.db.select({ id: devices.id, host: devices.host }).from(devices).all();
-    const firstPorts = new Map<string, number>();
+    const first = new Map<string, { host: string | null; port: number }>();
+    const hosts = new Map(rows.map((row) => [row.id, row.host]));
     const connectionRows = this.db
-      .select({ deviceId: connections.deviceId, port: connections.port })
+      .select({
+        deviceId: connections.deviceId,
+        protocol: connections.protocol,
+        port: connections.port,
+        options: connections.optionsJson,
+      })
       .from(connections)
       .orderBy(asc(connections.createdAt), asc(connections.id))
       .all();
     for (const row of connectionRows) {
-      if (!firstPorts.has(row.deviceId)) firstPorts.set(row.deviceId, row.port);
+      if (first.has(row.deviceId)) continue;
+      if (row.protocol === "web") {
+        // Probe the web target itself (its host may differ from the device's).
+        const resolved = resolveWebTarget(row, hosts.get(row.deviceId) ?? "");
+        if (!("error" in resolved)) {
+          first.set(row.deviceId, { host: resolved.target.host, port: resolved.target.port });
+          continue;
+        }
+      }
+      first.set(row.deviceId, { host: null, port: row.port });
     }
-    return rows.map((row) => ({
-      deviceId: row.id,
-      host: row.host,
-      port: firstPorts.get(row.id) ?? null,
-    }));
+    return rows.map((row) => {
+      const target = first.get(row.id);
+      return {
+        deviceId: row.id,
+        host: target?.host ?? row.host,
+        port: target?.port ?? null,
+      };
+    });
   }
 }

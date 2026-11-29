@@ -4,15 +4,24 @@ import { useControlChannelStore } from "../../stores/controlChannel";
 
 const PROTOCOLS = [
   { name: "SSH + SFTP (available)", phase: 2 },
-  { name: "RDP, VNC, Telnet (guacd)", phase: 3 },
-  { name: "Web UIs (reverse proxy)", phase: 4 },
+  { name: "RDP, VNC, Telnet through guacd (available)", phase: 3 },
+  { name: "Device web UIs through the built-in reverse proxy (available)", phase: 4 },
   { name: "Services: systemd, Windows, Docker", phase: 5 },
 ];
 
 export function WelcomePanel() {
   return (
     <div className="h-full overflow-y-auto p-6 text-slate-700 dark:text-slate-300">
-      <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">PitikaConsole</h1>
+      <div className="flex items-center gap-3">
+        <img
+          src="/brand/icon-192.png"
+          alt=""
+          width={56}
+          height={56}
+          className="h-14 w-14 rounded-xl"
+        />
+        <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">PitikaConsole</h1>
+      </div>
       <p className="mt-2 max-w-prose text-sm">
         One browser tab for every device you manage. Sessions open here as sub-tabs: drag a tab to
         split the view, or close it when you are done.
@@ -29,6 +38,11 @@ export function WelcomePanel() {
           Click a device in the sidebar to pick one of its connections (SSH opens a terminal). The
           pencil, or Edit device in that menu, opens the device settings. The first SSH connection
           asks you to check the host key fingerprint; Files opens the SFTP browser.
+        </li>
+        <li>
+          Web connections open the device&apos;s own web UI (router, NAS, hypervisor…) in a sub-tab
+          with its own address bar. Tick &quot;Ignore certificate errors&quot; for self-signed
+          HTTPS.
         </li>
         <li>Admins manage users and read the audit log from the user menu.</li>
       </ul>

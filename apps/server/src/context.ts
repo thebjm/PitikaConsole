@@ -16,6 +16,7 @@ import type { InventoryRepository } from "./inventory/repository.js";
 import { HttpError, badRequest, forbidden, unauthorized } from "./lib/errors.js";
 import { safeEqual } from "./lib/ids.js";
 import type { GuacSessionManager } from "./guac/session-manager.js";
+import type { WebSessionManager } from "./proxy/session-manager.js";
 import type { HostKeyStore } from "./ssh/host-keys.js";
 import type { SshSessionManager } from "./ssh/session-manager.js";
 import type { StatusMonitor } from "./status/monitor.js";
@@ -42,6 +43,7 @@ export interface AppContext {
   hostKeys: HostKeyStore;
   ssh: SshSessionManager;
   guac: GuacSessionManager;
+  web: WebSessionManager;
   cookieName: string;
 }
 

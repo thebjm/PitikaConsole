@@ -29,6 +29,8 @@ import { InventoryRepository } from "./inventory/repository.js";
 import { inventoryRoutes } from "./inventory/routes.js";
 import { HttpError } from "./lib/errors.js";
 import { loggerOptions } from "./logger.js";
+import { ESCAPE_CSP, ESCAPE_PAGE, isFrameEscape, webProxyRoutes } from "./proxy/routes.js";
+import { WebSessionManager } from "./proxy/session-manager.js";
 import { healthRoute } from "./routes/health.js";
 import { wsRoute } from "./routes/ws.js";
 import { HostKeyStore } from "./ssh/host-keys.js";
@@ -62,7 +64,9 @@ declare module "fastify" {
 
 /**
  * Strict CSP for the app itself. connect-src 'self' covers same-origin ws:/wss: in current
- * browsers. frame-src is tightened further in Phase 4, when the proxied device iframes arrive.
+ * browsers. frame-src 'self' allows only the web-tab iframes, which load /proxy/... from this
+ * origin; those responses carry their own sandbox CSP (see proxy/routes.ts). The app itself can
+ * never be framed (frame-ancestors 'none').
  */
 export const CONTENT_SECURITY_POLICY = {
   useDefaults: false,
@@ -78,7 +82,7 @@ export const CONTENT_SECURITY_POLICY = {
     connectSrc: ["'self'"],
     manifestSrc: ["'self'"],
     workerSrc: ["'self'"],
-    frameSrc: ["'none'"],
+    frameSrc: ["'self'"],
     frameAncestors: ["'none'"],
     objectSrc: ["'none'"],
     formAction: ["'self'"],
@@ -197,6 +201,24 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   hub.link((predicate) => {
     guac.closeWhere(predicate);
   });
+  const web = new WebSessionManager({
+    inventory,
+    readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
+    isVaultLocked: () => vault.isLocked(),
+    audit: (event) => {
+      audit.record(event);
+    },
+    isAuthSessionActive: (id) => auth.isSessionActive(id),
+    touchAuthSession: (id) => {
+      auth.touchSession(id);
+    },
+    maxSessionsPerUser: config.webMaxSessionsPerUser,
+    idleMs: config.webIdleMs,
+    now,
+  });
+  hub.link((predicate) => {
+    web.closeWhere(predicate);
+  });
   const ctx: AppContext = {
     config,
     db: database.db,
@@ -210,6 +232,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     hostKeys,
     ssh,
     guac,
+    web,
     cookieName: sessionCookieName(config.cookieSecure),
   };
   app.decorate("ctx", ctx);
@@ -224,6 +247,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     monitor.start();
     ssh.start();
     guac.start();
+    web.start();
     if (config.requireMfaForAll) {
       app.log.info("MFA is required for every account on this server");
     }
@@ -234,6 +258,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     monitor.stop();
     ssh.stop();
     guac.stop();
+    web.stop();
     vault.stop();
     hub.closeAll();
     database.close();
@@ -285,6 +310,21 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return reply.code(status).send(body);
   });
 
+  // Web tabs: a device page that navigated its frame to "/something" outside /proxy/.
+  app.addHook("onRequest", (request, reply, done) => {
+    if (!isFrameEscape(request)) {
+      done();
+      return;
+    }
+    reply.raw.removeHeader("content-security-policy");
+    void reply
+      .header("content-security-policy", ESCAPE_CSP)
+      .header("cache-control", "no-store")
+      .header("referrer-policy", "no-referrer")
+      .type("text/html; charset=utf-8")
+      .send(ESCAPE_PAGE);
+  });
+
   installAuthHooks(app, ctx);
 
   // ───────────── Routes ─────────────
@@ -300,6 +340,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(wsRoute, { ctx });
   await app.register(sshRoutes, { ctx });
   await app.register(guacRoutes, { ctx });
+  await app.register(webProxyRoutes, { ctx });
 
   const webRoot = config.webDistDir === undefined ? undefined : resolve(config.webDistDir);
   if (webRoot !== undefined) {

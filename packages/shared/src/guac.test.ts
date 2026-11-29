@@ -74,7 +74,7 @@ describe("guac constants", () => {
     expect(GUAC_STATUS.clientOverrun).toBe(0x30d);
   });
 
-  it("allows guacd protocols in session records", () => {
+  it("allows guacd and web protocols in session records", () => {
     const base = {
       id: "0193a0b2-1c2d-7e4f-8a9b-0c1d2e3f4a5b",
       connectionId: "0193a0b2-1c2d-7e4f-8a9b-0c1d2e3f4a5c",
@@ -91,6 +91,7 @@ describe("guac constants", () => {
       sftpOpen: false,
     };
     expect(TunnelSessionSchema.safeParse({ ...base, protocol: "rdp" }).success).toBe(true);
-    expect(TunnelSessionSchema.safeParse({ ...base, protocol: "web" }).success).toBe(false);
+    expect(TunnelSessionSchema.safeParse({ ...base, protocol: "web" }).success).toBe(true);
+    expect(TunnelSessionSchema.safeParse({ ...base, protocol: "winrm" }).success).toBe(false);
   });
 });

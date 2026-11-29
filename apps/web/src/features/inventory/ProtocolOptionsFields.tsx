@@ -67,6 +67,35 @@ export function ProtocolOptionsFields({ protocol, optionsJson, onChange }: Props
     </SelectField>
   );
 
+  if (protocol === "web") {
+    return (
+      <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="Web options">
+        <div className="sm:col-span-3">
+          {check(
+            "ignoreCert",
+            "Ignore certificate errors",
+            false,
+            "For devices with a self-signed HTTPS certificate. Only tick this for your own devices.",
+          )}
+        </div>
+        <TextField
+          label="Host header (optional)"
+          value={str("hostHeader")}
+          placeholder="Usually leave empty"
+          hint="Only for devices that insist on a specific host name (name-based virtual hosts). Leave empty normally."
+          onChange={(e) => {
+            set("hostHeader", e.target.value.trim() === "" ? undefined : e.target.value.trim());
+          }}
+          className="sm:col-span-2"
+        />
+        <p className="text-xs text-slate-500 sm:col-span-3">
+          The tab stays on scheme://host:port above; other sites open outside it. A credential, if
+          attached, is sent as HTTP basic auth by the server and never reaches the browser.
+        </p>
+      </fieldset>
+    );
+  }
+
   if (protocol === "rdp") {
     const ignoreCert = bool("ignoreCert", false);
     return (

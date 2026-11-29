@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { migrateLegacyWebConnections } from "./legacy-web.js";
 import * as schema from "./schema.js";
 
 /** Drizzle handle; `$client` is the underlying better-sqlite3 connection. */
@@ -39,6 +40,7 @@ export function openDatabase(location: string): OpenDatabaseResult {
   sqlite.pragma("secure_delete = ON");
   const db = drizzle(sqlite, { schema });
   migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+  migrateLegacyWebConnections(db);
   return {
     db,
     close: () => {

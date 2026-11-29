@@ -138,7 +138,7 @@ export function ConnectChooser({
         <p className="px-2 py-1.5 text-sm text-slate-500">No connections yet</p>
       ) : (
         entries.map(({ connection, disabledReason }) => {
-          const url = connection.protocol === "web" ? webUrl(connection) : null;
+          const url = connection.protocol === "web" ? webUrl(connection, device.host) : null;
           const credential = credentialLabel(connection.credentialId);
           const detail = [
             url ?? `port ${String(connection.port)}`,

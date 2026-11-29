@@ -112,11 +112,18 @@ their role changed. Server-pushed events: `vault.state` (`{locked}`), `device.st
 
 ### 4.4 Web tabs (Phase 4)
 
-`/proxy/<connectionId>/<path>` is served only for URLs saved on a `web` connection. The proxy
-fetches from the device, removes `X-Frame-Options` and `frame-ancestors`, rewrites `Location`,
-`Set-Cookie` (path-scoped to the connection, so cookies are isolated per connection) and
-absolute links, and honours the per-device `ignore_cert` option. Arbitrary targets are
-rejected, so the proxy is never an open proxy or SSRF vector.
+`/proxy/<connectionId>/<tab token>/<path>` is served only for the origin saved on a `web`
+connection; the path is appended to that origin and re-checked, so the proxy is never an open
+proxy or SSRF vector. `POST /api/v1/sessions` for a web connection returns the tab's
+`proxyBase` (token: 32 random bytes, SHA-256 stored, bound to the signed-in session and the
+connection; the session cookie is still required). The proxy removes `X-Frame-Options` and the
+device CSP, rewrites `Location`/`Refresh`/`Link`, HTML attributes and CSS URLs (after gzip/br
+decompression), injects a small shim that patches fetch/XHR/WebSocket/history/storage, keeps
+device cookies in a server-side jar per (session, connection) so they never reach the browser,
+relays WebSockets, injects optional basic auth from the vault and a Host header, and honours
+the per-connection `ignoreCert` option. Responses carry `CSP: sandbox …` without
+`allow-same-origin`, so device pages run in an opaque origin even though they share the app's
+origin. Details: docs/PHASE_4.md.
 
 ## 5. Data model
 

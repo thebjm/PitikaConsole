@@ -34,6 +34,9 @@ export const API_ROUTES = {
   hostKeys: `${API_PREFIX}/host-keys`,
 } as const;
 
+/** Web tabs: the reverse proxy lives outside the API prefix, at `/proxy/<connectionId>/<token>/`. */
+export const PROXY_PREFIX = "/proxy";
+
 /** Header carrying the per-session CSRF token on every state-changing request. */
 export const CSRF_HEADER = "x-csrf-token";
 

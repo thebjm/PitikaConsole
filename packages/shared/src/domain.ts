@@ -319,6 +319,163 @@ const HttpUrlSchema = z
   .url({ protocol: /^https?$/, error: "Enter an http:// or https:// URL" })
   .max(2048);
 
+// ───────────── Web connection target (scheme / host / port / start page) ─────────────
+
+export const WEB_SCHEMES = ["http", "https"] as const;
+export type WebScheme = (typeof WEB_SCHEMES)[number];
+export const WEB_DEFAULT_PORTS: Record<WebScheme, number> = { http: 80, https: 443 };
+/** Scheme used when a web connection does not say. */
+export const DEFAULT_WEB_SCHEME: WebScheme = "https";
+
+const START_PAGE_BASE = "http://start-page.invalid";
+const START_PAGE_ERROR = "Start page must be a path on the device, like /login or /#/dashboard";
+
+/**
+ * What a user typed as the start page → a path on the device ("/login", "/ui/?a=1#/x"), or null
+ * when it is not one. "login" becomes "/login" and "#/x" becomes "/#/x". A start page can never
+ * point at another host: "//evil", "http://…", backslashes, spaces and control characters are
+ * refused.
+ */
+export function normalizeStartPage(input: string): string | null {
+  let value = input.trim();
+  if (value === "") return "/";
+  if (value.length > 2048) return null;
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return null;
+  if (value.startsWith("?") || value.startsWith("#")) value = `/${value}`;
+  if (!value.startsWith("/")) value = `/${value}`;
+  if (value.startsWith("//") || value.includes("\\") || /\s/.test(value)) return null;
+  if (hasControlChar(value)) return null;
+  try {
+    if (new URL(value, START_PAGE_BASE).origin !== START_PAGE_BASE) return null;
+  } catch {
+    return null;
+  }
+  return value;
+}
+
+const StartPageSchema = z
+  .string()
+  .max(2048)
+  .refine((value) => value.startsWith("/") && normalizeStartPage(value) === value, {
+    error: START_PAGE_ERROR,
+  });
+
+/** IPv6 literals need brackets inside a URL. */
+export function hostForUrl(host: string): string {
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+}
+
+export interface WebUrlParts {
+  scheme: WebScheme;
+  host: string;
+  /** The URL's explicit port, or null when it has none (the scheme default applies). */
+  port: number | null;
+  startPage: string;
+}
+
+/** Split a pasted http(s) URL into scheme / host / port / start page; null if it is not one. */
+export function splitWebUrl(raw: string): WebUrlParts | null {
+  let value = raw.trim();
+  if (value === "") return null;
+  if (!/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value)) value = `http://${value}`;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.username !== "" || url.password !== "") return null;
+  const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
+  if (!isValidHost(host)) return null;
+  const startPage = normalizeStartPage(`${url.pathname}${url.search}${url.hash}`);
+  if (startPage === null) return null;
+  return {
+    scheme: url.protocol === "http:" ? "http" : "https",
+    host,
+    port: url.port === "" ? null : Number(url.port),
+    startPage,
+  };
+}
+
+/**
+ * Bring web options + port to the current format. With `scheme` set they already are (a stray
+ * older `url` is dropped). With only `url` (connections saved before the split), the URL is
+ * split into scheme / host / start page and its port — or its scheme's default — becomes the
+ * port, because older versions opened exactly that URL and ignored the port field.
+ * Anything else is returned unchanged for the schema to judge.
+ */
+export function normalizeWebConnection(
+  options: Record<string, unknown>,
+  port: number | undefined,
+): { options: Record<string, unknown>; port: number | undefined } {
+  if (typeof options.scheme === "string") {
+    if (!("url" in options)) return { options, port };
+    const rest = { ...options };
+    delete rest.url;
+    return { options: rest, port };
+  }
+  if (typeof options.url !== "string") return { options, port };
+  const parts = splitWebUrl(options.url);
+  if (parts === null || !/^https?:\/\//i.test(options.url.trim())) return { options, port };
+  const rest = { ...options };
+  delete rest.url;
+  return {
+    options: {
+      ...rest,
+      scheme: parts.scheme,
+      host: parts.host,
+      ...(parts.startPage !== "/" ? { startPage: parts.startPage } : {}),
+    },
+    port: parts.port ?? WEB_DEFAULT_PORTS[parts.scheme],
+  };
+}
+
+export interface WebTarget {
+  scheme: WebScheme;
+  host: string;
+  port: number;
+  /** Path on the device the tab opens first (may carry ?query and #hash). */
+  startPage: string;
+  /** scheme://host:port — the only place the proxy connects to. */
+  origin: string;
+  /** origin + start page, for display. */
+  startUrl: string;
+}
+
+/**
+ * Where a web connection points: its scheme, host (the device's unless overridden), port (the
+ * connection's port field) and start page. Older single-URL connections are read leniently.
+ */
+export function resolveWebTarget(
+  connection: { port?: number | undefined; options: Record<string, unknown> },
+  deviceHost: string,
+): { target: WebTarget } | { error: string } {
+  const normalized = normalizeWebConnection(connection.options, connection.port);
+  const options = normalized.options;
+  const scheme: WebScheme =
+    options.scheme === "http" || options.scheme === "https" ? options.scheme : DEFAULT_WEB_SCHEME;
+  const host =
+    typeof options.host === "string" && options.host.trim() !== ""
+      ? options.host.trim()
+      : deviceHost;
+  if (!isValidHost(host)) return { error: "The web connection's host is not valid" };
+  const port = normalized.port ?? WEB_DEFAULT_PORTS[scheme];
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { error: "The web connection's port must be 1–65535" };
+  }
+  const rawStart = typeof options.startPage === "string" ? options.startPage : "/";
+  const startPage = normalizeStartPage(rawStart);
+  if (startPage === null || !rawStart.startsWith("/")) return { error: START_PAGE_ERROR };
+  let origin: string;
+  try {
+    origin = new URL(`${scheme}://${hostForUrl(host)}:${String(port)}`).origin;
+  } catch {
+    return { error: "The web connection's address is not valid" };
+  }
+  return { target: { scheme, host, port, startPage, origin, startUrl: `${origin}${startPage}` } };
+}
+
 /** Per-protocol connection options. Unknown keys are rejected so typos surface early. */
 /** RDP `resize-method` choices; "none" means PitikaConsole does not ask guacd to resize. */
 export const RDP_RESIZE_METHODS = ["display-update", "reconnect", "none"] as const;
@@ -378,8 +535,27 @@ export const ConnectionOptionsSchemas = {
     clipboard: z.boolean().default(true),
   }),
   web: z.strictObject({
-    url: HttpUrlSchema,
+    /** http or https. The tab is locked to scheme://host:port (port = the connection's port). */
+    scheme: z.enum(WEB_SCHEMES).optional(),
+    /** Host to open; leave unset to use the device's own host. */
+    host: HostSchema.optional(),
+    /** First page to open: a path on the device, with optional ?query and #hash. Default "/". */
+    startPage: StartPageSchema.optional(),
+    /**
+     * Older format: one full URL. Still accepted and converted (see normalizeWebConnection);
+     * the URL's own port (or its scheme's default) wins over the port field.
+     */
+    url: HttpUrlSchema.optional(),
+    /** Accept a self-signed or otherwise untrusted HTTPS certificate on this device. */
     ignoreCert: z.boolean().default(false),
+    /** Host header to send instead of the real host (devices behind name-based virtual hosts). */
+    hostHeader: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9.-]{1,253}(?::\d{1,5})?$/, {
+        error: "Enter a host name, optionally :port",
+      })
+      .optional(),
   }),
   winrm: z.strictObject({
     useHttps: z.boolean().default(true),
@@ -407,6 +583,9 @@ export const DEFAULT_PORTS: Record<Protocol, number> = {
 
 /** The port a connection uses when none is given. For web, derived from the URL. */
 export function defaultPort(protocol: Protocol, options?: Record<string, unknown>): number {
+  if (protocol === "web" && (options?.scheme === "http" || options?.scheme === "https")) {
+    return WEB_DEFAULT_PORTS[options.scheme];
+  }
   if (protocol === "web" && typeof options?.url === "string") {
     try {
       const url = new URL(options.url);
@@ -459,10 +638,17 @@ export const ConnectionInputSchema = z
   })
   .transform((value) => {
     const parsed = parseConnectionOptions(value.protocol, value.options);
-    const options = parsed.success ? parsed.data : {};
+    let options = parsed.success ? parsed.data : {};
+    let port = value.port;
+    if (value.protocol === "web") {
+      // Store web connections in the current format: scheme / host / start page + port field.
+      const normalized = normalizeWebConnection(options, port);
+      options = normalized.options;
+      port = normalized.port;
+    }
     return {
       protocol: value.protocol,
-      port: value.port ?? defaultPort(value.protocol, options),
+      port: port ?? defaultPort(value.protocol, options),
       credentialId: value.credentialId,
       options,
     };

@@ -1,7 +1,7 @@
 # Protocols
 
 How each connection type is carried. Built so far: the control channel (Phase 0/1), SSH and
-SFTP (Phase 2).
+SFTP (Phase 2), RDP/VNC/Telnet (Phase 3) and web UIs (Phase 4).
 
 | Protocol         | Browser side                                      | Server side                                                                            | Engine          | Phase |
 | ---------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------- | --------------- | ----- |
@@ -11,7 +11,7 @@ SFTP (Phase 2).
 | RDP              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `rdp`                                                   | guacd           | **3** |
 | VNC              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `vnc`                                                   | guacd           | **3** |
 | Telnet           | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `telnet`                                                | guacd           | **3** |
-| Web UI           | `<iframe>` with address bar, back/forward, reload | `/proxy/<connectionId>/…` reverse proxy                                                | server          | 4     |
+| Web UI           | `<iframe>` with address bar, back/forward, reload | `/proxy/<connectionId>/…` reverse proxy                                                | server          | **4** |
 | systemd          | Services panel                                    | `systemctl` / `journalctl -f` over SSH                                                 | server (`ssh2`) | 5     |
 | Windows services | Services panel                                    | PowerShell over SSH (preferred); WinRM helper if needed                                | server          | 5     |
 | Docker           | Services panel                                    | Docker Engine API over an SSH tunnel or TCP+TLS                                        | server          | 5     |

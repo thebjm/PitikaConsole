@@ -42,6 +42,7 @@ const FULL = [
   conn("2", "rdp", 3389),
   conn("3", "web", 443, { credentialId: null, options: { url: "https://192.168.77.129/" } }),
 ];
+const DOCKER = conn("4", "docker", 2375, { credentialId: null, options: {} });
 
 const viewerSession: MeResponse = {
   ...adminSession,
@@ -97,7 +98,7 @@ async function openChooser() {
 
 describe("Connect chooser", () => {
   it("lists every connection, marks future protocols, and does not open the edit form", async () => {
-    renderSidebar([device(FULL)]);
+    renderSidebar([device([...FULL, DOCKER])]);
     const menu = await openChooser();
     expect(openPanel).not.toHaveBeenCalled();
     const items = within(menu).getAllByRole("menuitem");
@@ -105,19 +106,34 @@ describe("Connect chooser", () => {
       expect.stringContaining("SSH"),
       expect.stringContaining("RDP"),
       expect.stringContaining("Web"),
+      expect.stringContaining("Docker"),
       "Edit device…",
     ]);
     expect(await within(menu).findAllByText(/admin \(nmsadmin\)/)).toHaveLength(2);
     expect(items[0]).not.toHaveAttribute("aria-disabled", "true");
     expect(items[1]).not.toHaveAttribute("aria-disabled", "true");
     expect(items[1]).not.toHaveTextContent("Coming in Phase");
-    expect(items[2]).toHaveAttribute("aria-disabled", "true");
+    expect(items[2]).not.toHaveAttribute("aria-disabled", "true");
     expect(items[2]).toHaveTextContent("https://192.168.77.129/");
-    expect(items[2]).toHaveTextContent("Coming in Phase 4");
+    expect(items[3]).toHaveAttribute("aria-disabled", "true");
+    expect(items[3]).toHaveTextContent("Coming in Phase 5");
     expect(items[0]).toHaveFocus();
 
-    await userEvent.click(items[2] as HTMLElement);
+    await userEvent.click(items[3] as HTMLElement);
     expect(openPanel).not.toHaveBeenCalled();
+  });
+
+  it("opens a web tab from the Web entry", async () => {
+    renderSidebar([device(FULL)]);
+    const menu = await openChooser();
+    await userEvent.click(within(menu).getAllByRole("menuitem")[2] as HTMLElement);
+    expect(openPanel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        component: "web",
+        title: "Web: nmsserver",
+        params: expect.objectContaining({ connectionId: expect.any(String) as string }) as object,
+      }),
+    );
   });
 
   it("opens an RDP remote tab from the RDP entry", async () => {
