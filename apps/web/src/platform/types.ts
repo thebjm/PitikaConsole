@@ -25,6 +25,11 @@ export interface Platform {
   /** True when launched as an installed PWA (or, later, inside a native shell). */
   isStandalone: () => boolean;
   prefersDarkScheme: () => boolean;
+  /** Call `listener` when the OS switches between light and dark; returns an unsubscribe. */
+  onDarkSchemeChange: (listener: (dark: boolean) => void) => () => void;
+  /** Call `listener` when the viewport width changes; returns an unsubscribe. */
+  onViewportResize: (listener: (width: number) => void) => () => void;
+  viewportWidth: () => number;
   storage: KeyValueStorage;
   clipboard: ClipboardAccess;
   /** Start a browser download of a same-origin URL (the session cookie goes with it). */

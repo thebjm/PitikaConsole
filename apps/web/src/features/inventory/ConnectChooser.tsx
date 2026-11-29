@@ -3,13 +3,9 @@ import type { KeyboardEvent } from "react";
 import { serviceSources } from "@pitikaconsole/shared";
 import type { Credential, Device } from "@pitikaconsole/shared";
 import {
-  DEFERRED_PROTOCOLS,
   PROTOCOL_LABELS,
-  PROTOCOL_PHASE,
-  isProtocolAvailable,
-  needsCredential,
+  connectionBlockReason,
   servicesPanelRequest,
-  viewerCanOpen,
   webUrl,
 } from "../../lib/connect";
 import { useWorkspaceStore } from "../../stores/workspace";
@@ -39,18 +35,7 @@ interface Entry {
 }
 
 function entryFor(connection: Connection, canConnect: boolean): Entry {
-  let disabledReason: string | null = null;
-  const deferred = DEFERRED_PROTOCOLS[connection.protocol];
-  if (deferred !== undefined) {
-    disabledReason = deferred;
-  } else if (!isProtocolAvailable(connection.protocol)) {
-    disabledReason = `Coming in Phase ${String(PROTOCOL_PHASE[connection.protocol])}`;
-  } else if (!canConnect && !viewerCanOpen(connection.protocol)) {
-    disabledReason = "Viewers can't open sessions";
-  } else if (connection.credentialId === null && needsCredential(connection.protocol)) {
-    disabledReason = "No credential: pick one in Edit device";
-  }
-  return { connection, disabledReason };
+  return { connection, disabledReason: connectionBlockReason(connection, canConnect) };
 }
 
 /**

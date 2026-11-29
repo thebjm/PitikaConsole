@@ -57,6 +57,17 @@ allowlisted and commands are fixed templates. Every action is role-checked and a
 admin audit log viewer gained user/device/action/result/date filters and CSV export. Details:
 [docs/PHASE_5.md](docs/PHASE_5.md).
 
+**Phase 6 (part A): UI polish.** Command palette (Ctrl+K / Cmd+K; Ctrl+Shift+K inside a
+terminal) for devices, connections, open tabs, pages and actions, with fuzzy search, recent
+items and the same role rules as the menus. Tabs are remembered per user and come back after a
+reload or sign-in; connections return as "Reconnect" placeholders and never connect on their own.
+Settings page: light/dark/system, accent presets including "Pitika neon" from the logo, SSH
+terminal colours and font size, saved on the server per user. Phone layout: device drawer,
+one tab strip, touch-sized menus, scrolling tables. Installable PWA with an app-shell-only
+service worker and a "New version, Reload" prompt (HTTPS or localhost only). Part B (network
+discovery, importers, session recording playback) is next. Details:
+[docs/PHASE_6.md](docs/PHASE_6.md).
+
 Phase 0 still applies:
 single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 [docs/PHASE_1.md](docs/PHASE_1.md).
@@ -68,8 +79,9 @@ single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 | 2     | SSH tabs (xterm.js ↔ ssh2), key auth, jump host, SFTP             | done        |
 | 3     | guacd: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | done        |
 | 4     | Web tabs through the built-in reverse proxy                       | done        |
-| 5     | Services: systemd, Windows services, Docker, audit log viewer     | done (PR)   |
-| 6     | Discovery, importers, command palette, recordings, PWA polish     | planned     |
+| 5     | Services: systemd, Windows services, Docker, audit log viewer     | done        |
+| 6A    | Command palette, tab restore, themes, mobile layout, PWA          | done (PR)   |
+| 6B    | Discovery scan, importers, session recording playback             | planned     |
 | 7     | Native apps (Tauri v2): only when explicitly requested            | not started |
 
 ## Requirements

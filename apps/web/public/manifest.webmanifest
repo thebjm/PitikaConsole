@@ -1,12 +1,15 @@
 {
+  "id": "/",
   "name": "PitikaConsole",
   "short_name": "Pitika",
   "description": "Self-hosted remote access hub: SSH, RDP, VNC, Telnet, web UIs and services in one tab.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#0b1220",
   "theme_color": "#0b1220",
+  "categories": ["utilities", "productivity"],
   "icons": [
     {
       "src": "/brand/icon-192.png",

@@ -7,6 +7,11 @@ const PROTOCOLS = [
   { name: "RDP, VNC, Telnet through guacd (available)", phase: 3 },
   { name: "Device web UIs through the built-in reverse proxy (available)", phase: 4 },
   { name: "Services: systemd, Windows (OpenSSH), Docker + audit log viewer (available)", phase: 5 },
+  {
+    name: "Command palette, tab restore, themes, phone layout, installable app (available)",
+    phase: 6,
+  },
+  { name: "Network discovery, importers, session recording playback (next)", phase: 6 },
 ];
 
 export function WelcomePanel() {
@@ -50,6 +55,15 @@ export function WelcomePanel() {
           Start, stop and restart ask first and are written to the audit log.
         </li>
         <li>Admins manage users and read (filter, export) the audit log from the user menu.</li>
+        <li>
+          Press Ctrl+K (Cmd+K on a Mac), or the search button, to find a device, a tab or a page.
+          Inside a terminal, use Ctrl+Shift+K: Ctrl+K belongs to the shell there.
+        </li>
+        <li>
+          User menu → Settings: theme, accent colour (Pitika neon matches the logo), terminal
+          colours and font size. Your tabs come back after a reload; connections wait for a click on
+          Reconnect.
+        </li>
       </ul>
       <h2 className="mt-6 text-sm font-semibold text-slate-900 dark:text-slate-100">Roadmap</h2>
       <ul className="mt-2 space-y-1 text-sm">

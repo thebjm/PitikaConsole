@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
 import { Terminal } from "@xterm/xterm";
-import type { ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { Button, Dialog } from "../../components/ui";
 import { platform } from "../../platform";
+import { terminalTheme } from "../../lib/terminalThemes";
+import { usePreferencesStore } from "../../stores/preferences";
 import { useThemeStore } from "../../stores/theme";
 import { useTerminalsStore } from "../../stores/terminals";
 import { useWorkspaceStore } from "../../stores/workspace";
@@ -23,13 +24,6 @@ export interface TerminalPanelParams {
   label?: string;
 }
 
-const DARK: ITheme = { background: "#020617", foreground: "#e2e8f0", cursor: "#38bdf8" };
-const LIGHT: ITheme = {
-  background: "#ffffff",
-  foreground: "#0f172a",
-  cursor: "#0284c7",
-  selectionBackground: "#bae6fd",
-};
 const MAX_AUTO_RECONNECTS = 5;
 
 const PHASE_LABEL: Record<TunnelState["phase"], string> = {
@@ -47,6 +41,7 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
   const { connectionId } = params;
   const label = params.label ?? "SSH";
   const theme = useThemeStore((s) => s.theme);
+  const terminalPrefs = usePreferencesStore((s) => s.prefs.terminal);
   const openPanel = useWorkspaceStore((s) => s.openPanel);
   const upsertTerminal = useTerminalsStore((s) => s.upsert);
   const removeTerminal = useTerminalsStore((s) => s.remove);
@@ -138,10 +133,13 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
     const term = new Terminal({
       cursorBlink: true,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
-      fontSize: 14,
+      fontSize: usePreferencesStore.getState().prefs.terminal.fontSize,
       scrollback: 5000,
       allowProposedApi: false,
-      theme: useThemeStore.getState().theme === "dark" ? DARK : LIGHT,
+      theme: terminalTheme(
+        usePreferencesStore.getState().prefs.terminal.theme,
+        useThemeStore.getState().theme,
+      ),
     });
     const styles = bridgeInlineStyles(host);
     const fit = new FitAddon();
@@ -230,9 +228,17 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
     };
   }, []);
 
+  // Settings changes apply to open terminals right away (font size refits the grid).
   useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = theme === "dark" ? DARK : LIGHT;
-  }, [theme]);
+    const term = termRef.current;
+    if (!term) return;
+    term.options.theme = terminalTheme(terminalPrefs.theme, theme);
+    if (term.options.fontSize !== terminalPrefs.fontSize) {
+      term.options.fontSize = terminalPrefs.fontSize;
+      const host = hostRef.current;
+      if (host && host.clientWidth > 0 && host.clientHeight > 0) fitRef.current?.fit();
+    }
+  }, [theme, terminalPrefs.theme, terminalPrefs.fontSize]);
 
   useEffect(() => {
     upsertTerminal({
@@ -438,7 +444,12 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
           {notice}
         </div>
       ) : null}
-      <div ref={hostRef} className="min-h-0 flex-1 p-1" data-testid="terminal-host" />
+      <div
+        ref={hostRef}
+        className="min-h-0 flex-1 p-1"
+        data-testid="terminal-host"
+        data-session-keys
+      />
       <SessionFloatingBar view={view} label={`SSH · ${label}`}>
         <span className={ready ? "text-emerald-400" : closed ? "text-rose-400" : "text-amber-400"}>
           {PHASE_LABEL[state.phase]}

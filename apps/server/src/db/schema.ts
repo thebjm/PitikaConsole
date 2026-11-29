@@ -192,3 +192,12 @@ export type ConnectionRow = typeof connections.$inferSelect;
 export type CredentialRow = typeof credentials.$inferSelect;
 export type AuditRow = typeof auditLog.$inferSelect;
 export type SshHostKeyRow = typeof sshHostKeys.$inferSelect;
+
+/** Per-user UI preferences (theme, terminal look, saved tab layout). Never holds secrets. */
+export const userPreferences = sqliteTable("user_preferences", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  data: text("data", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+  updatedAt: text("updated_at").notNull(),
+});

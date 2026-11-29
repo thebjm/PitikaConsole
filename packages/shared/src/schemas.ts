@@ -34,6 +34,7 @@ export const API_ROUTES = {
   hostKeys: `${API_PREFIX}/host-keys`,
   services: `${API_PREFIX}/services`,
   logsTunnel: `${API_PREFIX}/tunnels/logs`,
+  preferences: `${API_PREFIX}/me/preferences`,
 } as const;
 
 /** Web tabs: the reverse proxy lives outside the API prefix, at `/proxy/<connectionId>/<token>/`. */

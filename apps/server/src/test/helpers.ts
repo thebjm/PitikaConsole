@@ -91,6 +91,9 @@ export class TestClient {
   patch(url: string, payload: unknown): Promise<LightMyRequestResponse> {
     return this.request({ method: "PATCH", url, payload: payload as object });
   }
+  put(url: string, payload: unknown): Promise<LightMyRequestResponse> {
+    return this.request({ method: "PUT", url, payload: payload as object });
+  }
   delete(url: string): Promise<LightMyRequestResponse> {
     return this.request({ method: "DELETE", url });
   }

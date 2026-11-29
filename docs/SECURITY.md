@@ -133,3 +133,29 @@ Open a private security advisory on the GitHub repository rather than a public i
   admin end close the guacd connection. Audit records open/close/terminate and file transfers,
   never keystrokes or clipboard contents.
 - CSP: `img-src` allows `blob:` for guacamole-common-js image decoding; scripts stay `'self'`.
+
+## Phase 6 UI polish (part A)
+
+- **Preferences** (`/api/v1/me/preferences`): every signed-in role reads and writes only its own
+  document; strict zod schema (unknown keys → 400), 64 KiB body limit, saved layout ≤ 48 KiB.
+  It holds UI state only. Saved tabs keep panel ids, titles and whitelisted params
+  (`connectionId`, `deviceId`, `protocol`, `kind`, `label`); session ids, tickets and form
+  drafts are dropped by `apps/web/src/lib/tabRestore.ts` before saving and again before loading.
+- **Restored tabs never connect on their own.** Terminal, remote, web and services tabs come
+  back as "Reconnect" placeholders; the click goes through the normal role checks, ticket and
+  vault rules. SFTP tabs (bound to a live session) are dropped. A deleted connection shows
+  "no longer exists".
+- **Command palette** uses the same rules as the menus and the connect chooser (shared
+  `connectionBlockReason`); the server still enforces every role check.
+- **Service worker** (`apps/web/sw/sw.js`, production builds only, same origin): precaches only
+  `index.html`, hashed `/assets/*`, brand icons, the manifest and favicon. It never handles
+  `/api/*`, `/proxy/*`, `/sw.js`, non-GET or cross-origin requests, and frame navigations (web
+  tabs) always go to the network; WebSockets never pass through service workers. Only `200`
+  same-origin responses are cached. New versions wait for the user's "Reload".
+  `/sw.js`, `index.html` and other unhashed files are served `Cache-Control: no-cache`; hashed
+  assets are `immutable`.
+- **CSP unchanged**: `worker-src 'self'` and `manifest-src 'self'` were already set; accent
+  presets are plain CSS (no inline styles), swatches and the terminal preview are inline SVG.
+- **Installing needs a secure context**: HTTPS (Caddy) or `http://localhost`. A LAN IP over plain
+  HTTP can use the app but can't install it or register the worker — keep it that way rather
+  than weakening TLS.

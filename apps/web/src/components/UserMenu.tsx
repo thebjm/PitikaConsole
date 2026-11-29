@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient, queryKeys } from "../lib/api";
 import { useHasRole, useSession } from "../lib/session";
+import { usePreferencesStore } from "../stores/preferences";
 import { useWorkspaceStore } from "../stores/workspace";
 import type { OpenPanelRequest } from "../stores/workspace";
 
@@ -27,6 +28,8 @@ export function UserMenu() {
   const logout = useMutation({
     mutationFn: () => apiClient.logout(),
     onSettled: async () => {
+      // Forget this user's settings in memory (the saved copy stays on the server).
+      usePreferencesStore.getState().reset();
       // Reset every cached response from this session; AuthGate then shows the sign-in page.
       await queryClient.resetQueries();
     },
@@ -36,7 +39,7 @@ export function UserMenu() {
     <button
       type="button"
       role="menuitem"
-      className="block w-full px-3 py-1.5 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
+      className="block w-full px-3 py-1.5 text-left text-sm pointer-coarse:py-3 hover:bg-slate-100 dark:hover:bg-slate-800"
       onClick={() => {
         setOpen(false);
         openPanel(request);
@@ -63,7 +66,7 @@ export function UserMenu() {
       {open ? (
         <div
           role="menu"
-          className="absolute right-0 z-30 mt-1 w-56 rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+          className="absolute right-0 z-30 mt-1 max-h-[calc(100dvh-4rem)] w-56 overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >
           {item("Devices", { id: "devices", component: "devices", title: "Devices" })}
           {isOperator
@@ -84,6 +87,7 @@ export function UserMenu() {
           {isAdmin
             ? item("Audit log", { id: "audit", component: "audit", title: "Audit log" })
             : null}
+          {item("Settings", { id: "settings", component: "settings", title: "Settings" })}
           {item("Account security", { id: "security", component: "security", title: "Security" })}
           {item("Server", { id: "server", component: "server", title: "Server" })}
           {isAdmin ? (
@@ -91,7 +95,7 @@ export function UserMenu() {
               role="menuitem"
               href={`${apiClient.baseUrl}/api/v1/export`}
               download
-              className="block px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="block px-3 py-1.5 text-sm pointer-coarse:py-3 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               Export inventory (JSON, no secrets)
             </a>
@@ -100,7 +104,7 @@ export function UserMenu() {
             <button
               type="button"
               role="menuitem"
-              className="block w-full px-3 py-1.5 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="block w-full px-3 py-1.5 text-left text-sm pointer-coarse:py-3 hover:bg-slate-100 dark:hover:bg-slate-800"
               onClick={() => {
                 setOpen(false);
                 lock.mutate();

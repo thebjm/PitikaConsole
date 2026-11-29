@@ -258,89 +258,91 @@ export function SftpPanel({ params }: IDockviewPanelProps<SftpPanelParams>) {
             )}
           </div>
         ) : (
-          <table className="w-full text-left text-xs">
-            <thead className="sticky top-0 bg-slate-50 text-slate-500 dark:bg-slate-900">
-              <tr>
-                <th className="px-3 py-1 font-medium">Name</th>
-                <th className="px-3 py-1 text-right font-medium">Size</th>
-                <th className="px-3 py-1 font-medium">Modified</th>
-                <th className="px-3 py-1 font-medium">Mode</th>
-                <th className="px-3 py-1">
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.data.entries.length === 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[36rem] text-left text-xs">
+              <thead className="sticky top-0 bg-slate-50 text-slate-500 dark:bg-slate-900">
                 <tr>
-                  <td colSpan={5} className="px-3 py-2 text-slate-500">
-                    Empty folder.
-                  </td>
+                  <th className="px-3 py-1 font-medium">Name</th>
+                  <th className="px-3 py-1 text-right font-medium">Size</th>
+                  <th className="px-3 py-1 font-medium">Modified</th>
+                  <th className="px-3 py-1 font-medium">Mode</th>
+                  <th className="px-3 py-1">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
-              ) : null}
-              {list.data.entries.map((entry) => (
-                <tr
-                  key={entry.path}
-                  className="border-t border-slate-100 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900"
-                >
-                  <td className="px-3 py-1">
-                    <TypeMark entry={entry} />
-                    {entry.type === "directory" || entry.type === "symlink" ? (
+              </thead>
+              <tbody>
+                {list.data.entries.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-3 py-2 text-slate-500">
+                      Empty folder.
+                    </td>
+                  </tr>
+                ) : null}
+                {list.data.entries.map((entry) => (
+                  <tr
+                    key={entry.path}
+                    className="border-t border-slate-100 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900"
+                  >
+                    <td className="px-3 py-1">
+                      <TypeMark entry={entry} />
+                      {entry.type === "directory" || entry.type === "symlink" ? (
+                        <button
+                          type="button"
+                          className="text-sky-700 hover:underline dark:text-sky-400"
+                          onClick={() => {
+                            go(entry.path);
+                          }}
+                        >
+                          {entry.name}
+                        </button>
+                      ) : (
+                        <span>{entry.name}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-1 text-right font-mono">
+                      {entry.type === "file" ? formatBytes(entry.size) : ""}
+                    </td>
+                    <td className="px-3 py-1 whitespace-nowrap">
+                      {entry.modifiedAt ? new Date(entry.modifiedAt).toLocaleString() : ""}
+                    </td>
+                    <td className="px-3 py-1 font-mono">{entry.permissions ?? ""}</td>
+                    <td className="px-3 py-1 text-right whitespace-nowrap">
+                      {entry.type === "file" ? (
+                        <button
+                          type="button"
+                          className="mr-2 text-sky-700 hover:underline dark:text-sky-400"
+                          onClick={() => {
+                            download(entry);
+                          }}
+                        >
+                          Download
+                        </button>
+                      ) : null}
                       <button
                         type="button"
-                        className="text-sky-700 hover:underline dark:text-sky-400"
+                        className="mr-2 hover:underline"
                         onClick={() => {
-                          go(entry.path);
+                          rename(entry);
                         }}
                       >
-                        {entry.name}
+                        Rename
                       </button>
-                    ) : (
-                      <span>{entry.name}</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-1 text-right font-mono">
-                    {entry.type === "file" ? formatBytes(entry.size) : ""}
-                  </td>
-                  <td className="px-3 py-1 whitespace-nowrap">
-                    {entry.modifiedAt ? new Date(entry.modifiedAt).toLocaleString() : ""}
-                  </td>
-                  <td className="px-3 py-1 font-mono">{entry.permissions ?? ""}</td>
-                  <td className="px-3 py-1 text-right whitespace-nowrap">
-                    {entry.type === "file" ? (
                       <button
                         type="button"
-                        className="mr-2 text-sky-700 hover:underline dark:text-sky-400"
+                        className="text-rose-600 hover:underline dark:text-rose-400"
                         onClick={() => {
-                          download(entry);
+                          remove(entry);
                         }}
                       >
-                        Download
+                        Delete
                       </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="mr-2 hover:underline"
-                      onClick={() => {
-                        rename(entry);
-                      }}
-                    >
-                      Rename
-                    </button>
-                    <button
-                      type="button"
-                      className="text-rose-600 hover:underline dark:text-rose-400"
-                      onClick={() => {
-                        remove(entry);
-                      }}
-                    >
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {list.data?.truncated ? (
           <p className="px-3 py-1 text-xs text-amber-600">

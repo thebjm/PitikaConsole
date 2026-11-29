@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -7,6 +8,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
+import { precacheList } from "./sw/precache.mjs";
 
 const serverTarget = process.env.PITIKA_DEV_SERVER_URL ?? "http://127.0.0.1:8080";
 
@@ -59,6 +61,32 @@ function brandAssets(): Plugin {
   };
 }
 
+const SW_SOURCE = fileURLToPath(new URL("./sw/sw.js", import.meta.url));
+const PUBLIC_DIR = fileURLToPath(new URL("./public/", import.meta.url));
+
+/**
+ * Production builds get `/sw.js`: apps/web/sw/sw.js with this build's version and precache
+ * list filled in. The version is a hash of the file list, so any change in the app makes a new
+ * worker (and the "New version — Reload" prompt).
+ */
+function serviceWorker(): Plugin {
+  return {
+    name: "pitika-service-worker",
+    apply: "build",
+    generateBundle: {
+      order: "post",
+      handler(_options, bundle) {
+        const precache = precacheList(Object.keys(bundle), readdirSync(PUBLIC_DIR));
+        const version = createHash("sha256").update(precache.join("\n")).digest("hex").slice(0, 12);
+        const source = readFileSync(SW_SOURCE, "utf8")
+          .replace("__PITIKA_VERSION__", version)
+          .replace("/* __PITIKA_PRECACHE__ */ []", JSON.stringify(precache));
+        this.emitFile({ type: "asset", fileName: "sw.js", source });
+      },
+    },
+  };
+}
+
 const serverUrl = new URL(serverTarget);
 
 /**
@@ -102,7 +130,7 @@ function frameEscapes(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), brandAssets(), frameEscapes()],
+  plugins: [react(), tailwindcss(), brandAssets(), frameEscapes(), serviceWorker()],
   resolve: {
     alias: {
       // Bundle shared from source: one less build step in dev, identical code in prod.
