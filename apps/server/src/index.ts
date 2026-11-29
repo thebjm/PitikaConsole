@@ -59,7 +59,7 @@ async function main(): Promise<void> {
   app.log.info(
     { dataDir: config.dataDir, setupComplete: app.ctx.auth.hasUsers() },
     app.ctx.auth.hasUsers()
-      ? "vault is locked until an admin unlocks it"
+      ? "vault is locked: each user unlocks it with their own master password"
       : "first run: open the web UI to create the admin account",
   );
 }

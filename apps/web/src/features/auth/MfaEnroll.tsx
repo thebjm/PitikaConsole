@@ -4,18 +4,38 @@ import { useMutation } from "@tanstack/react-query";
 import type { LoginResponse } from "@pitikaconsole/shared";
 import { Button, ErrorText, TextField } from "../../components/ui";
 import { apiClient } from "../../lib/api";
+import { RecoveryCodesView } from "./RecoveryCodes";
 
 /** TOTP enrolment: show the QR code / secret, then confirm with a first code. */
 export function MfaEnroll({ onEnrolled }: { onEnrolled: (response: LoginResponse) => void }) {
   const [code, setCode] = useState("");
+  const [issued, setIssued] = useState<LoginResponse | null>(null);
   const enroll = useMutation({ mutationFn: () => apiClient.enrollMfa() });
   const verify = useMutation({
     mutationFn: () => apiClient.verifyMfa(code),
-    onSuccess: onEnrolled,
+    onSuccess: (response) => {
+      // Show the one-time recovery codes before moving on.
+      if (response.recoveryCodes !== undefined && response.recoveryCodes.length > 0) {
+        setIssued(response);
+      } else {
+        onEnrolled(response);
+      }
+    },
     onError: () => {
       setCode("");
     },
   });
+
+  if (issued !== null) {
+    return (
+      <RecoveryCodesView
+        codes={issued.recoveryCodes ?? []}
+        onDone={() => {
+          onEnrolled(issued);
+        }}
+      />
+    );
+  }
 
   if (!enroll.data) {
     return (

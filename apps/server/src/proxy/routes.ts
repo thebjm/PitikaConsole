@@ -499,7 +499,7 @@ async function proxyHttp(request: FastifyRequest, reply: FastifyReply): Promise<
         423,
         "Vault locked",
         "This connection signs in with a saved credential, and the vault is locked. " +
-          "An admin must unlock the vault, then reload this tab.",
+          "Unlock the vault with your master password, then reload this tab.",
       );
       return;
     }

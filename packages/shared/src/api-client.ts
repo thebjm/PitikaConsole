@@ -1,5 +1,42 @@
 import type { z } from "zod";
 import {
+  AccessGrantListSchema,
+  AccessGrantSchema,
+  EffectiveAccessSchema,
+  GrantVaultAccessResponseSchema,
+  MailSettingsResponseSchema,
+  MailTestResultSchema,
+  MfaOptionsSchema,
+  RecoveryCodesResponseSchema,
+  RecoveryCodesStatusSchema,
+  UserGroupListSchema,
+  UserGroupSchema,
+} from "./accounts.js";
+import type {
+  AccessGrant,
+  ChangeMasterPasswordRequest,
+  ChangePasswordRequest,
+  CreateAccessGrantRequest,
+  CreateUserGroupRequest,
+  DesignateSuperuserRequest,
+  EffectiveAccess,
+  GrantVaultAccessResponse,
+  MailSettingsResponse,
+  MailTestRequest,
+  MailTestResult,
+  MfaLoginRequest,
+  MfaOptions,
+  RecoveryCodesResponse,
+  RecoveryCodesStatus,
+  RegenerateRecoveryCodesRequest,
+  ReplaceAuthenticatorRequest,
+  TransferSuperuserRequest,
+  UpdateMailSettingsRequest,
+  UpdateOwnEmailRequest,
+  UpdateUserGroupRequest,
+  UserGroup,
+} from "./accounts.js";
+import {
   AuditPageSchema,
   CredentialListSchema,
   CredentialSchema,
@@ -160,6 +197,33 @@ export interface ApiClient {
   setup(body: SetupRequest): Promise<LoginResponse>;
   login(body: LoginRequest): Promise<LoginResponse>;
   submitMfa(code: string): Promise<LoginResponse>;
+  /** Second step with a TOTP code or a recovery code. */
+  submitSecondFactor(body: MfaLoginRequest): Promise<LoginResponse>;
+  mfaOptions(signal?: AbortSignal): Promise<MfaOptions>;
+  requestMfaEmailReset(): Promise<void>;
+  confirmMfaEmailReset(token: string): Promise<void>;
+  changePassword(body: ChangePasswordRequest): Promise<void>;
+  updateOwnEmail(body: UpdateOwnEmailRequest): Promise<User>;
+  recoveryCodesStatus(signal?: AbortSignal): Promise<RecoveryCodesStatus>;
+  regenerateRecoveryCodes(body: RegenerateRecoveryCodesRequest): Promise<RecoveryCodesResponse>;
+  replaceAuthenticator(body: ReplaceAuthenticatorRequest): Promise<LoginResponse>;
+  changeMasterPassword(body: ChangeMasterPasswordRequest): Promise<VaultStatus>;
+  grantVaultAccess(userId: string): Promise<GrantVaultAccessResponse>;
+  revokeVaultAccess(userId: string): Promise<void>;
+  retireSharedMasterPassword(): Promise<VaultStatus>;
+  designateSuperuser(body: DesignateSuperuserRequest): Promise<User>;
+  transferSuperuser(body: TransferSuperuserRequest): Promise<User>;
+  getMailSettings(signal?: AbortSignal): Promise<MailSettingsResponse>;
+  updateMailSettings(body: UpdateMailSettingsRequest): Promise<MailSettingsResponse>;
+  testMail(body: MailTestRequest): Promise<MailTestResult>;
+  listUserGroups(signal?: AbortSignal): Promise<UserGroup[]>;
+  createUserGroup(body: CreateUserGroupRequest): Promise<UserGroup>;
+  updateUserGroup(id: string, body: UpdateUserGroupRequest): Promise<UserGroup>;
+  deleteUserGroup(id: string): Promise<void>;
+  listAccessGrants(signal?: AbortSignal): Promise<AccessGrant[]>;
+  createAccessGrant(body: CreateAccessGrantRequest): Promise<AccessGrant>;
+  deleteAccessGrant(id: string): Promise<void>;
+  effectiveAccess(userId: string, signal?: AbortSignal): Promise<EffectiveAccess>;
   logout(): Promise<void>;
   me(signal?: AbortSignal): Promise<MeResponse>;
   enrollMfa(): Promise<MfaEnrollResponse>;
@@ -170,7 +234,7 @@ export interface ApiClient {
   updateUser(id: string, body: UpdateUserRequest): Promise<User>;
 
   getVaultStatus(signal?: AbortSignal): Promise<VaultStatus>;
-  unlockVault(masterPassword: string): Promise<VaultStatus>;
+  unlockVault(masterPassword: string, newMasterPassword?: string): Promise<VaultStatus>;
   lockVault(): Promise<VaultStatus>;
 
   listGroups(signal?: AbortSignal): Promise<Group[]>;
@@ -390,6 +454,51 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     setup: (body) => remember(send("POST", API_ROUTES.setup, LoginResponseSchema, body)),
     login: (body) => remember(send("POST", API_ROUTES.login, LoginResponseSchema, body)),
     submitMfa: (code) => remember(send("POST", API_ROUTES.mfa, LoginResponseSchema, { code })),
+    submitSecondFactor: (body) => remember(send("POST", API_ROUTES.mfa, LoginResponseSchema, body)),
+    mfaOptions: (signal) => get(API_ROUTES.mfaOptions, MfaOptionsSchema, signal),
+    requestMfaEmailReset: async () => {
+      await request("POST", API_ROUTES.mfaEmailReset, null, {});
+    },
+    confirmMfaEmailReset: async (token) => {
+      await request("POST", API_ROUTES.mfaEmailResetConfirm, null, { token });
+    },
+    changePassword: async (body) => {
+      await request("POST", API_ROUTES.mePassword, null, body);
+    },
+    updateOwnEmail: (body) => send("PUT", API_ROUTES.meEmail, UserSchema, body),
+    recoveryCodesStatus: (signal) =>
+      get(API_ROUTES.meRecoveryCodes, RecoveryCodesStatusSchema, signal),
+    regenerateRecoveryCodes: (body) =>
+      send("POST", API_ROUTES.meRecoveryCodes, RecoveryCodesResponseSchema, body),
+    replaceAuthenticator: (body) =>
+      remember(send("POST", API_ROUTES.meReplaceAuthenticator, LoginResponseSchema, body)),
+    changeMasterPassword: (body) =>
+      send("POST", API_ROUTES.vaultMasterPassword, VaultStatusSchema, body),
+    grantVaultAccess: (userId) =>
+      send(
+        "POST",
+        `${API_ROUTES.users}/${enc(userId)}/vault-access`,
+        GrantVaultAccessResponseSchema,
+      ),
+    revokeVaultAccess: (userId) => remove(`${API_ROUTES.users}/${enc(userId)}/vault-access`),
+    retireSharedMasterPassword: () => send("POST", API_ROUTES.vaultRetireShared, VaultStatusSchema),
+    designateSuperuser: (body) => send("POST", API_ROUTES.superuser, UserSchema, body),
+    transferSuperuser: (body) => send("POST", API_ROUTES.superuserTransfer, UserSchema, body),
+    getMailSettings: (signal) => get(API_ROUTES.mail, MailSettingsResponseSchema, signal),
+    updateMailSettings: (body) => send("PUT", API_ROUTES.mail, MailSettingsResponseSchema, body),
+    testMail: (body) => send("POST", API_ROUTES.mailTest, MailTestResultSchema, body),
+    listUserGroups: async (signal) =>
+      (await get(API_ROUTES.userGroups, UserGroupListSchema, signal)).items,
+    createUserGroup: (body) => send("POST", API_ROUTES.userGroups, UserGroupSchema, body),
+    updateUserGroup: (id, body) =>
+      send("PATCH", `${API_ROUTES.userGroups}/${enc(id)}`, UserGroupSchema, body),
+    deleteUserGroup: (id) => remove(`${API_ROUTES.userGroups}/${enc(id)}`),
+    listAccessGrants: async (signal) =>
+      (await get(API_ROUTES.accessGrants, AccessGrantListSchema, signal)).items,
+    createAccessGrant: (body) => send("POST", API_ROUTES.accessGrants, AccessGrantSchema, body),
+    deleteAccessGrant: (id) => remove(`${API_ROUTES.accessGrants}/${enc(id)}`),
+    effectiveAccess: (userId, signal) =>
+      get(`${API_ROUTES.effectiveAccess}/${enc(userId)}`, EffectiveAccessSchema, signal),
     logout: async () => {
       await request("POST", API_ROUTES.logout, null, {});
       csrfToken = null;
@@ -408,8 +517,15 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     updateUser: (id, body) => send("PATCH", `${API_ROUTES.users}/${enc(id)}`, UserSchema, body),
 
     getVaultStatus: (signal) => get(API_ROUTES.vaultStatus, VaultStatusSchema, signal),
-    unlockVault: (masterPassword) =>
-      send("POST", API_ROUTES.vaultUnlock, VaultStatusSchema, { masterPassword }),
+    unlockVault: (masterPassword, newMasterPassword) =>
+      send(
+        "POST",
+        API_ROUTES.vaultUnlock,
+        VaultStatusSchema,
+        newMasterPassword === undefined
+          ? { masterPassword }
+          : { masterPassword, newMasterPassword },
+      ),
     lockVault: () => send("POST", API_ROUTES.vaultLock, VaultStatusSchema),
 
     listGroups: async (signal) => (await get(API_ROUTES.groups, GroupListSchema, signal)).items,

@@ -11,6 +11,7 @@ import { useWorkspaceStore } from "../../stores/workspace";
 import type { PanelKind } from "../../stores/workspace";
 import { AuditPanel } from "../admin/AuditPanel";
 import { UsersPanel } from "../admin/UsersPanel";
+import { AccessPanel } from "../admin/AccessPanel";
 import { SecurityPanel } from "../auth/SecurityPanel";
 import { CredentialsPanel } from "../inventory/CredentialsPanel";
 import { DevicePanel } from "../inventory/DevicePanel";
@@ -40,6 +41,7 @@ const components: Record<
   devices: DevicesPanel,
   credentials: CredentialsPanel,
   users: UsersPanel,
+  access: AccessPanel,
   audit: AuditPanel,
   security: SecurityPanel,
   terminal: TerminalPanel,

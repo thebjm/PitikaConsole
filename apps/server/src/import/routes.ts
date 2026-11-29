@@ -6,6 +6,7 @@ import {
   ImportPreviewRequestSchema,
 } from "@pitikaconsole/shared";
 import type { ImportCommitResponse, ImportPreviewResponse } from "@pitikaconsole/shared";
+import { subjectOf } from "../access/routes.js";
 import type { AppContext } from "../context.js";
 import { auditFor, parse, requireRole } from "../context.js";
 import { badRequest } from "../lib/errors.js";
@@ -41,6 +42,12 @@ export const importRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { 
       const body = parse(ImportCommitRequestSchema, request.body);
       const result = commitImport(ctx.inventory, body);
       if (!body.dryRun) {
+        // Operators keep access to the devices they import.
+        const subject = subjectOf(request);
+        for (const created of result.created) {
+          if (created.id !== null) ctx.access.grantCreator(subject, { device: created.id });
+        }
+        ctx.access.invalidate();
         auditFor(
           ctx,
           request,

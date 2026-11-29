@@ -159,6 +159,13 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   }
   if (ctx.isAdmin) {
     items.push(page("users", "Users", "Users", ["accounts", "roles"]));
+    items.push(
+      page("access", "Groups & access", "User groups & device access", [
+        "allocation",
+        "permissions",
+        "teams",
+      ]),
+    );
     items.push(page("audit", "Audit log", "Audit log", ["history", "events"]));
   }
   items.push(page("settings", "Settings", "Settings", ["appearance", "theme", "terminal", "font"]));

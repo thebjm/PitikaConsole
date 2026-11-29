@@ -1,10 +1,10 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { checkPasswordStrength } from "@pitikaconsole/shared";
 import { AuthCard, Button, ErrorText, TextField } from "../../components/ui";
 import { apiClient } from "../../lib/api";
 import { PasswordChecklist } from "./PasswordChecklist";
+import { meetsPolicy } from "../../lib/passwordPolicy";
 
 /**
  * First run: create the admin account and the vault master password. The master password
@@ -13,6 +13,7 @@ import { PasswordChecklist } from "./PasswordChecklist";
 export function SetupWizard({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState<1 | 2>(1);
   const [username, setUsername] = useState("admin");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [master, setMaster] = useState("");
@@ -20,13 +21,19 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
   const [localError, setLocalError] = useState<string | null>(null);
 
   const setup = useMutation({
-    mutationFn: () => apiClient.setup({ username, password, masterPassword: master }),
+    mutationFn: () =>
+      apiClient.setup({
+        username,
+        password,
+        masterPassword: master,
+        ...(email.trim() === "" ? {} : { email: email.trim() }),
+      }),
     onSuccess: onDone,
   });
 
   const nextStep = (event: SyntheticEvent) => {
     event.preventDefault();
-    if (checkPasswordStrength(password, username).length > 0) {
+    if (!meetsPolicy(password, undefined, username)) {
       setLocalError("Choose a stronger password.");
     } else if (password !== confirm) {
       setLocalError("The passwords do not match.");
@@ -38,7 +45,7 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
-    if (checkPasswordStrength(master, username).length > 0) {
+    if (!meetsPolicy(master, undefined, username)) {
       setLocalError("Choose a stronger master password.");
     } else if (master !== masterConfirm) {
       setLocalError("The master passwords do not match.");
@@ -65,6 +72,16 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
               setUsername(e.target.value);
             }}
             required
+          />
+          <TextField
+            label="E-mail of the organisation head (optional)"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+            }}
+            hint="Makes this account the superuser: it signs in with this e-mail and can unlock other users, reset their vault access and 2FA, and make admins. You can also set this later in Settings."
           />
           <TextField
             label="Password"
@@ -104,8 +121,9 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
     <AuthCard title="Set the vault master password">
       <form className="space-y-3" onSubmit={submit} noValidate>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Step 2 of 2. The master password encrypts every stored credential. The vault locks when
-          the server restarts or sits idle, and an admin unlocks it with this password.
+          Step 2 of 2. Your own vault master password. Saved credentials are shared by the whole
+          organisation, but every user unlocks them with their own master password, separate from
+          the sign-in password. The vault locks when you sign out, sit idle or the server restarts.
           <strong className="font-semibold"> It cannot be recovered</strong>: store it in your
           password manager.
         </p>

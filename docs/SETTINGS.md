@@ -1,11 +1,14 @@
 # Server settings (admins)
 
-Settings → **Server (admins)** has three sections next to the personal appearance settings. Only
+Settings → **Server (admins)** has these sections next to the personal appearance settings. Only
 admins see them; every change is written to the audit log.
 
 | Section                | What it changes                            | Takes effect                     | Audit action                                                            |
 | ---------------------- | ------------------------------------------ | -------------------------------- | ----------------------------------------------------------------------- |
-| Vault auto-lock        | Idle time before the vault locks itself    | at once                          | `settings.update`                                                       |
+| Superuser              | Designate / transfer the organisation head | at once                          | `superuser.designate`, `superuser.transfer`                             |
+| Password complexity    | Sign-in and master password policies       | next password change / sign-in   | `settings.update`                                                       |
+| Vault auto-lock        | Idle time before a session's vault locks   | at once                          | `settings.update`                                                       |
+| E-mail (SMTP)          | Optional mail for authenticator reset      | at once                          | `settings.mail.update`, `settings.mail.test`                            |
 | AD / LDAP sign-in      | Directory login, group → role mapping      | next sign-in                     | `settings.ldap.update`, `settings.ldap.test`, `settings.ldap.test_user` |
 | HTTPS certificate      | Certificate the built-in HTTPS server uses | new connections, without restart | `settings.tls.upload`, `settings.tls.self_signed`                       |
 | Audit log → **Export** | (Audit page) download of all matching rows | —                                | `audit.export`                                                          |
@@ -17,8 +20,9 @@ number of minutes up to 10080 = 7 days; 0 = never). **Server default** uses
 `PITIKA_VAULT_IDLE_MINUTES` (15 if unset). The value is stored in the database
 (the existing `app_settings` row) and is applied immediately: a shorter timeout that has already passed locks the vault right away.
 
-While the vault is locked nobody can open SSH/RDP/VNC/Telnet sessions that need a saved
-credential. Sign-in (local and AD/LDAP) and HTTPS keep working.
+The timeout applies to each browser session separately: every person unlocks with their own
+master password (see [USERS_AND_ACCESS.md](USERS_AND_ACCESS.md)). While a session is locked it
+cannot open SSH/RDP/VNC/Telnet sessions that need a saved credential. Sign-in (local and AD/LDAP) and HTTPS keep working.
 
 ## AD / LDAP sign-in
 
@@ -123,3 +127,16 @@ screen, newest first, up to 100,000 rows (XLSX: 50,000). The response headers
 | Excel  | `.xlsx`   | real OOXML workbook, bold frozen header, auto-filter; same formula protection |
 | Syslog | `.log`    | RFC 5424 lines, facility authpriv, structured data `[pitika@32473 …]`         |
 | CEF    | `.cef`    | ArcSight Common Event Format, one event per line                              |
+
+## Superuser, password complexity, e-mail (SMTP), old shared master password
+
+These are described in [USERS_AND_ACCESS.md](USERS_AND_ACCESS.md):
+
+- **Superuser** — yellow box until an organisation head is designated; afterwards only the
+  superuser can transfer the role.
+- **Password complexity** — Strong / Moderate / Weak / No complexity, separately for sign-in and
+  vault master passwords. Tightening asks affected users for a new password at their next
+  sign-in or unlock.
+- **E-mail (SMTP, optional)** — only for "Lost authenticator?" reset links; **Test** sends a test
+  message. The password is sealed with `auth.key`.
+- **Old shared master password** — shown only on upgraded installs until retired.

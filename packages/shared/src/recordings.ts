@@ -190,6 +190,10 @@ export const AppSettingsSchema = z.object({
      * (PITIKA_VAULT_IDLE_MINUTES).
      */
     vaultIdleMinutes: z.number().int().min(0).max(VAULT_IDLE_MAX_MINUTES).nullable(),
+    /** Rules for sign-in passwords of local accounts (AD/LDAP passwords are the directory's). */
+    loginPasswordPolicy: z.enum(["strong", "moderate", "weak", "none"]),
+    /** Rules for vault master passwords. */
+    masterPasswordPolicy: z.enum(["strong", "moderate", "weak", "none"]),
   }),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
@@ -203,7 +207,11 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     maxTotalMb: null,
   },
   discovery: { allowPublicRanges: false },
-  security: { vaultIdleMinutes: null },
+  security: {
+    vaultIdleMinutes: null,
+    loginPasswordPolicy: "moderate",
+    masterPasswordPolicy: "moderate",
+  },
 };
 
 export const UpdateAppSettingsRequestSchema = z
@@ -234,6 +242,10 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
   const vaultIdle = AppSettingsSchema.shape.security.shape.vaultIdleMinutes.safeParse(
     security.vaultIdleMinutes,
   );
+  const policy = (raw: unknown) => {
+    const parsed = AppSettingsSchema.shape.security.shape.loginPasswordPolicy.safeParse(raw);
+    return parsed.success ? parsed.data : DEFAULT_APP_SETTINGS.security.loginPasswordPolicy;
+  };
   const shape = AppSettingsSchema.shape.recordings.shape;
   const mode = RecordingModeSchema.safeParse(recordings.mode);
   const days = shape.retentionDays.safeParse(recordings.retentionDays);
@@ -255,7 +267,11 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
           ? discovery.allowPublicRanges
           : DEFAULT_APP_SETTINGS.discovery.allowPublicRanges,
     },
-    security: { vaultIdleMinutes: vaultIdle.success ? vaultIdle.data : null },
+    security: {
+      vaultIdleMinutes: vaultIdle.success ? vaultIdle.data : null,
+      loginPasswordPolicy: policy(security.loginPasswordPolicy),
+      masterPasswordPolicy: policy(security.masterPasswordPolicy),
+    },
   };
 }
 

@@ -27,7 +27,7 @@ describe("vault auto-lock timeout setting", () => {
 
   it("applies a new timeout at once, audits it, and locks an idle vault", async () => {
     const { app, client, clock } = await start();
-    expect(app.ctx.vault.isLocked()).toBe(false);
+    expect(app.ctx.vault.unlockedSessionCount()).toBe(1);
     const put = await client.put("/api/v1/settings", { security: { vaultIdleMinutes: 1 } });
     expect(put.statusCode).toBe(200);
     expect(AppSettingsResponseSchema.parse(put.json()).security.vaultIdleMinutes).toBe(1);
@@ -35,7 +35,7 @@ describe("vault auto-lock timeout setting", () => {
     expect(status.idleTimeoutSeconds).toBe(60);
     clock.advance(61_000);
     app.ctx.vault.checkIdle();
-    expect(app.ctx.vault.isLocked()).toBe(true);
+    expect(app.ctx.vault.unlockedSessionCount()).toBe(0);
     const audit = app.ctx.audit.list({ limit: 20, action: "settings.update" }).items[0];
     expect(audit?.detail).toMatchObject({
       changed: ["security.vaultIdleMinutes"],
@@ -49,8 +49,9 @@ describe("vault auto-lock timeout setting", () => {
     // Longer than the 5 min default (the session itself stays valid for 2 h idle).
     clock.advance(90 * 60_000);
     app.ctx.vault.checkIdle();
-    expect(app.ctx.vault.isLocked()).toBe(false);
-    expect(app.ctx.vault.status().autoLockAt).toBeNull();
+    expect(app.ctx.vault.unlockedSessionCount()).toBe(1);
+    const status = (await client.get("/api/v1/vault/status")).json<{ autoLockAt: string | null }>();
+    expect(status.autoLockAt).toBeNull();
     const reset = await client.put("/api/v1/settings", { security: { vaultIdleMinutes: null } });
     expect(reset.statusCode).toBe(200);
     expect(app.ctx.vault.idleTimeoutMs).toBe(5 * 60_000);

@@ -1,4 +1,5 @@
 import type { ClientChannel, SFTPWrapper } from "ssh2";
+import { runInVaultSession } from "../vault/scope.js";
 import type { WebSocket } from "ws";
 import {
   SSH_TUNNEL_MAX_FRAME_BYTES,
@@ -136,11 +137,11 @@ export class SshSessionManager {
       if (error instanceof SshConfigError) throw badRequest(error.message, "config_invalid");
       throw error;
     }
-    if (this.options.isVaultLocked()) {
+    if (runInVaultSession(actor.authSessionId, () => this.options.isVaultLocked())) {
       throw new HttpError(
         423,
         "vault_locked",
-        "The vault is locked. An admin must unlock it before sessions can use saved credentials.",
+        "The vault is locked. Unlock it with your own master password before sessions can use saved credentials.",
       );
     }
     const device = this.options.inventory.getDevice(connection.deviceId);
@@ -217,9 +218,17 @@ export class SshSessionManager {
   }
 
   /** Close every session matching the predicate (logout, user disabled, role change). */
-  closeWhere(predicate: (client: { sessionId: string; userId: string }) => boolean): void {
+  closeWhere(
+    predicate: (client: { sessionId: string; userId: string; deviceId?: string }) => boolean,
+  ): void {
     for (const record of [...this.sessions.values()]) {
-      if (predicate({ sessionId: record.actor.authSessionId, userId: record.actor.userId })) {
+      if (
+        predicate({
+          sessionId: record.actor.authSessionId,
+          userId: record.actor.userId,
+          deviceId: record.info.deviceId,
+        })
+      ) {
         this.close(record, { code: TUNNEL_CLOSE.sessionEnded, reason: "session ended" });
       }
     }
@@ -452,12 +461,14 @@ export class SshSessionManager {
     try {
       let plan;
       try {
-        plan = attachSecrets(this.options.inventory, record.plan, this.options.readSecret);
+        plan = runInVaultSession(record.actor.authSessionId, () =>
+          attachSecrets(this.options.inventory, record.plan, this.options.readSecret),
+        );
       } catch (error) {
         if (error instanceof VaultLockedError) {
           throw new SshConnectError(
             "vault_locked",
-            "The vault is locked. An admin must unlock it before sessions can use saved credentials.",
+            "The vault is locked. Unlock it with your own master password before sessions can use saved credentials.",
           );
         }
         throw error;

@@ -5,11 +5,12 @@ import {
   IdSchema,
   UpdateUserRequestSchema,
 } from "@pitikaconsole/shared";
-import type { User } from "@pitikaconsole/shared";
+import type { GrantVaultAccessResponse, User } from "@pitikaconsole/shared";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { auditFor, authOf, parse, requireRole } from "../context.js";
-import { conflict } from "../lib/errors.js";
+import { conflict, forbidden, notFound } from "../lib/errors.js";
+import { VaultLockedError } from "../vault/vault.js";
 
 const IdParams = z.object({ id: IdSchema });
 
@@ -23,12 +24,19 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
   app.post(API_ROUTES.users, admin, async (request, reply): Promise<User> => {
     const body = parse(CreateUserRequestSchema, request.body);
     const audit = auditFor(ctx, request);
+    const actor = authOf(request).user;
+    if (body.role === "admin" && !actor.isSuperuser && ctx.auth.findSuperuser() !== undefined) {
+      throw forbidden(
+        "Only the organisation head (superuser) can make someone an admin",
+        "superuser_required",
+      );
+    }
     const created = await ctx.auth.createUser(body);
     audit({
       action: "user.create",
       result: "success",
       target: `user:${created.id}`,
-      detail: { role: body.role },
+      detail: { role: body.role, mustChangePassword: body.mustChangePassword === true },
     });
     void reply.code(201);
     return ctx.auth.toUser(created);
@@ -47,8 +55,16 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
         "cannot_modify_self",
       );
     }
-    const updated = await ctx.auth.updateUser(id, body);
-    ctx.hub.closeWhere((client) => client.userId === id);
+    const updated = await ctx.auth.updateUser(id, body, actor);
+    if (
+      body.role !== undefined ||
+      body.disabled !== undefined ||
+      body.password !== undefined ||
+      body.resetMfa !== undefined
+    ) {
+      ctx.vault.lockUser(id, "signed_out");
+      ctx.hub.closeWhere((client) => client.userId === id);
+    }
     auditFor(
       ctx,
       request,
@@ -63,6 +79,84 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
       },
     });
     return ctx.auth.toUser(updated);
+  });
+
+  /**
+   * Give a user vault access (their own master password), or reset it: the server seals the vault
+   * key for them with a new temporary master password, shown once here; they must replace it at
+   * their first unlock. First-time access: the superuser or an admin. Resetting someone who
+   * already has access, or revoking it: only the superuser. Either way the caller's own vault
+   * must be unlocked in this session (their copy of the key is what gets sealed).
+   */
+  app.post(
+    `${API_ROUTES.users}/:id/vault-access`,
+    admin,
+    async (request): Promise<GrantVaultAccessResponse> => {
+      const { id } = parse(IdParams, request.params);
+      const auth = authOf(request);
+      const target = ctx.auth.findUser(id);
+      if (target === undefined) throw notFound("No such user");
+      const existing = ctx.vault.accessState(id);
+      const superuser = ctx.auth.findSuperuser();
+      if (existing !== "none" && !auth.user.isSuperuser) {
+        throw forbidden(
+          superuser === undefined
+            ? "Only the superuser can reset someone's master password. Designate the superuser in Settings first."
+            : "Only the superuser can reset someone's master password",
+          "superuser_required",
+        );
+      }
+      if (target.isSuperuser && target.id !== auth.user.id) {
+        throw forbidden(
+          "Only the superuser can change their own vault access",
+          "superuser_protected",
+        );
+      }
+      let temporaryMasterPassword: string;
+      try {
+        temporaryMasterPassword = await ctx.vault.grantAccess(
+          auth.session.id,
+          id,
+          auth.user.username,
+        );
+      } catch (error) {
+        if (error instanceof VaultLockedError) {
+          throw conflict(
+            "Unlock your vault first: your copy of the vault key is sealed for the user",
+            "vault_locked",
+          );
+        }
+        throw error;
+      }
+      auditFor(
+        ctx,
+        request,
+      )({
+        action: existing === "none" ? "vault.access.grant" : "vault.access.reset",
+        result: "success",
+        target: `user:${id}`,
+      });
+      return { temporaryMasterPassword };
+    },
+  );
+
+  app.delete(`${API_ROUTES.users}/:id/vault-access`, admin, (request, reply) => {
+    const { id } = parse(IdParams, request.params);
+    const auth = authOf(request);
+    if (!auth.user.isSuperuser) {
+      throw forbidden("Only the superuser can remove someone's vault access", "superuser_required");
+    }
+    if (id === auth.user.id) {
+      throw conflict("You cannot remove your own vault access", "cannot_modify_self");
+    }
+    const target = ctx.auth.findUser(id);
+    if (target === undefined) throw notFound("No such user");
+    ctx.vault.revokeAccess(id);
+    auditFor(
+      ctx,
+      request,
+    )({ action: "vault.access.revoke", result: "success", target: `user:${id}` });
+    return reply.code(204).send();
   });
 
   done();

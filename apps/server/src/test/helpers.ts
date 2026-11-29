@@ -9,6 +9,7 @@ import { loadConfig } from "../config.js";
 import type { ServerConfig } from "../config.js";
 import type { Probe } from "../status/monitor.js";
 import type { KdfParams } from "../vault/crypto.js";
+import type { Db } from "../db/index.js";
 
 /** Small Argon2 costs so tests run fast; production defaults are much higher. */
 export const FAST_KDF: KdfParams = { memoryKib: 1024, iterations: 1, parallelism: 1 };
@@ -152,4 +153,39 @@ export async function login(
     clock.advance(30_000);
   }
   return client;
+}
+
+/** Insert a bare user row (for unit tests that need a users.id foreign key). */
+export function insertTestUser(
+  db: Db,
+  id: string,
+  role: "admin" | "operator" | "viewer" = "admin",
+  username = id,
+): void {
+  const now = new Date(0).toISOString();
+  db.$client
+    .prepare(
+      "INSERT INTO users (id, username, password_hash, role, created_at, updated_at) VALUES (?, ?, 'x', ?, ?, ?)",
+    )
+    .run(id, username, role, now, now);
+}
+
+/**
+ * Give `userId` vault access from the admin's (unlocked) session and unlock it for `user`,
+ * replacing the temporary master password with `masterPassword`.
+ */
+export async function giveVaultAccess(
+  admin: TestClient,
+  userId: string,
+  user: TestClient,
+  masterPassword = "Own master password 2026!",
+): Promise<void> {
+  const grant = await admin.post(`/api/v1/users/${userId}/vault-access`);
+  if (grant.statusCode !== 200) throw new Error(`grant failed: ${grant.body}`);
+  const { temporaryMasterPassword } = grant.json<{ temporaryMasterPassword: string }>();
+  const unlock = await user.post("/api/v1/vault/unlock", {
+    masterPassword: temporaryMasterPassword,
+    newMasterPassword: masterPassword,
+  });
+  if (unlock.statusCode !== 200) throw new Error(`unlock failed: ${unlock.body}`);
 }

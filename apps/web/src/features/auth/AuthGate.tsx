@@ -1,9 +1,12 @@
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AuthCard, Button, ErrorText } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
 import { isApiError } from "../../lib/errors";
 import { SessionContext } from "../../lib/session";
+import { readMfaResetToken } from "../../lib/mfaReset";
+import { ForcedPasswordChange, MfaResetConfirm } from "./AccountScreens";
 import { LoginForm } from "./LoginForm";
 import { MfaEnroll } from "./MfaEnroll";
 import { SetupWizard } from "./SetupWizard";
@@ -22,6 +25,7 @@ function Loading() {
 /** Chooses between first-run setup, sign-in, MFA enrolment and the app itself. */
 export function AuthGate({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
+  const [resetToken, setResetToken] = useState(readMfaResetToken);
   const setup = useQuery({
     queryKey: queryKeys.setupStatus,
     queryFn: ({ signal }) => apiClient.getSetupStatus(signal),
@@ -55,6 +59,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
     );
   }
   if (!setup.data.setupComplete) return <SetupWizard onDone={refresh} />;
+  if (resetToken !== null) {
+    return (
+      <MfaResetConfirm
+        token={resetToken}
+        onDone={() => {
+          setResetToken(null);
+          refresh();
+        }}
+      />
+    );
+  }
   if (me.isPending) return <Loading />;
   if (me.isError) {
     if (isApiError(me.error, 401)) return <LoginForm onSignedIn={refresh} />;
@@ -92,6 +107,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
           Sign out
         </Button>
       </AuthCard>
+    );
+  }
+  if (me.data.user.passwordChangeRequired === true) {
+    return (
+      <ForcedPasswordChange
+        username={me.data.user.username}
+        level={me.data.passwordPolicies?.login}
+        onDone={refresh}
+      />
     );
   }
   return <SessionContext.Provider value={me.data}>{children}</SessionContext.Provider>;

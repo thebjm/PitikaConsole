@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { KEY_BYTES, openString, sealString, sodiumReady } from "../vault/crypto.js";
@@ -51,5 +51,13 @@ export class AuthKey {
 
   open(context: string, blob: Uint8Array): string {
     return openString(this.key, blob, `server:${context}`);
+  }
+
+  /**
+   * Keyed hash (HMAC-SHA256, hex) for values that are only ever compared, such as recovery
+   * codes: a copied database alone cannot be used to test guesses offline.
+   */
+  hmac(context: string, value: string): string {
+    return createHmac("sha256", this.key).update(`hmac:${context}\0${value}`).digest("hex");
   }
 }

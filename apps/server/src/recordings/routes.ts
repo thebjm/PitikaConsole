@@ -25,6 +25,10 @@ export const recordingRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
     if (auth.user.role !== "admin" && row.userId !== auth.user.id) {
       throw notFound("No such recording");
     }
+    // Operators: only recordings of devices still allocated to them.
+    if (row.deviceId !== null && !ctx.access.canAccessDevice(auth.user, row.deviceId)) {
+      throw notFound("No such recording");
+    }
     return row;
   };
 
@@ -32,13 +36,18 @@ export const recordingRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
     const auth = authOf(request);
     const query = parse(RecordingListQuerySchema, request.query);
     const isAdmin = auth.user.role === "admin";
+    const items = ctx.recordings.list({
+      userId: isAdmin ? query.user : auth.user.id,
+      deviceId: query.device,
+      sessionId: query.session,
+      limit: query.limit,
+    });
     return {
-      items: ctx.recordings.list({
-        userId: isAdmin ? query.user : auth.user.id,
-        deviceId: query.device,
-        sessionId: query.session,
-        limit: query.limit,
-      }),
+      items: isAdmin
+        ? items
+        : items.filter(
+            (r) => r.deviceId === null || ctx.access.canAccessDevice(auth.user, r.deviceId),
+          ),
     };
   });
 

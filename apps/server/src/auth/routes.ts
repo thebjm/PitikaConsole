@@ -4,13 +4,15 @@ import {
   API_ROUTES,
   LoginRequestSchema,
   MfaCodeRequestSchema,
+  MfaEmailResetConfirmSchema,
+  MfaLoginRequestSchema,
   SetupRequestSchema,
-  checkPasswordStrength,
 } from "@pitikaconsole/shared";
 import type {
   LoginResponse,
   MeResponse,
   MfaEnrollResponse,
+  MfaOptions,
   SessionState,
   SetupStatus,
 } from "@pitikaconsole/shared";
@@ -24,7 +26,9 @@ import {
   setSessionCookie,
 } from "../context.js";
 import { HttpError, badRequest, conflict, forbidden, unauthorized } from "../lib/errors.js";
+import { sha256Hex } from "../lib/ids.js";
 import type { CodeOutcome } from "./service.js";
+import { EMAIL_TOKENS_PER_HOUR, EMAIL_TOKEN_TTL_MS } from "./recovery.js";
 
 export interface AuthRouteOptions {
   ctx: AppContext;
@@ -45,11 +49,16 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
     reply: FastifyReply,
     token: string,
     state: SessionState,
+    recoveryCodes?: string[],
   ): LoginResponse => {
     setSessionCookie(ctx, reply, token);
     const resolved = ctx.auth.resolveSession(token);
     if (resolved === null) throw new Error("session vanished right after creation");
-    return { state, csrfToken: resolved.session.csrfToken };
+    return {
+      state,
+      csrfToken: resolved.session.csrfToken,
+      ...(recoveryCodes === undefined ? {} : { recoveryCodes }),
+    };
   };
 
   const codeFailure = (outcome: Exclude<CodeOutcome, { ok: true }>): HttpError => {
@@ -72,13 +81,7 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
     if (isSetupComplete(ctx) || setupInProgress) {
       throw conflict("Setup has already been completed", "setup_complete");
     }
-    const masterProblems = checkPasswordStrength(body.masterPassword, body.username);
-    if (masterProblems.length > 0) {
-      throw badRequest(
-        `Master password: ${masterProblems.map((p) => p.message).join("; ")}`,
-        "weak_password",
-      );
-    }
+    ctx.auth.assertPolicy("master", body.masterPassword, body.username);
     if (body.masterPassword === body.password) {
       throw badRequest(
         "Use a different master password from the admin login password",
@@ -89,13 +92,22 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
 
     setupInProgress = true;
     try {
+      // With an e-mail the first admin is also the superuser (organisation head).
       const admin = await ctx.auth.createUser({
         username: body.username,
         password: body.password,
         role: "admin",
+        email: body.email ?? null,
+        isSuperuser: body.email !== undefined,
       });
+      // The first admin must enrol TOTP before doing anything else.
+      const token = ctx.auth.createSession(
+        admin.id,
+        "mfa_enrollment_required",
+        clientInfo(request),
+      );
       try {
-        await ctx.vault.initialize(body.masterPassword);
+        await ctx.vault.initialize(admin.id, sha256Hex(token), body.masterPassword);
       } catch (error) {
         ctx.auth.discardUser(admin.id);
         throw error;
@@ -106,13 +118,8 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
         userId: admin.id,
         username: admin.username,
         clientIp: request.ip,
+        ...(admin.isSuperuser ? { detail: { superuser: true } } : {}),
       });
-      // The first admin must enrol TOTP before doing anything else.
-      const token = ctx.auth.createSession(
-        admin.id,
-        "mfa_enrollment_required",
-        clientInfo(request),
-      );
       return respondWithSession(reply, token, "mfa_enrollment_required");
     } finally {
       setupInProgress = false;
@@ -176,14 +183,25 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
     { config: rateLimit, preHandler: requireSessionState(["mfa_pending"]) },
     (request, reply) => {
       const auth = authOf(request);
-      const { code } = parse(MfaCodeRequestSchema, request.body);
-      const outcome = ctx.auth.completeMfa(auth, code, clientInfo(request));
+      const body = parse(MfaLoginRequestSchema, request.body);
+      const viaRecovery = "recoveryCode" in body;
+      const reset = viaRecovery && body.resetAuthenticator === true;
+      const outcome = viaRecovery
+        ? ctx.auth.completeMfaWithRecoveryCode(auth, body.recoveryCode, reset, clientInfo(request))
+        : ctx.auth.completeMfa(auth, body.code, clientInfo(request));
+      const detail: Record<string, unknown> = { mfa: true };
+      if (viaRecovery) detail.recoveryCode = true;
+      if (reset) detail.authenticatorReset = true;
+      if (!outcome.ok) detail.reason = outcome.reason;
+      if (outcome.ok && viaRecovery) {
+        detail.recoveryCodesLeft = ctx.auth.recovery.remaining(auth.user.id);
+      }
       ctx.audit.record({
         action: "login",
         result: outcome.ok ? "success" : "failure",
         userId: auth.user.id,
         username: auth.user.username,
-        detail: outcome.ok ? { mfa: true } : { mfa: true, reason: outcome.reason },
+        detail,
         clientIp: request.ip,
       });
       if (!outcome.ok) {
@@ -197,6 +215,7 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
   app.post(API_ROUTES.logout, (request, reply) => {
     const auth = request.auth;
     if (auth !== null) {
+      ctx.vault.lockSession(auth.session.id, "signed_out");
       ctx.auth.deleteSession(auth.session.id);
       ctx.hub.closeWhere((client) => client.sessionId === auth.session.id);
       ctx.audit.record({
@@ -218,7 +237,116 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
       user: ctx.auth.toUser(auth.user),
       csrfToken: auth.session.csrfToken,
       mfaRequiredForAll: ctx.auth.policy.mfaRequiredForAll,
+      superuserExists: ctx.auth.findSuperuser() !== undefined,
+      passwordPolicies: ctx.auth.passwordPolicies(),
     };
+  });
+
+  // ───────────── Lost authenticator ─────────────
+
+  const emailResetAvailable = (email: string | null): boolean => email !== null && ctx.mail.ready();
+
+  app.get(
+    API_ROUTES.mfaOptions,
+    { preHandler: requireSessionState(["mfa_pending"]) },
+    (request): MfaOptions => {
+      const auth = authOf(request);
+      return {
+        recoveryCodesAvailable: ctx.auth.recovery.remaining(auth.user.id) > 0,
+        emailResetAvailable: emailResetAvailable(auth.user.email),
+      };
+    },
+  );
+
+  /**
+   * E-mail a one-time link that removes the authenticator. Only after the password step (an
+   * mfa_pending session), only to the address on the account, at most a few per hour. The link
+   * alone signs nobody in: after using it the person still needs their password, then sets up a
+   * new authenticator.
+   */
+  app.post(
+    API_ROUTES.mfaEmailReset,
+    { config: rateLimit, preHandler: requireSessionState(["mfa_pending"]) },
+    async (request, reply) => {
+      const auth = authOf(request);
+      const audit = (result: "success" | "failure" | "denied", detail: Record<string, unknown>) => {
+        ctx.audit.record({
+          action: "mfa.reset.email",
+          result,
+          userId: auth.user.id,
+          username: auth.user.username,
+          detail,
+          clientIp: request.ip,
+        });
+      };
+      const email = auth.user.email;
+      if (email === null || !emailResetAvailable(email)) {
+        throw conflict("E-mail reset is not available for this account", "email_reset_unavailable");
+      }
+      if (ctx.auth.recovery.recentEmailTokens(auth.user.id) >= EMAIL_TOKENS_PER_HOUR) {
+        audit("denied", { reason: "rate_limited" });
+        throw new HttpError(
+          429,
+          "rate_limited",
+          "Too many reset e-mails. Wait an hour, or use a recovery code.",
+        );
+      }
+      const token = ctx.auth.recovery.issueEmailToken(auth.user.id);
+      const base = ctx.mail.config().publicUrl.replace(/\/+$/, "");
+      const link = `${base}/?mfa-reset=${encodeURIComponent(token)}`;
+      const minutes = Math.round(EMAIL_TOKEN_TTL_MS / 60_000);
+      try {
+        await ctx.mail.send(
+          email,
+          "PitikaConsole: reset your authenticator",
+          [
+            `Someone (hopefully you) signed in to PitikaConsole as ${auth.user.username} and asked to reset the authenticator app.`,
+            "",
+            `Open this link within ${String(minutes)} minutes to remove the old authenticator:`,
+            link,
+            "",
+            "Then sign in with your password again and set up a new authenticator.",
+            "The link works once. If you did not ask for this, ignore this e-mail and tell your admin.",
+          ].join("\n"),
+        );
+      } catch (error) {
+        audit("failure", { reason: "send_failed" });
+        request.log.warn({ err: error }, "mfa reset e-mail failed");
+        throw new HttpError(
+          502,
+          "mail_failed",
+          "The reset e-mail could not be sent. Use a recovery code or ask an admin.",
+        );
+      }
+      audit("success", { sent: true });
+      return reply.code(204).send();
+    },
+  );
+
+  app.post(API_ROUTES.mfaEmailResetConfirm, { config: rateLimit }, (request, reply) => {
+    const { token } = parse(MfaEmailResetConfirmSchema, request.body);
+    const userId = ctx.auth.recovery.consumeEmailToken(token);
+    if (userId === null) {
+      ctx.audit.record({
+        action: "mfa.reset.email.confirm",
+        result: "failure",
+        clientIp: request.ip,
+      });
+      throw badRequest("This reset link is invalid, used or expired", "invalid_token");
+    }
+    const user = ctx.auth.findUser(userId);
+    ctx.auth.clearAuthenticator(userId);
+    ctx.auth.revokeUserSessions(userId);
+    ctx.vault.lockUser(userId, "signed_out");
+    ctx.hub.closeWhere((client) => client.userId === userId);
+    ctx.audit.record({
+      action: "mfa.reset.email.confirm",
+      result: "success",
+      userId,
+      username: user?.username ?? null,
+      clientIp: request.ip,
+    });
+    return reply.code(204).send();
   });
 
   app.post(
@@ -226,6 +354,13 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
     { preHandler: requireSessionState(["mfa_enrollment_required", "authenticated"]) },
     async (request): Promise<MfaEnrollResponse> => {
       const auth = authOf(request);
+      if (auth.session.state === "authenticated" && auth.user.totpSecret !== null) {
+        // Moving to a new phone needs the old factor (or a recovery code): /me/mfa/replace.
+        throw conflict(
+          "Confirm with your password and a current code to replace the authenticator",
+          "mfa_replace_required",
+        );
+      }
       const { secret, uri } = ctx.auth.beginEnrollment(auth.user);
       const svg = await QRCode.toString(uri, { type: "svg", errorCorrectionLevel: "M", margin: 2 });
       ctx.audit.record({
@@ -264,7 +399,7 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
       ctx.hub.closeWhere(
         (client) => client.userId === auth.user.id && client.sessionId !== auth.session.id,
       );
-      return respondWithSession(reply, outcome.token, outcome.state);
+      return respondWithSession(reply, outcome.token, outcome.state, outcome.recoveryCodes);
     },
   );
 

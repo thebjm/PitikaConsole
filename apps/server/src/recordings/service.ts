@@ -1,4 +1,5 @@
 import { mkdirSync, rmSync, statSync } from "node:fs";
+import { runInVaultBackground } from "../vault/scope.js";
 import { join } from "node:path";
 import { and, asc, count, desc, eq, inArray, isNull, lt, lte, ne, or } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
@@ -290,7 +291,8 @@ export class RecordingService {
       if (this.stopped) return;
       const row = this.nextDue();
       if (row === undefined) return;
-      await this.transferOne(row);
+      // Not tied to one person: may use any session's unlocked vault key (SFTP/SMB logins).
+      await runInVaultBackground(() => this.transferOne(row));
     }
   }
 

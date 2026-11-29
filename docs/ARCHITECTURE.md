@@ -285,6 +285,18 @@ whitelist of params). Not audited. Migration `0003_user_preferences.sql`.
 Migration `0004_phase6b_settings_recordings.sql`. Files live in `PITIKA_RECORDING_DIR` (SSH) or
 the remote engine shared folder (`PITIKA_RECORDING_LOCAL_DIR`).
 
+### Users, vault access and allocation (users-vault-access)
+
+- `users`: + `email`, `is_superuser` (at most one), `password_change_required`.
+- `vault_meta`: + `version`, `legacy_open` (old shared password still accepted for admins).
+- `vault_user_keys`: user id → salt, KDF params, wrapped data key, `must_change`.
+- `mfa_recovery_codes`: user id, HMAC of code, used at.
+- `email_tokens`: SHA-256 of token, user id, purpose, expires/used at.
+- `user_groups` (+ built-in Everyone), `user_group_members`.
+- `access_grants`: principal (user | group) → target (device | device_group | all).
+
+Migration `0007_users_vault_access` adds these and the Everyone → All devices grant.
+
 ## 6. API outline (`/api/v1`)
 
 All bodies are JSON validated by zod schemas in `packages/shared`. "Role" is the minimum role.
@@ -357,9 +369,12 @@ See [SECURITY.md](SECURITY.md) for the rules and their status. In short:
   everyone when bound beyond loopback), server-side sessions in HTTP-only `SameSite=Strict`
   cookies (`__Host-` + `Secure` behind HTTPS), per-session CSRF token header plus Origin check,
   rate-limited login with account lockout, RBAC on every route, audit of every change.
-- **Secrets (Phase 1, built):** vault key derived with Argon2id from the master password, held
-  only in memory, locked at start, zeroed on lock and after 15 min idle, never logged, never
-  sent to the browser.
+- **Secrets:** one random vault data key wrapped per user with an Argon2id KEK from each
+  user's own master password (`vault_user_keys`); unlocked per browser session, held only in
+  memory, locked at start, zeroed on lock, sign-out and idle timeout, never logged, never sent to
+  the browser (docs/USERS_AND_ACCESS.md).
+- **Allocation:** operators and viewers see only devices granted to them or their user groups
+  (`access_grants`, `user_groups`); admins and the superuser see all.
 - **Tunnels (Phase 2, built for SSH):** authenticated, short-lived, single-use tokens;
   connection parameters and secrets resolved server-side; SSH host keys verified (TOFU, hard
   stop on mismatch); viewers cannot open sessions.

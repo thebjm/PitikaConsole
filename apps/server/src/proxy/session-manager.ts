@@ -1,4 +1,5 @@
 import { Agent as HttpAgent } from "node:http";
+import { runInVaultSession } from "../vault/scope.js";
 import { Agent as HttpsAgent } from "node:https";
 import { ConnectionOptionsSchemas, PROXY_PREFIX, resolveWebTarget } from "@pitikaconsole/shared";
 import type { Connection, TunnelSession, WebSessionInfo } from "@pitikaconsole/shared";
@@ -152,11 +153,11 @@ export class WebSessionManager {
           "config_invalid",
         );
       }
-      if (this.options.isVaultLocked()) {
+      if (runInVaultSession(actor.authSessionId, () => this.options.isVaultLocked())) {
         throw new HttpError(
           423,
           "vault_locked",
-          "The vault is locked. An admin must unlock it before web tabs can use saved credentials.",
+          "The vault is locked. Unlock it with your own master password before web tabs can use saved credentials.",
         );
       }
     }
@@ -264,13 +265,12 @@ export class WebSessionManager {
   basicAuth(record: WebSessionRecord): string | null {
     if (record.credentialId === null) return null;
     const credential = this.options.inventory.getCredential(record.credentialId);
-    const { secret } = this.options.readSecret(record.credentialId);
+    const credentialId = record.credentialId;
+    const { secret } = runInVaultSession(record.actor.authSessionId, () =>
+      this.options.readSecret(credentialId),
+    );
     const pair = `${credential.username ?? ""}:${secret}`;
     return `Basic ${Buffer.from(pair, "utf8").toString("base64")}`;
-  }
-
-  get vaultLocked(): boolean {
-    return this.options.isVaultLocked();
   }
 
   has(id: string): boolean {
@@ -296,9 +296,17 @@ export class WebSessionManager {
     return info;
   }
 
-  closeWhere(predicate: (client: { sessionId: string; userId: string }) => boolean): void {
+  closeWhere(
+    predicate: (client: { sessionId: string; userId: string; deviceId?: string }) => boolean,
+  ): void {
     for (const record of [...this.sessions.values()]) {
-      if (predicate({ sessionId: record.actor.authSessionId, userId: record.actor.userId })) {
+      if (
+        predicate({
+          sessionId: record.actor.authSessionId,
+          userId: record.actor.userId,
+          deviceId: record.info.deviceId,
+        })
+      ) {
         this.end(record, "signed out");
       }
     }

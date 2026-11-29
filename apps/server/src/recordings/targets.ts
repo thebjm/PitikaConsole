@@ -31,7 +31,7 @@ export interface StorageDeps {
 }
 
 const VAULT_LOCKED =
-  "The vault is locked, so the storage login can't be read. An admin must unlock it.";
+  "The vault is locked, so the storage login can't be read. It is used as soon as an admin unlocks their vault.";
 
 function connectionLabel(deps: StorageDeps, connectionId: string): string {
   try {

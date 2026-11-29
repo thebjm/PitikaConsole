@@ -42,7 +42,10 @@ export function WelcomePanel() {
         <li>Add groups and devices from the sidebar (+ Group, + Device).</li>
         <li>User menu → Devices lists every device in one table to search, filter and manage.</li>
         <li>Save logins under Credentials in the user menu, then pick them on a connection.</li>
-        <li>After a server restart, an admin unlocks the vault from the yellow banner.</li>
+        <li>
+          Each person unlocks the vault with their own master password from the yellow banner (again
+          after sign-out, auto-lock or a server restart).
+        </li>
         <li>
           Click a device in the sidebar to pick one of its connections (SSH opens a terminal). The
           pencil, or Edit device in that menu, opens the device settings. The first SSH connection

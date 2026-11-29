@@ -2,6 +2,7 @@
 // (systemd / PowerShell) or Docker Engine API calls, audits actions, and streams live logs over
 // single-use WebSocket tickets. Secrets are decrypted here and never leave the server.
 import type { Duplex } from "node:stream";
+import { runInVaultSession } from "../vault/scope.js";
 import { StringDecoder } from "node:string_decoder";
 import type { ClientChannel } from "ssh2";
 import type { WebSocket } from "ws";
@@ -419,7 +420,10 @@ export class ServiceManager {
       throw error;
     }
     if (this.options.isVaultLocked())
-      throw new ServiceError("vault_locked", "The vault is locked. An admin must unlock it first.");
+      throw new ServiceError(
+        "vault_locked",
+        "The vault is locked. Unlock it with your own master password first.",
+      );
     let plan;
     try {
       plan = attachSecrets(this.options.inventory, planRef, this.options.readSecret);
@@ -427,7 +431,7 @@ export class ServiceManager {
       if (error instanceof VaultLockedError) {
         throw new ServiceError(
           "vault_locked",
-          "The vault is locked. An admin must unlock it first.",
+          "The vault is locked. Unlock it with your own master password first.",
         );
       }
       throw error;
@@ -554,7 +558,10 @@ export class ServiceManager {
     }
     if (secretType !== "password") return null;
     if (this.options.isVaultLocked())
-      throw new ServiceError("vault_locked", "The vault is locked. An admin must unlock it first.");
+      throw new ServiceError(
+        "vault_locked",
+        "The vault is locked. Unlock it with your own master password first.",
+      );
     let secret: string;
     try {
       secret = this.options.readSecret(connection.credentialId).secret;
@@ -562,7 +569,7 @@ export class ServiceManager {
       if (error instanceof VaultLockedError) {
         throw new ServiceError(
           "vault_locked",
-          "The vault is locked. An admin must unlock it first.",
+          "The vault is locked. Unlock it with your own master password first.",
         );
       }
       throw error;
@@ -585,7 +592,7 @@ export class ServiceManager {
         if (this.options.isVaultLocked())
           throw new ServiceError(
             "vault_locked",
-            "The vault is locked. An admin must unlock it first.",
+            "The vault is locked. Unlock it with your own master password first.",
           );
         let secret: string;
         try {
@@ -594,7 +601,7 @@ export class ServiceManager {
           if (error instanceof VaultLockedError)
             throw new ServiceError(
               "vault_locked",
-              "The vault is locked. An admin must unlock it first.",
+              "The vault is locked. Unlock it with your own master password first.",
             );
           throw new ServiceError(
             "config_invalid",
@@ -905,7 +912,10 @@ export class ServiceManager {
       this.options.isVaultLocked() &&
       (source.kind !== "docker" || source.mode === "ssh" || source.connection.credentialId !== null)
     ) {
-      throw new ServiceError("vault_locked", "The vault is locked. An admin must unlock it first.");
+      throw new ServiceError(
+        "vault_locked",
+        "The vault is locked. Unlock it with your own master password first.",
+      );
     }
     const open = [...this.streams].filter(
       (s) => !s.closed && s.actor.userId === actor.userId,
@@ -960,15 +970,17 @@ export class ServiceManager {
     });
     // Client messages are not needed (follow/pause/filter happen in the browser); ignore them.
     socket.on("message", () => undefined);
-    void this.runLogs(request, stream).catch((error: unknown) => {
-      const mapped = this.fromConnectError(error);
-      const failure =
-        mapped instanceof ServiceError
-          ? mapped
-          : new ServiceError("internal_error", "The log stream failed.");
-      this.send(stream, { type: "error", code: failure.serviceCode, message: failure.message });
-      this.endStream(stream, "error");
-    });
+    void runInVaultSession(request.actor.authSessionId, () => this.runLogs(request, stream)).catch(
+      (error: unknown) => {
+        const mapped = this.fromConnectError(error);
+        const failure =
+          mapped instanceof ServiceError
+            ? mapped
+            : new ServiceError("internal_error", "The log stream failed.");
+        this.send(stream, { type: "error", code: failure.serviceCode, message: failure.message });
+        this.endStream(stream, "error");
+      },
+    );
   }
 
   private send(stream: LogStream, message: ServiceLogServerMessage): void {

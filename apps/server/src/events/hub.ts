@@ -16,19 +16,22 @@ interface HubClient {
 }
 
 /** Fan-out of server events to every authenticated control-channel socket. */
+/** A control socket or tunnel; tunnels also carry the device they are connected to. */
+export interface ClientRef {
+  sessionId: string;
+  userId: string;
+  deviceId?: string;
+}
+
 export class EventHub {
   private readonly clients = new Set<HubClient>();
-  private readonly linked: ((
-    predicate: (client: { sessionId: string; userId: string }) => boolean,
-  ) => void)[] = [];
+  private readonly linked: ((predicate: (client: ClientRef) => boolean) => void)[] = [];
 
   /**
    * Other long-lived sockets (SSH tunnels) that must close together with the control channel
    * when a session ends or a user changes. closeWhere forwards its predicate to each of them.
    */
-  link(
-    closer: (predicate: (client: { sessionId: string; userId: string }) => boolean) => void,
-  ): void {
+  link(closer: (predicate: (client: ClientRef) => boolean) => void): void {
     this.linked.push(closer);
   }
 
@@ -51,8 +54,31 @@ export class EventHub {
     }
   }
 
+  /** Send to the control sockets of one browser session only (its vault state). */
+  sendToSession(sessionId: string, message: WsServerMessage): void {
+    const text = JSON.stringify(message);
+    for (const client of this.clients) {
+      if (client.sessionId === sessionId && client.socket.readyState === client.socket.OPEN) {
+        client.socket.send(text);
+      }
+    }
+  }
+
+  /** Send to every client the filter accepts (device status: only allocated devices). */
+  broadcastWhere(
+    message: WsServerMessage,
+    accept: (client: { sessionId: string; userId: string }) => boolean,
+  ): void {
+    const text = JSON.stringify(message);
+    for (const client of this.clients) {
+      if (client.socket.readyState === client.socket.OPEN && accept(client)) {
+        client.socket.send(text);
+      }
+    }
+  }
+
   /** Close sockets belonging to a session (logout) or a user (disabled, role change). */
-  closeWhere(predicate: (client: { sessionId: string; userId: string }) => boolean): void {
+  closeWhere(predicate: (client: ClientRef) => boolean): void {
     for (const client of [...this.clients]) {
       if (predicate(client)) {
         this.clients.delete(client);
