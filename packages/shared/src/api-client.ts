@@ -136,6 +136,20 @@ import { UserPreferencesSchema } from "./preferences.js";
 import type { UpdatePreferencesRequest, UserPreferences } from "./preferences.js";
 import { ScanListSchema, ScanSchema } from "./discovery.js";
 import type { Scan, ScanSummary, StartScanRequest } from "./discovery.js";
+import {
+  VulnEngineStatusSchema,
+  VulnScanDetailSchema,
+  VulnScanListSchema,
+  VulnScanSchema,
+} from "./vulnscan.js";
+import type {
+  StartVulnScanRequest,
+  UpdateVulnSettingsRequest,
+  VulnEngineStatus,
+  VulnExportFormat,
+  VulnScan,
+  VulnScanDetail,
+} from "./vulnscan.js";
 import { ImportCommitResponseSchema, ImportPreviewResponseSchema } from "./importing.js";
 import type {
   ImportCommitRequest,
@@ -317,6 +331,21 @@ export interface ApiClient {
   listScans(signal?: AbortSignal): Promise<ScanSummary[]>;
   getScan(id: string, signal?: AbortSignal): Promise<Scan>;
   cancelScan(id: string): Promise<Scan>;
+
+  /** Vulnerability scans (Nuclei): engine status, admin settings and checks, scans. */
+  getVulnStatus(signal?: AbortSignal): Promise<VulnEngineStatus>;
+  updateVulnSettings(body: UpdateVulnSettingsRequest): Promise<VulnEngineStatus>;
+  updateVulnTemplates(): Promise<VulnEngineStatus>;
+  /** Offline update: a nuclei-templates .tar.gz. */
+  uploadVulnTemplates(body: Blob, fileName: string): Promise<VulnEngineStatus>;
+  revertVulnTemplates(): Promise<VulnEngineStatus>;
+  startVulnScan(body: StartVulnScanRequest): Promise<VulnScan>;
+  listVulnScans(signal?: AbortSignal): Promise<VulnScan[]>;
+  getVulnScan(id: string, signal?: AbortSignal): Promise<VulnScanDetail>;
+  cancelVulnScan(id: string): Promise<VulnScan>;
+  deleteVulnScan(id: string): Promise<void>;
+  /** URL for a browser download of the report. */
+  vulnScanExportUrl(id: string, format: VulnExportFormat): string;
 
   importPreview(body: ImportPreviewRequest): Promise<ImportPreviewResponse>;
   importCommit(body: ImportCommitRequest): Promise<ImportCommitResponse>;
@@ -678,6 +707,54 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       (await get(API_ROUTES.discoveryScans, ScanListSchema, signal)).items,
     getScan: (id, signal) => get(`${API_ROUTES.discoveryScans}/${enc(id)}`, ScanSchema, signal),
     cancelScan: (id) => send("POST", `${API_ROUTES.discoveryScans}/${enc(id)}/cancel`, ScanSchema),
+
+    getVulnStatus: (signal) =>
+      get(`${API_ROUTES.vulnScan}/status`, VulnEngineStatusSchema, signal),
+    updateVulnSettings: (body) =>
+      send("PUT", `${API_ROUTES.vulnScan}/settings`, VulnEngineStatusSchema, body),
+    updateVulnTemplates: () =>
+      send("POST", `${API_ROUTES.vulnScan}/templates/update`, VulnEngineStatusSchema),
+    uploadVulnTemplates: async (body, fileName) => {
+      const headers: Record<string, string> = {
+        accept: "application/json",
+        "content-type": "application/octet-stream",
+      };
+      if (csrfToken !== null) headers[CSRF_HEADER] = csrfToken;
+      const response = await doFetch(
+        `${baseUrl}${API_ROUTES.vulnScan}/templates/upload${toQueryString({ name: fileName })}`,
+        {
+          method: "POST",
+          headers,
+          body,
+          credentials: baseUrl === "" ? "same-origin" : "include",
+        },
+      );
+      const data: unknown = await response.json().catch(() => undefined);
+      if (!response.ok) {
+        const parsed = ApiErrorBodySchema.safeParse(data);
+        if (parsed.success) {
+          throw new ApiError(response.status, parsed.data.error.code, parsed.data.error.message);
+        }
+        throw new ApiError(response.status, "http_error", `Upload failed with ${response.status}`);
+      }
+      const parsed = VulnEngineStatusSchema.safeParse(data);
+      if (!parsed.success) {
+        throw new ApiError(response.status, "invalid_response", "Server returned an unexpected body");
+      }
+      return parsed.data;
+    },
+    revertVulnTemplates: () =>
+      request("DELETE", `${API_ROUTES.vulnScan}/templates`, VulnEngineStatusSchema),
+    startVulnScan: (body) => send("POST", `${API_ROUTES.vulnScan}/scans`, VulnScanSchema, body),
+    listVulnScans: async (signal) =>
+      (await get(`${API_ROUTES.vulnScan}/scans`, VulnScanListSchema, signal)).items,
+    getVulnScan: (id, signal) =>
+      get(`${API_ROUTES.vulnScan}/scans/${enc(id)}`, VulnScanDetailSchema, signal),
+    cancelVulnScan: (id) =>
+      send("POST", `${API_ROUTES.vulnScan}/scans/${enc(id)}/cancel`, VulnScanSchema),
+    deleteVulnScan: (id) => remove(`${API_ROUTES.vulnScan}/scans/${enc(id)}`),
+    vulnScanExportUrl: (id, format) =>
+      `${baseUrl}${API_ROUTES.vulnScan}/scans/${enc(id)}/export${toQueryString({ format })}`,
 
     importPreview: (body) =>
       send("POST", API_ROUTES.importPreview, ImportPreviewResponseSchema, body),

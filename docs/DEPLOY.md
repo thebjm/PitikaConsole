@@ -116,6 +116,9 @@ After the move, check these on the Recordings page and in your devices:
   the host's LAN IP (`192.168.77.129`) or to `host.docker.internal`. RDP/VNC targets already use LAN IPs.
 - **Discovery scans** now run from the container's network; LAN ranges are reached through Docker's
   NAT exactly like other outbound connections.
+- **Vulnerability scans** (user menu → Vulnerability scan) work out of the box: the Nuclei engine
+  and a pinned set of checks are inside the image, and nothing is downloaded at runtime. Updated
+  checks are kept in the `pitika-data` volume (`/data/vulnscan`). See [VULN_SCAN.md](VULN_SCAN.md).
 
 ## 4. Open it
 
@@ -255,3 +258,7 @@ The Compose file, Dockerfile, supervisor, health check and scripts were checked 
 structure, deploy tests, `node --check`, `bash -n`). The server's built-in HTTPS was started and
 checked locally (health over HTTPS, redirect, certificate names). The image itself has **not yet
 been built or run on a real Docker host**; the first run on nmsserver is the real test.
+
+The Nuclei stage of the Dockerfile was checked by running its download/verify/copy script outside
+Docker with the real 3.11.1 engine and 10.5.3 templates archives (checksums matched, the expected
+folders were copied); the image build itself still hasn't run.

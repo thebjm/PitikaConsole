@@ -37,6 +37,7 @@ export const API_ROUTES = {
   preferences: `${API_PREFIX}/me/preferences`,
   settings: `${API_PREFIX}/settings`,
   discoveryScans: `${API_PREFIX}/discovery/scans`,
+  vulnScan: `${API_PREFIX}/vulnscan`,
   importPreview: `${API_PREFIX}/import/preview`,
   importCommit: `${API_PREFIX}/import/commit`,
   recordings: `${API_PREFIX}/recordings`,

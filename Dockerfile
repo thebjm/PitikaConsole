@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # PitikaConsole all-in-one image: web app + API server + remote engine (RDP/VNC/Telnet) + built-in
-# HTTPS, in one container.
+# HTTPS + vulnerability scanning (Nuclei), in one container.
 #
 #   docker build -t <dockerhub-user>/pitikaconsole:0.1.0 .
 #   docker run -d --name pitikaconsole -p 8443:8443 -v pitika-data:/data \
@@ -25,6 +25,20 @@
 
 ARG NODE_IMAGE=node:22.22.2-alpine
 ARG ENGINE_IMAGE=guacamole/guacd:1.6.0
+
+# Vulnerability scans: the official Nuclei release binary (MIT, ProjectDiscovery) and a pinned
+# nuclei-templates release (MIT), both checked against pinned SHA-256 sums (the build stops on a
+# mismatch) and baked into the image, so nothing is downloaded at runtime. To move to a newer
+# version, change the version and the sums together; see docs/VULN_SCAN.md.
+# Engine sums: https://github.com/projectdiscovery/nuclei/releases/download/v<version>/nuclei_<version>_checksums.txt
+ARG NUCLEI_VERSION=3.11.1
+ARG NUCLEI_SHA256_AMD64=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
+ARG NUCLEI_SHA256_ARM64=8044e3d9768ba0a744b2872c1a87e813006f013da97ca9f50f7661a4203bec07
+# Templates: GitHub's source archive of the release tag (no official sum is published for it;
+# this one was computed from the download, and the engine additionally only runs templates that
+# carry ProjectDiscovery's signature).
+ARG NUCLEI_TEMPLATES_VERSION=10.5.3
+ARG NUCLEI_TEMPLATES_SHA256=6a4b0670b52c5186391ed41bbe26de5f14a682aa7dc37aa9bec6e896accf2be5
 
 # ─────────────────────────────── 1. build the app ───────────────────────────────
 FROM ${NODE_IMAGE} AS build
@@ -72,7 +86,43 @@ RUN set -eu; \
     echo "$out"; \
     if echo "$out" | grep -q 'not found'; then echo 'engine libraries incomplete' >&2; exit 1; fi
 
-# ─────────────────────────────── 3. runtime ───────────────────────────────
+# ─────────────── 3. vulnerability-scan engine and checks (Nuclei) ───────────────
+FROM ${NODE_IMAGE} AS nuclei
+ARG TARGETARCH
+ARG NUCLEI_VERSION
+ARG NUCLEI_SHA256_AMD64
+ARG NUCLEI_SHA256_ARM64
+ARG NUCLEI_TEMPLATES_VERSION
+ARG NUCLEI_TEMPLATES_SHA256
+RUN apk add --no-cache curl unzip
+RUN set -eu; \
+    arch="${TARGETARCH:-}"; \
+    if [ -z "$arch" ]; then case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) arch="$(uname -m)" ;; esac; fi; \
+    case "$arch" in \
+      amd64) sum="$NUCLEI_SHA256_AMD64" ;; \
+      arm64) sum="$NUCLEI_SHA256_ARM64" ;; \
+      *) echo "no pinned Nuclei checksum for architecture $arch" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /opt/nuclei/bin /opt/nuclei/templates /tmp/n; cd /tmp/n; \
+    curl -fsSL --retry 3 -o nuclei.zip "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_${arch}.zip"; \
+    echo "${sum}  nuclei.zip" | sha256sum -c -; \
+    unzip -q nuclei.zip nuclei LICENSE.md; \
+    install -m 0755 nuclei /opt/nuclei/bin/nuclei; \
+    cp LICENSE.md /opt/nuclei/LICENSE-nuclei.md; \
+    curl -fsSL --retry 3 -o templates.tar.gz "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/v${NUCLEI_TEMPLATES_VERSION}.tar.gz"; \
+    echo "${NUCLEI_TEMPLATES_SHA256}  templates.tar.gz" | sha256sum -c -; \
+    tar -xzf templates.tar.gz; \
+    src="nuclei-templates-${NUCLEI_TEMPLATES_VERSION}"; \
+    for d in http network ssl javascript websocket helpers profiles; do \
+      if [ -d "$src/$d" ]; then cp -a "$src/$d" /opt/nuclei/templates/; fi; \
+    done; \
+    cp "$src/LICENSE.md" /opt/nuclei/LICENSE-nuclei-templates.md; \
+    printf '{"version":"%s","source":"bundled","installedAt":null}\n' "$NUCLEI_TEMPLATES_VERSION" \
+      > /opt/nuclei/templates/.pitika-templates.json; \
+    /opt/nuclei/bin/nuclei -version -disable-update-check 2>&1 | grep -q "Engine Version: v${NUCLEI_VERSION}"; \
+    rm -rf /tmp/n
+
+# ─────────────────────────────── 4. runtime ───────────────────────────────
 FROM ${NODE_IMAGE} AS runtime
 ARG VERSION=0.1.0
 LABEL org.opencontainers.image.title="PitikaConsole" \
@@ -108,6 +158,11 @@ COPY --chown=root:root deploy/image/supervisor.mjs deploy/image/healthcheck.mjs 
 COPY THIRD_PARTY_NOTICES.md /licenses/THIRD_PARTY_NOTICES.md
 COPY packages/remote-client/LICENSE /licenses/remote-client/LICENSE
 COPY packages/remote-client/NOTICE /licenses/remote-client/NOTICE
+# Vulnerability scans: engine + bundled checks (read-only; updates go to /data/vulnscan).
+COPY --from=nuclei --chown=root:root /opt/nuclei/bin/nuclei /opt/nuclei/bin/nuclei
+COPY --from=nuclei --chown=root:root /opt/nuclei/templates /opt/nuclei/templates
+COPY --from=nuclei /opt/nuclei/LICENSE-nuclei.md /licenses/nuclei/LICENSE.md
+COPY --from=nuclei /opt/nuclei/LICENSE-nuclei-templates.md /licenses/nuclei-templates/LICENSE.md
 
 # The native SQLite module must load on this exact image (fails the build otherwise).
 RUN cd /app && node -e "new (require('better-sqlite3'))(':memory:').prepare('select 1').get()" \
@@ -131,7 +186,9 @@ ENV NODE_ENV=production \
     PITIKA_ENGINE_DRIVE_ROOT=/tmp \
     PITIKA_ENGINE_RECORDING_DIR=/data/remote-recordings \
     PITIKA_RECORDING_LOCAL_DIR=/data/remote-recordings \
-    PITIKA_ENGINE_LOG_LEVEL=info
+    PITIKA_ENGINE_LOG_LEVEL=info \
+    PITIKA_NUCLEI_PATH=/opt/nuclei/bin/nuclei \
+    PITIKA_NUCLEI_TEMPLATES_DIR=/opt/nuclei/templates
 
 USER node
 VOLUME ["/data"]

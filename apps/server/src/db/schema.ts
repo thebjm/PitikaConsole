@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { blob, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { blob, index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { RecordingStorage } from "@pitikaconsole/shared";
 
 /**
@@ -426,3 +426,72 @@ export const branding = sqliteTable("branding", {
 });
 
 export type BrandingRow = typeof branding.$inferSelect;
+
+/**
+ * Vulnerability scans (Nuclei). One row per scan; options and targets as JSON. No foreign key to
+ * users on purpose (like audit rows): a scan report outlives a disabled account.
+ */
+export const vulnScans = sqliteTable(
+  "vuln_scans",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    username: text("username").notNull(),
+    profile: text("profile").notNull(),
+    /** { severities, tags, excludeTags, includeIntrusive, rateLimit, concurrency, ... } */
+    options: text("options", { mode: "json" }).notNull(),
+    /** VulnScanTarget[] */
+    targets: text("targets", { mode: "json" }).notNull(),
+    state: text("state").notNull(),
+    percent: integer("percent").notNull().default(0),
+    requests: integer("requests").notNull().default(0),
+    totalRequests: integer("total_requests").notNull().default(0),
+    /** VulnSeverityCounts */
+    counts: text("counts", { mode: "json" }).notNull(),
+    engineVersion: text("engine_version"),
+    templatesVersion: text("templates_version"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at"),
+    error: text("error"),
+  },
+  (table) => [
+    index("vuln_scans_user_idx").on(table.userId),
+    index("vuln_scans_started_idx").on(table.startedAt),
+  ],
+);
+
+export type VulnScanRow = typeof vulnScans.$inferSelect;
+
+/** Findings of a scan. Raw requests/responses are never stored (the engine runs with -omit-raw). */
+export const vulnFindings = sqliteTable(
+  "vuln_findings",
+  {
+    id: text("id").primaryKey(),
+    scanId: text("scan_id")
+      .notNull()
+      .references(() => vulnScans.id, { onDelete: "cascade" }),
+    severity: text("severity").notNull(),
+    templateId: text("template_id").notNull(),
+    name: text("name").notNull(),
+    type: text("type").notNull(),
+    host: text("host").notNull(),
+    port: integer("port"),
+    matchedAt: text("matched_at").notNull(),
+    matcherName: text("matcher_name"),
+    cveIds: text("cve_ids", { mode: "json" }).notNull(),
+    cweIds: text("cwe_ids", { mode: "json" }).notNull(),
+    cvssScore: real("cvss_score"),
+    description: text("description"),
+    remediation: text("remediation"),
+    references: text("references", { mode: "json" }).notNull(),
+    tags: text("tags", { mode: "json" }).notNull(),
+    extracted: text("extracted", { mode: "json" }).notNull(),
+    foundAt: text("found_at").notNull(),
+  },
+  (table) => [
+    index("vuln_findings_scan_idx").on(table.scanId),
+    index("vuln_findings_severity_idx").on(table.scanId, table.severity),
+  ],
+);
+
+export type VulnFindingRow = typeof vulnFindings.$inferSelect;

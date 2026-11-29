@@ -21,6 +21,7 @@ export type PanelKind =
   | "directory"
   | "certificate"
   | "discovery"
+  | "vulnscan"
   | "import"
   | "recordings"
   | "recording";

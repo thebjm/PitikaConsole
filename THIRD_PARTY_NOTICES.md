@@ -5,7 +5,8 @@ part stays under its own licence; none of it is claimed as PitikaConsole's own w
 headers inside these components are kept unchanged.
 
 In the Docker image this file is at `/licenses/THIRD_PARTY_NOTICES.md`; the vendored browser
-client's `LICENSE` and `NOTICE` are at `/licenses/remote-client/`.
+client's `LICENSE` and `NOTICE` are at `/licenses/remote-client/`, and the Nuclei and
+nuclei-templates licences are at `/licenses/nuclei/` and `/licenses/nuclei-templates/`.
 
 The licence of PitikaConsole's own code is set by its owner; see the "Licence" section of
 `README.md`.
@@ -100,7 +101,49 @@ The Alpine Linux packages in the image (including BusyBox and the Samba client b
 are unmodified Alpine packages; their sources are published by Alpine Linux at
 https://gitlab.alpinelinux.org/alpine/aports and https://dl-cdn.alpinelinux.org/alpine/.
 
-## 4. Runtime image packages
+## 4. Vulnerability-scan engine (Nuclei 3.11.1) and checks (nuclei-templates 10.5.3) — MIT
+
+The vulnerability scan feature runs the unmodified **Nuclei** engine, the official release
+binary `nuclei_3.11.1_linux_<arch>.zip` from ProjectDiscovery's GitHub releases (checked against
+the published SHA-256 sums when the image is built), with the community checks of the
+**nuclei-templates** release `v10.5.3` (only the `http`, `network`, `ssl`, `javascript`,
+`websocket`, `helpers` and `profiles` folders are copied). Neither is modified. Admins can
+replace the checks with a newer nuclei-templates release (downloaded on request or uploaded);
+that release stays under the same licence.
+
+- Nuclei — https://github.com/projectdiscovery/nuclei (tag `v3.11.1`); licence: MIT, full text
+  below and in `/licenses/nuclei/LICENSE.md` in the image. The binary is a statically linked Go
+  program that includes Go modules under their own licences; the list is in the upstream
+  repository's `go.mod` at that tag.
+- nuclei-templates — https://github.com/projectdiscovery/nuclei-templates (tag `v10.5.3`);
+  licence: MIT (same text, same copyright holder), in `/licenses/nuclei-templates/LICENSE.md`.
+  Individual templates name their authors in their own `author:` field.
+
+```
+MIT License
+
+Copyright (c) 2025 ProjectDiscovery, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 5. Runtime image packages
 
 | Component                                             | Licence                                                                                | Source                                       |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------- |
@@ -110,7 +153,7 @@ https://gitlab.alpinelinux.org/alpine/aports and https://dl-cdn.alpinelinux.org/
 | Samba client (`smbclient`), for SMB recording storage | GPL-3.0-or-later                                                                       | https://www.samba.org/                       |
 | ca-certificates                                       | MPL-2.0                                                                                | Alpine aports                                |
 
-## 5. npm packages
+## 6. npm packages
 
 The server and web app use npm packages listed in `pnpm-lock.yaml`, each under its own licence
 (for example MIT, ISC, Apache-2.0, BSD). Notable runtime ones: Fastify, ws, zod, ssh2,

@@ -64,6 +64,13 @@
       "when": 1795971584347,
       "tag": "0008_org_branding",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1795974620268,
+      "tag": "0009_vuln_scans",
+      "breakpoints": true
     }
   ]
 }

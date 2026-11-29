@@ -25,6 +25,7 @@ import { SftpPanel } from "../ssh/SftpPanel";
 import { TerminalPanel } from "../ssh/TerminalPanel";
 import { WebPanel } from "../web/WebPanel";
 import { DiscoveryPanel } from "../discovery/DiscoveryPanel";
+import { VulnScanPanel } from "../vulnscan/VulnScanPanel";
 import { ImportPanel } from "../import/ImportPanel";
 import { RecordingPanel } from "../recordings/RecordingPanel";
 import { RecordingsPanel } from "../recordings/RecordingsPanel";
@@ -55,6 +56,7 @@ const components: Record<
   certificate: CertificatePanel,
   services: ServicesPanel,
   discovery: DiscoveryPanel,
+  vulnscan: VulnScanPanel,
   import: ImportPanel,
   recordings: RecordingsPanel,
   recording: RecordingPanel,
