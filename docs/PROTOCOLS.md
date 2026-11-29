@@ -12,9 +12,9 @@ SFTP (Phase 2), RDP/VNC/Telnet (Phase 3) and web UIs (Phase 4).
 | VNC              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `vnc`                                                   | guacd           | **3** |
 | Telnet           | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `telnet`                                                | guacd           | **3** |
 | Web UI           | `<iframe>` with address bar, back/forward, reload | `/proxy/<connectionId>/…` reverse proxy                                                | server          | **4** |
-| systemd          | Services panel                                    | `systemctl` / `journalctl -f` over SSH                                                 | server (`ssh2`) | 5     |
-| Windows services | Services panel                                    | PowerShell over SSH (preferred); WinRM helper if needed                                | server          | 5     |
-| Docker           | Services panel                                    | Docker Engine API over an SSH tunnel or TCP+TLS                                        | server          | 5     |
+| systemd          | Services panel                                    | `systemctl` / `journalctl -f` over SSH (optional `sudo -n`)                            | server (`ssh2`) | **5** |
+| Windows services | Services panel                                    | PowerShell over OpenSSH (`-EncodedCommand`); WinRM deferred                            | server (`ssh2`) | **5** |
+| Docker           | Services panel                                    | Engine API over SSH-forwarded `/var/run/docker.sock`, or TCP+TLS (2376)                | server          | **5** |
 
 ## Control channel messages (Phase 0)
 

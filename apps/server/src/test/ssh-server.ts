@@ -10,7 +10,8 @@ import { join, posix } from "node:path";
 // ssh2 is CommonJS: Node's ESM loader only detects some of its named exports (Client yes,
 // Server and utils no), so take them from the default export.
 import ssh2 from "ssh2";
-import type { Connection, ParsedKey, SFTPWrapper } from "ssh2";
+import type { Connection, ParsedKey, ServerChannel, SFTPWrapper } from "ssh2";
+import type { Duplex } from "node:stream";
 
 const { Server, utils } = ssh2;
 
@@ -34,7 +35,22 @@ export interface TestSshServer {
   /** Destinations requested through direct-tcpip (jump host use). */
   forwards: { host: string; port: number }[];
   authAttempts: { method: string; username: string; ok: boolean }[];
+  /** Commands run through `exec`, in order (Services tests). */
+  execs: { username: string; command: string; pty: boolean }[];
+  /** UNIX socket paths requested through direct-streamlocal (Docker over SSH). */
+  streamlocals: string[];
   close(): Promise<void>;
+}
+
+export interface TestSshServerOptions {
+  /** Answer an exec request. Write to the channel, then call channel.exit(code) and end(). */
+  exec?: (
+    command: string,
+    channel: ServerChannel,
+    info: { username: string; pty: boolean },
+  ) => void;
+  /** Return a stream to connect to the requested socket, or null to refuse. */
+  streamlocal?: (socketPath: string, username: string) => Duplex | null;
 }
 
 export function generateKeyPair(): { privateKey: string; publicKey: string } {
@@ -214,7 +230,12 @@ function serveSftp(sftp: SFTPWrapper, root: string, home: string): void {
   );
 }
 
-export async function startTestSshServer(users: TestSshUser[]): Promise<TestSshServer> {
+export async function startTestSshServer(
+  users: TestSshUser[],
+  options: TestSshServerOptions = {},
+): Promise<TestSshServer> {
+  const execs: { username: string; command: string; pty: boolean }[] = [];
+  const streamlocals: string[] = [];
   const hostPair = utils.generateKeyPairSync("ed25519");
   const hostParsed = parsed(hostPair.private);
   const hostKey = hostParsed.getPublicSSH();
@@ -273,11 +294,32 @@ export async function startTestSshServer(users: TestSshUser[]): Promise<TestSshS
           reject();
         });
       });
+      client.on("openssh.streamlocal", (accept, reject, info) => {
+        streamlocals.push(info.socketPath);
+        const target = options.streamlocal?.(info.socketPath, username) ?? null;
+        if (target === null) {
+          reject();
+          return;
+        }
+        const channel = accept();
+        channel.pipe(target).pipe(channel);
+        channel.on("close", () => target.destroy());
+      });
       client.on("session", (acceptSession) => {
         const session = acceptSession();
+        let hasPty = false;
         session.on("pty", (accept, _reject, info) => {
+          hasPty = true;
           sizes.push({ cols: info.cols, rows: info.rows });
           accept();
+        });
+        session.on("exec", (accept, reject, info) => {
+          execs.push({ username, command: info.command, pty: hasPty });
+          if (!options.exec) {
+            reject();
+            return;
+          }
+          options.exec(info.command, accept(), { username, pty: hasPty });
         });
         session.on("window-change", (accept, _reject, info) => {
           sizes.push({ cols: info.cols, rows: info.rows });
@@ -329,6 +371,8 @@ export async function startTestSshServer(users: TestSshUser[]): Promise<TestSshS
     sizes,
     forwards,
     authAttempts,
+    execs,
+    streamlocals,
     close: () =>
       new Promise<void>((resolve) => {
         for (const client of clients) client.end();

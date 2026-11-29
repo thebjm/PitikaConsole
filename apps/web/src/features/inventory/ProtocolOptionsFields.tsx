@@ -67,6 +67,97 @@ export function ProtocolOptionsFields({ protocol, optionsJson, onChange }: Props
     </SelectField>
   );
 
+  if (protocol === "ssh") {
+    return (
+      <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="SSH options">
+        <SelectField
+          label="Services panel"
+          value={str("services")}
+          onChange={(e) => {
+            set("services", e.target.value === "" ? undefined : e.target.value);
+          }}
+        >
+          <option value="">Auto (from OS type)</option>
+          <option value="systemd">Linux systemd</option>
+          <option value="windows">Windows services (OpenSSH)</option>
+          <option value="off">Off</option>
+        </SelectField>
+        <div className="sm:col-span-2">
+          {check(
+            "sudo",
+            "Use sudo for service actions and logs",
+            false,
+            "Runs systemctl start/stop/restart and journalctl through sudo -n. sudoers must allow them without a password (see docs/PHASE_5.md).",
+          )}
+        </div>
+      </fieldset>
+    );
+  }
+
+  if (protocol === "docker") {
+    const mode = str("mode") === "tcp-tls" ? "tcp-tls" : "ssh";
+    return (
+      <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="Docker options">
+        <SelectField
+          label="Reach Docker via"
+          value={mode}
+          onChange={(e) => {
+            set("mode", e.target.value === "ssh" ? undefined : e.target.value);
+          }}
+        >
+          <option value="ssh">SSH (this device&apos;s SSH login)</option>
+          <option value="tcp-tls">TCP + TLS (daemon port)</option>
+        </SelectField>
+        {mode === "ssh" ? (
+          <TextField
+            label="Docker socket"
+            value={str("socketPath")}
+            placeholder="/var/run/docker.sock"
+            hint="The SSH user must be allowed to use it (docker group)."
+            onChange={(e) => {
+              set("socketPath", e.target.value.trim() === "" ? undefined : e.target.value.trim());
+            }}
+            className="sm:col-span-2"
+          />
+        ) : (
+          <>
+            <div className="sm:col-span-2">
+              {check(
+                "ignoreCert",
+                "Ignore certificate errors",
+                false,
+                "Only for your own daemon with a self-signed certificate.",
+              )}
+            </div>
+            <label className="flex flex-col gap-1 text-sm sm:col-span-3">
+              <span>CA certificate (PEM, optional)</span>
+              <textarea
+                rows={3}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-xs dark:border-slate-600 dark:bg-slate-900"
+                value={str("caCertPem")}
+                placeholder="-----BEGIN CERTIFICATE-----"
+                onChange={(e) => {
+                  set("caCertPem", e.target.value.trim() === "" ? undefined : e.target.value);
+                }}
+              />
+              <span className="text-xs text-slate-500">
+                Port defaults to 2376. For client-certificate auth, pick a credential whose secret
+                holds the client certificate and its private key (PEM, pasted together).
+              </span>
+            </label>
+          </>
+        )}
+        {mode === "ssh" ? (
+          <p className="text-xs text-slate-500 sm:col-span-3">
+            Uses this device&apos;s first SSH connection with a credential (set
+            &quot;sshConnectionId&quot; in the advanced options to pick another). No credential is
+            needed on the Docker connection itself.
+          </p>
+        ) : null}
+      </fieldset>
+    );
+  }
+
   if (protocol === "web") {
     return (
       <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="Web options">

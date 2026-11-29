@@ -1,0 +1,1118 @@
+// The Services panel's engine: resolves which login a connection uses, runs the fixed commands
+// (systemd / PowerShell) or Docker Engine API calls, audits actions, and streams live logs over
+// single-use WebSocket tickets. Secrets are decrypted here and never leave the server.
+import type { Duplex } from "node:stream";
+import type { ClientChannel } from "ssh2";
+import type { WebSocket } from "ws";
+import {
+  ConnectionOptionsSchemas,
+  SERVICE_LOG_MAX_LINE_CHARS,
+  isValidServiceName,
+  sshServiceKind,
+} from "@pitikaconsole/shared";
+import type {
+  Connection,
+  Device,
+  ServiceAction,
+  ServiceActionResponse,
+  ServiceDetails,
+  ServiceErrorCode,
+  ServiceItem,
+  ServiceKind,
+  ServiceListResponse,
+  ServiceLogServerMessage,
+} from "@pitikaconsole/shared";
+import type { AuditEvent } from "../audit/audit-log.js";
+import { HttpError } from "../lib/errors.js";
+import { nowIso } from "../lib/ids.js";
+import { VaultLockedError } from "../vault/vault.js";
+import { SshConnectError, connectPlan } from "../ssh/connector.js";
+import type { HopRole, SshConnection } from "../ssh/connector.js";
+import type { HostKeyStore } from "../ssh/host-keys.js";
+import { SshConfigError, attachSecrets, resolveSshPlan } from "../ssh/params.js";
+import type { SecretReader, SshHop, SshInventoryView } from "../ssh/params.js";
+import type { SessionActor } from "../ssh/session-manager.js";
+import { TunnelTokenStore } from "../ssh/tunnel-tokens.js";
+import {
+  ServiceNameError,
+  WINDOWS_HEARTBEAT,
+  describeKind,
+  dockerPaths,
+  powershellCommand,
+  systemdActionCommand,
+  systemdDetailsCommand,
+  systemdListCommand,
+  systemdLogsCommand,
+  windowsActionScript,
+  windowsDetailsScript,
+  windowsListScript,
+  windowsLogsScript,
+} from "./commands.js";
+import {
+  DockerFrameDecoder,
+  ParseError,
+  parseDockerInspect,
+  parseDockerList,
+  parseSystemdDetails,
+  parseSystemdList,
+  parseWindowsDetails,
+  parseWindowsList,
+} from "./parsers.js";
+import {
+  DockerHttpError,
+  ExecTimeoutError,
+  dockerJson,
+  dockerRequest,
+  execCollect,
+  execStream,
+  openStreamLocal,
+} from "./transport.js";
+import type { DockerTransport, ExecResult } from "./transport.js";
+
+export const DEFAULT_DOCKER_SOCKET = "/var/run/docker.sock";
+const MAX_ITEMS = 3000;
+const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+const MAX_STATUS_CHARS = 16_000;
+const FLUSH_INTERVAL_MS = 250;
+const SWEEP_INTERVAL_MS = 15_000;
+/** Above this many bytes queued on the browser socket, new lines are dropped (slow client). */
+const MAX_SOCKET_BUFFER = 1024 * 1024;
+
+const STATUS_FOR: Record<ServiceErrorCode, number> = {
+  hostkey_unknown: 409,
+  hostkey_mismatch: 409,
+  auth_failed: 502,
+  connect_failed: 502,
+  timeout: 504,
+  vault_locked: 423,
+  config_invalid: 400,
+  sudo_password_required: 502,
+  permission_denied: 502,
+  not_found: 404,
+  docker_unavailable: 502,
+  remote_error: 502,
+  limit_reached: 429,
+  session_ended: 410,
+  internal_error: 500,
+};
+
+/** An error from the Services engine; the message is safe to show (no secrets, no output dump). */
+export class ServiceError extends HttpError {
+  constructor(
+    readonly serviceCode: ServiceErrorCode,
+    message: string,
+  ) {
+    super(STATUS_FOR[serviceCode], serviceCode, message);
+  }
+}
+
+export interface ServiceManagerOptions {
+  inventory: SshInventoryView;
+  readSecret: SecretReader;
+  isVaultLocked: () => boolean;
+  hostKeys: Pick<HostKeyStore, "check">;
+  audit: (event: AuditEvent) => void;
+  isAuthSessionActive: (authSessionId: string) => boolean;
+  commandTimeoutMs: number;
+  connectTimeoutMs: number;
+  maxLogStreamsPerUser: number;
+  logTailLines: number;
+  logMaxLinesPerSecond: number;
+  logMaxMs: number;
+  now?: () => number;
+}
+
+/** A connection resolved into "how to reach the services". No secrets yet. */
+type Source =
+  | {
+      kind: "systemd" | "windows";
+      device: Device;
+      connection: Connection;
+      sshConnection: Connection;
+      sudo: boolean;
+    }
+  | {
+      kind: "docker";
+      device: Device;
+      connection: Connection;
+      mode: "ssh";
+      sshConnection: Connection;
+      socketPath: string;
+    }
+  | {
+      kind: "docker";
+      device: Device;
+      connection: Connection;
+      mode: "tcp-tls";
+      ignoreCert: boolean;
+      caCertPem: string | undefined;
+    };
+
+interface LogRequest {
+  actor: SessionActor;
+  connectionId: string;
+  name: string;
+}
+
+interface LogStream {
+  actor: SessionActor;
+  socket: WebSocket;
+  closed: boolean;
+  startedAt: number;
+  cleanup: (() => void)[];
+}
+
+const firstLine = (text: string): string =>
+  (
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line !== "" && !line.startsWith("#< CLIXML")) ?? ""
+  )
+    .replace(/<[^>]+>/g, "")
+    .slice(0, 300);
+
+/** Map a failed remote command onto a stable code. Only the first stderr line is shown. */
+export function classifyRemoteFailure(
+  result: Pick<ExecResult, "code" | "stderr" | "stdout">,
+): ServiceError {
+  const text = `${result.stderr}\n${result.stdout}`;
+  if (/sudo: (a password is required|a terminal is required|no tty present)/i.test(text)) {
+    return new ServiceError(
+      "sudo_password_required",
+      'sudo asked for a password. Allow these commands without a password in sudoers (see docs/PHASE_5.md), or turn off "Use sudo" on the SSH connection.',
+    );
+  }
+  if (/is not in the sudoers file|is not allowed to (run|execute)|may not run sudo/i.test(text)) {
+    return new ServiceError("permission_denied", "This login may not run that command with sudo.");
+  }
+  if (
+    /Interactive authentication required|Access denied|permission denied|PermissionDenied|Cannot open .* service on computer|insufficient permissions|not seeing messages from other users/i.test(
+      text,
+    )
+  ) {
+    return new ServiceError(
+      "permission_denied",
+      `The remote system refused: ${firstLine(result.stderr || result.stdout) || "permission denied"}. Use an admin login, or turn on "Use sudo" for systemd.`,
+    );
+  }
+  if (
+    /not (be )?found|could not be found|Cannot find any service|NoServiceFoundForGivenName|No such unit/i.test(
+      text,
+    )
+  ) {
+    if (
+      /(systemctl|journalctl|powershell)(: | )?(command )?not found|is not recognized as/i.test(
+        text,
+      )
+    ) {
+      return new ServiceError(
+        "remote_error",
+        "The device does not have the needed tool (systemctl / journalctl / powershell). Check the Services type on the SSH connection.",
+      );
+    }
+    return new ServiceError("not_found", firstLine(result.stderr) || "Not found on the device.");
+  }
+  if (result.code === 127) {
+    return new ServiceError("remote_error", "The command is not available on this device.");
+  }
+  return new ServiceError(
+    "remote_error",
+    firstLine(result.stderr || result.stdout) ||
+      `The command failed (exit ${String(result.code ?? "unknown")}).`,
+  );
+}
+
+function pemBlocks(text: string, type: RegExp): string[] {
+  const blocks: string[] = [];
+  const re = /-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?-----END \1-----/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    if (type.test(match[1] ?? "")) blocks.push(match[0]);
+  }
+  return blocks;
+}
+
+const stripAnsi = (line: string) =>
+  // eslint-disable-next-line no-control-regex
+  line.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\u001b\][^\u0007]*\u0007/g, "");
+
+export class ServiceManager {
+  private readonly tokens: TunnelTokenStore<LogRequest>;
+  private readonly streams = new Set<LogStream>();
+  private readonly now: () => number;
+  private sweepTimer: NodeJS.Timeout | null = null;
+
+  constructor(private readonly options: ServiceManagerOptions) {
+    this.now = options.now ?? Date.now;
+    this.tokens = new TunnelTokenStore<LogRequest>(30_000, this.now);
+  }
+
+  start(): void {
+    if (this.sweepTimer !== null) return;
+    this.sweepTimer = setInterval(() => {
+      this.sweep();
+    }, SWEEP_INTERVAL_MS);
+    this.sweepTimer.unref();
+  }
+
+  stop(): void {
+    if (this.sweepTimer !== null) clearInterval(this.sweepTimer);
+    this.sweepTimer = null;
+    for (const stream of [...this.streams]) this.endStream(stream, "server shutting down");
+  }
+
+  /** Close log streams whose browser session ended, or that ran past the time limit. */
+  sweep(): void {
+    const now = this.now();
+    for (const stream of [...this.streams]) {
+      if (!this.options.isAuthSessionActive(stream.actor.authSessionId)) {
+        this.endStream(stream, "session ended");
+      } else if (now - stream.startedAt > this.options.logMaxMs) {
+        this.endStream(stream, "time limit reached; reopen the logs to continue");
+      }
+    }
+  }
+
+  closeWhere(predicate: (client: { sessionId: string; userId: string }) => boolean): void {
+    this.tokens.revokeWhere((request) =>
+      predicate({ sessionId: request.actor.authSessionId, userId: request.actor.userId }),
+    );
+    for (const stream of [...this.streams]) {
+      if (predicate({ sessionId: stream.actor.authSessionId, userId: stream.actor.userId })) {
+        this.endStream(stream, "session ended");
+      }
+    }
+  }
+
+  get streamCount(): number {
+    return [...this.streams].filter((s) => !s.closed).length;
+  }
+
+  // ───────────── Resolving connections ─────────────
+
+  /** Which services a connection gives access to. Throws ServiceError / HttpError 404. */
+  resolve(connectionId: string): Source {
+    const connection = this.options.inventory.getConnection(connectionId);
+    const device = this.options.inventory.getDevice(connection.deviceId);
+    if (connection.protocol === "ssh") {
+      const kind = sshServiceKind(device, connection.options);
+      if (kind === null || kind === "docker") {
+        throw new ServiceError(
+          "config_invalid",
+          `Services are off for this SSH connection. Pick systemd or Windows under "Services" on the connection (device OS type: ${device.osType}).`,
+        );
+      }
+      const options = ConnectionOptionsSchemas.ssh.safeParse(connection.options);
+      return {
+        kind,
+        device,
+        connection,
+        sshConnection: connection,
+        sudo: kind === "systemd" && options.success && options.data.sudo === true,
+      };
+    }
+    if (connection.protocol === "docker") {
+      const parsed = ConnectionOptionsSchemas.docker.safeParse(connection.options);
+      if (!parsed.success) {
+        throw new ServiceError(
+          "config_invalid",
+          "The Docker connection's options are invalid. Edit and save it again.",
+        );
+      }
+      const options = parsed.data;
+      if (options.mode === "tcp-tls") {
+        return {
+          kind: "docker",
+          device,
+          connection,
+          mode: "tcp-tls",
+          ignoreCert: options.ignoreCert,
+          caCertPem: options.caCertPem,
+        };
+      }
+      const sshConnections = device.connections.filter((c) => c.protocol === "ssh");
+      const chosen =
+        options.sshConnectionId === undefined
+          ? (sshConnections.find((c) => c.credentialId !== null) ?? sshConnections[0])
+          : sshConnections.find((c) => c.id === options.sshConnectionId);
+      if (chosen === undefined) {
+        throw new ServiceError(
+          "config_invalid",
+          options.sshConnectionId === undefined
+            ? "Docker over SSH needs an SSH connection with a credential on this device. Add one, or switch the Docker connection to TCP+TLS."
+            : "The SSH connection picked for Docker no longer exists on this device.",
+        );
+      }
+      return {
+        kind: "docker",
+        device,
+        connection,
+        mode: "ssh",
+        sshConnection: { ...chosen, options: chosen.options },
+        socketPath: options.socketPath ?? DEFAULT_DOCKER_SOCKET,
+      };
+    }
+    if (connection.protocol === "winrm") {
+      throw new ServiceError(
+        "config_invalid",
+        "WinRM is not supported yet. Enable OpenSSH Server on the Windows machine and add an SSH connection; its Services entry manages Windows services.",
+      );
+    }
+    throw new ServiceError(
+      "config_invalid",
+      `A ${connection.protocol} connection has no Services panel.`,
+    );
+  }
+
+  private targetLabel(source: Source): string {
+    if (source.kind === "docker" && source.mode === "tcp-tls") {
+      return `${source.device.name} (${source.device.host}:${String(source.connection.port)}, TLS)`;
+    }
+    const ssh = source.sshConnection;
+    const base = `${source.device.name} (${source.device.host}:${String(ssh.port)})`;
+    return source.kind === "docker" ? `${base} · Docker over SSH` : base;
+  }
+
+  // ───────────── SSH plumbing ─────────────
+
+  private async connectSsh(source: Source & { sshConnection: Connection }): Promise<SshConnection> {
+    let planRef;
+    try {
+      planRef = resolveSshPlan(this.options.inventory, source.sshConnection);
+    } catch (error) {
+      if (error instanceof SshConfigError) throw new ServiceError("config_invalid", error.message);
+      throw error;
+    }
+    if (this.options.isVaultLocked())
+      throw new ServiceError("vault_locked", "The vault is locked. An admin must unlock it first.");
+    let plan;
+    try {
+      plan = attachSecrets(this.options.inventory, planRef, this.options.readSecret);
+    } catch (error) {
+      if (error instanceof VaultLockedError) {
+        throw new ServiceError(
+          "vault_locked",
+          "The vault is locked. An admin must unlock it first.",
+        );
+      }
+      throw error;
+    }
+    // No one is watching a prompt here, so only keys already trusted (from an SSH terminal) pass.
+    const verifyHostKey = (hop: SshHop, role: HopRole, key: Buffer): Promise<boolean> => {
+      const check = this.options.hostKeys.check(hop.host, hop.port, key);
+      if (check.status === "trusted") return Promise.resolve(true);
+      if (check.status === "mismatch") {
+        this.options.audit({
+          action: "hostkey.mismatch",
+          result: "failure",
+          deviceId: hop.deviceId,
+          protocol: "ssh",
+          target: `${hop.host}:${String(hop.port)}`,
+          detail: {
+            role,
+            expected: check.record.fingerprint,
+            received: check.fingerprint,
+            via: "services",
+          },
+        });
+        return Promise.reject(
+          new SshConnectError(
+            "hostkey_mismatch",
+            `The host key of ${hop.label} has CHANGED since it was first trusted, so the connection was refused. If the change is expected, an admin can forget the old key under Sessions → Known host keys.`,
+          ),
+        );
+      }
+      return Promise.reject(
+        new SshConnectError(
+          "hostkey_rejected",
+          `The host key of ${hop.label} (${role === "jump" ? "jump host" : "device"}) is not trusted yet (${check.algorithm} ${check.fingerprint}). Open an SSH terminal to it once and accept the key, then try again.`,
+        ),
+      );
+    };
+    try {
+      return await connectPlan(plan, {
+        verifyHostKey,
+        timeoutMs: this.options.connectTimeoutMs,
+        promptMs: 0,
+      });
+    } catch (error) {
+      throw this.fromConnectError(error);
+    }
+  }
+
+  private fromConnectError(error: unknown): Error {
+    if (error instanceof ServiceError) return error;
+    if (error instanceof SshConnectError) {
+      const map: Partial<Record<string, ServiceErrorCode>> = {
+        hostkey_rejected: "hostkey_unknown",
+        hostkey_mismatch: "hostkey_mismatch",
+        auth_failed: "auth_failed",
+        timeout: "timeout",
+        config_invalid: "config_invalid",
+        vault_locked: "vault_locked",
+      };
+      return new ServiceError(map[error.code] ?? "connect_failed", error.message);
+    }
+    return error instanceof Error ? error : new Error(String(error));
+  }
+
+  private async withSsh<T>(
+    source: Source & { sshConnection: Connection },
+    run: (connection: SshConnection) => Promise<T>,
+  ): Promise<T> {
+    const connection = await this.connectSsh(source);
+    try {
+      return await run(connection);
+    } finally {
+      connection.close();
+    }
+  }
+
+  private async exec(connection: SshConnection, command: string): Promise<ExecResult> {
+    try {
+      return await execCollect(connection.client, command, {
+        timeoutMs: this.options.commandTimeoutMs,
+        maxBytes: MAX_OUTPUT_BYTES,
+      });
+    } catch (error) {
+      if (error instanceof ExecTimeoutError)
+        throw new ServiceError("timeout", "The device did not finish the command in time.");
+      throw new ServiceError(
+        "remote_error",
+        `Could not run the command: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  // ───────────── Docker plumbing ─────────────
+
+  private async withDocker<T>(
+    source: Extract<Source, { kind: "docker" }>,
+    run: (transport: DockerTransport) => Promise<T>,
+  ): Promise<T> {
+    if (source.mode === "tcp-tls") {
+      let cert: string | undefined;
+      let key: string | undefined;
+      if (source.connection.credentialId !== null) {
+        if (this.options.isVaultLocked())
+          throw new ServiceError(
+            "vault_locked",
+            "The vault is locked. An admin must unlock it first.",
+          );
+        let secret: string;
+        try {
+          secret = this.options.readSecret(source.connection.credentialId).secret;
+        } catch (error) {
+          if (error instanceof VaultLockedError)
+            throw new ServiceError(
+              "vault_locked",
+              "The vault is locked. An admin must unlock it first.",
+            );
+          throw new ServiceError(
+            "config_invalid",
+            "The Docker connection's credential no longer exists.",
+          );
+        }
+        const certs = pemBlocks(secret, /CERTIFICATE$/);
+        const keys = pemBlocks(secret, /PRIVATE KEY$/);
+        if (certs.length === 0 || keys.length === 0) {
+          throw new ServiceError(
+            "config_invalid",
+            "For Docker TCP+TLS the credential's secret must hold the client certificate and its private key (PEM, both pasted together).",
+          );
+        }
+        cert = certs.join("\n");
+        key = keys[0];
+      }
+      return await run({
+        type: "tls",
+        tls: {
+          host: source.device.host,
+          port: source.connection.port,
+          ca: source.caCertPem,
+          cert,
+          key,
+          rejectUnauthorized: !source.ignoreCert,
+        },
+      });
+    }
+    return this.withSsh(source, (connection) =>
+      run({
+        type: "stream",
+        open: async (): Promise<Duplex> => {
+          try {
+            return await openStreamLocal(connection.client, source.socketPath);
+          } catch {
+            throw new ServiceError(
+              "docker_unavailable",
+              `Could not open ${source.socketPath} over SSH. Check that Docker is running, that the SSH user may use it (sudo usermod -aG docker <user>, then sign in again), and that sshd allows socket forwarding (AllowStreamLocalForwarding, on by default).`,
+            );
+          }
+        },
+      }),
+    );
+  }
+
+  private fromDockerError(error: unknown): Error {
+    if (error instanceof ServiceError) return error;
+    if (error instanceof DockerHttpError) {
+      if (error.status === 404) return new ServiceError("not_found", error.message);
+      if (error.status === 504) return new ServiceError("timeout", error.message);
+      if (error.status === 401 || error.status === 403)
+        return new ServiceError("permission_denied", error.message);
+      return new ServiceError("remote_error", `Docker: ${error.message}`);
+    }
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    const message = (error as Error).message || code || "unknown error";
+    if (/ECONNREFUSED|EHOSTUNREACH|ENOTFOUND|ETIMEDOUT|ECONNRESET/.test(code)) {
+      return new ServiceError("connect_failed", `Could not reach the Docker daemon (${code}).`);
+    }
+    if (/ECONNREFUSED|EHOSTUNREACH|ENOTFOUND|ETIMEDOUT|ECONNRESET/.test(message)) {
+      return new ServiceError(
+        "connect_failed",
+        `Could not reach the Docker daemon (${message.slice(0, 160)}).`,
+      );
+    }
+    if (/certificate|self[- ]signed|SSL|TLS|unable to verify/i.test(message)) {
+      return new ServiceError(
+        "connect_failed",
+        `TLS check failed (${message.slice(0, 160)}). Paste the daemon's CA certificate, or tick "Ignore certificate errors".`,
+      );
+    }
+    return new ServiceError("docker_unavailable", `Docker: ${message.slice(0, 200)}`);
+  }
+
+  private async docker<T>(
+    source: Extract<Source, { kind: "docker" }>,
+    run: (t: DockerTransport) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.withDocker(source, run);
+    } catch (error) {
+      throw this.fromDockerError(error);
+    }
+  }
+
+  private dockerOptions() {
+    return { timeoutMs: this.options.commandTimeoutMs, maxBytes: MAX_OUTPUT_BYTES };
+  }
+
+  // ───────────── Reads ─────────────
+
+  async list(connectionId: string): Promise<ServiceListResponse> {
+    const source = this.resolve(connectionId);
+    let items: ServiceItem[];
+    if (source.kind === "docker") {
+      items = await this.docker(source, async (transport) => {
+        const { data } = await dockerJson(
+          transport,
+          "GET",
+          dockerPaths.list(),
+          this.dockerOptions(),
+        );
+        return parseDockerList(data);
+      });
+    } else {
+      items = await this.withSsh(source, async (connection) => {
+        const command =
+          source.kind === "systemd" ? systemdListCommand() : powershellCommand(windowsListScript());
+        const result = await this.exec(connection, command);
+        if (source.kind === "systemd") {
+          const parsed = parseSystemdList(result.stdout);
+          if (parsed.length === 0 && result.code !== 0) throw classifyRemoteFailure(result);
+          return parsed;
+        }
+        if (result.code !== 0) throw classifyRemoteFailure(result);
+        return this.parsed(() => parseWindowsList(result.stdout));
+      });
+    }
+    return {
+      kind: source.kind,
+      connectionId,
+      deviceId: source.device.id,
+      target: this.targetLabel(source),
+      items: items.slice(0, MAX_ITEMS),
+      truncated: items.length > MAX_ITEMS,
+      fetchedAt: nowIso(this.now()),
+    };
+  }
+
+  private parsed<T>(fn: () => T): T {
+    try {
+      return fn();
+    } catch (error) {
+      if (error instanceof ParseError) throw new ServiceError("remote_error", error.message);
+      throw error;
+    }
+  }
+
+  private assertName(kind: ServiceKind, name: string): void {
+    if (!isValidServiceName(kind, name)) {
+      throw new ServiceError("config_invalid", `That is not a valid ${describeKind(kind)} name.`);
+    }
+  }
+
+  async details(connectionId: string, name: string): Promise<ServiceDetails> {
+    const source = this.resolve(connectionId);
+    this.assertName(source.kind, name);
+    if (source.kind === "docker") {
+      return this.docker(source, async (transport) => {
+        const { data } = await dockerJson(
+          transport,
+          "GET",
+          dockerPaths.inspect(name),
+          this.dockerOptions(),
+        );
+        const parsed = this.parsed(() => parseDockerInspect(data));
+        return {
+          kind: "docker" as const,
+          item: parsed.item,
+          properties: parsed.properties,
+          statusText: null,
+        };
+      });
+    }
+    return this.withSsh(source, async (connection) => {
+      if (source.kind === "systemd") {
+        const result = await this.exec(connection, systemdDetailsCommand(name));
+        const parsed = parseSystemdDetails(result.stdout, MAX_STATUS_CHARS);
+        if (parsed.item.id === "") throw classifyRemoteFailure(result);
+        if (parsed.properties.LoadState === "not-found") {
+          throw new ServiceError("not_found", `${name} is not installed on this device.`);
+        }
+        return { kind: "systemd" as const, ...parsed };
+      }
+      const result = await this.exec(connection, powershellCommand(windowsDetailsScript(name)));
+      if (result.code !== 0) throw classifyRemoteFailure(result);
+      const parsed = this.parsed(() => parseWindowsDetails(result.stdout));
+      return { kind: "windows" as const, ...parsed, statusText: null };
+    });
+  }
+
+  // ───────────── Actions ─────────────
+
+  async action(
+    actor: SessionActor,
+    connectionId: string,
+    name: string,
+    action: ServiceAction,
+  ): Promise<ServiceActionResponse> {
+    const source = this.resolve(connectionId);
+    const audit = (result: "success" | "failure", detail: Record<string, unknown> = {}) => {
+      this.options.audit({
+        action: `service.${action}`,
+        result,
+        userId: actor.userId,
+        username: actor.username,
+        deviceId: source.device.id,
+        protocol: source.connection.protocol,
+        target: `${source.kind}:${name.slice(0, 200)}`,
+        detail: { kind: source.kind, connectionId, ...detail },
+        clientIp: actor.clientIp,
+      });
+    };
+    if (!isValidServiceName(source.kind, name)) {
+      audit("failure", { error: "invalid_name" });
+      throw new ServiceError(
+        "config_invalid",
+        `That is not a valid ${describeKind(source.kind)} name.`,
+      );
+    }
+    try {
+      let item: ServiceItem | null = null;
+      if (source.kind === "docker") {
+        item = await this.docker(source, async (transport) => {
+          // 204 = done, 304 = already in that state; both are fine.
+          await dockerJson(transport, "POST", dockerPaths.action(name, action), {
+            ...this.dockerOptions(),
+            timeoutMs: this.options.commandTimeoutMs + 15_000,
+          });
+          const { data } = await dockerJson(
+            transport,
+            "GET",
+            dockerPaths.inspect(name),
+            this.dockerOptions(),
+          ).catch(() => ({ data: null }));
+          return data === null ? null : parseDockerInspect(data).item;
+        });
+      } else {
+        item = await this.withSsh(source, async (connection) => {
+          const command =
+            source.kind === "systemd"
+              ? systemdActionCommand(name, action, source.sudo)
+              : powershellCommand(windowsActionScript(name, action));
+          const result = await this.exec(connection, command);
+          if (result.code !== 0) throw classifyRemoteFailure(result);
+          try {
+            const after = await this.exec(
+              connection,
+              source.kind === "systemd"
+                ? systemdDetailsCommand(name)
+                : powershellCommand(windowsDetailsScript(name)),
+            );
+            return source.kind === "systemd"
+              ? parseSystemdDetails(after.stdout, 0).item
+              : parseWindowsDetails(after.stdout).item;
+          } catch {
+            return null;
+          }
+        });
+      }
+      audit("success", item === null ? {} : { state: item.state });
+      return { ok: true, action, item: item?.id ? item : null };
+    } catch (error) {
+      const code =
+        error instanceof ServiceError
+          ? error.serviceCode
+          : error instanceof ServiceNameError
+            ? "config_invalid"
+            : "internal_error";
+      audit("failure", { error: code });
+      throw error;
+    }
+  }
+
+  // ───────────── Live logs ─────────────
+
+  /** Check everything that can be checked up front, then hand out a single-use WS token. */
+  createLogTicket(
+    actor: SessionActor,
+    connectionId: string,
+    name: string,
+  ): { token: string; expiresAt: number } {
+    const source = this.resolve(connectionId);
+    this.assertName(source.kind, name);
+    if (
+      this.options.isVaultLocked() &&
+      (source.kind !== "docker" || source.mode === "ssh" || source.connection.credentialId !== null)
+    ) {
+      throw new ServiceError("vault_locked", "The vault is locked. An admin must unlock it first.");
+    }
+    const open = [...this.streams].filter(
+      (s) => !s.closed && s.actor.userId === actor.userId,
+    ).length;
+    if (open >= this.options.maxLogStreamsPerUser) {
+      throw new ServiceError(
+        "limit_reached",
+        `You already follow ${String(open)} logs (limit ${String(this.options.maxLogStreamsPerUser)}). Close a log view first.`,
+      );
+    }
+    this.options.audit({
+      action: "service.logs",
+      result: "success",
+      userId: actor.userId,
+      username: actor.username,
+      deviceId: source.device.id,
+      protocol: source.connection.protocol,
+      target: `${source.kind}:${name}`,
+      detail: { kind: source.kind, connectionId },
+      clientIp: actor.clientIp,
+    });
+    return this.tokens.issue({ actor, connectionId, name });
+  }
+
+  consumeToken(token: string): LogRequest | null {
+    return this.tokens.consume(token);
+  }
+
+  /** Run the log stream for a consumed ticket until the socket or the remote side closes. */
+  attach(request: LogRequest, socket: WebSocket): void {
+    const stream: LogStream = {
+      actor: request.actor,
+      socket,
+      closed: false,
+      startedAt: this.now(),
+      cleanup: [],
+    };
+    this.streams.add(stream);
+    socket.on("close", () => {
+      this.finish(stream);
+    });
+    socket.on("error", () => {
+      this.finish(stream);
+    });
+    // Client messages are not needed (follow/pause/filter happen in the browser); ignore them.
+    socket.on("message", () => undefined);
+    void this.runLogs(request, stream).catch((error: unknown) => {
+      const mapped = this.fromConnectError(error);
+      const failure =
+        mapped instanceof ServiceError
+          ? mapped
+          : new ServiceError("internal_error", "The log stream failed.");
+      this.send(stream, { type: "error", code: failure.serviceCode, message: failure.message });
+      this.endStream(stream, "error");
+    });
+  }
+
+  private send(stream: LogStream, message: ServiceLogServerMessage): void {
+    if (stream.closed || stream.socket.readyState !== stream.socket.OPEN) return;
+    stream.socket.send(JSON.stringify(message));
+  }
+
+  private finish(stream: LogStream): void {
+    if (stream.closed) return;
+    stream.closed = true;
+    this.streams.delete(stream);
+    // Last in, first out: the log channel closes before the SSH connection under it.
+    for (const fn of stream.cleanup.splice(0).reverse()) {
+      try {
+        fn();
+      } catch {
+        // already gone
+      }
+    }
+  }
+
+  private endStream(stream: LogStream, reason: string): void {
+    if (stream.closed) return;
+    this.send(stream, { type: "end", reason });
+    const socket = stream.socket;
+    this.finish(stream);
+    if (socket.readyState === socket.OPEN || socket.readyState === socket.CONNECTING) {
+      socket.close(1000, reason.slice(0, 100));
+    }
+  }
+
+  /** Line splitting, rate limiting and batching shared by every log source. */
+  private lineSink(stream: LogStream, filter: (line: string) => boolean = () => true) {
+    let pending = "";
+    let batch: string[] = [];
+    let dropped = 0;
+    let windowStart = this.now();
+    let inWindow = 0;
+    const max = this.options.logMaxLinesPerSecond;
+    const push = (line: string) => {
+      const clean = stripAnsi(line.replace(/\r/g, ""));
+      if (!filter(clean)) return;
+      const now = this.now();
+      if (now - windowStart >= 1000) {
+        windowStart = now;
+        inWindow = 0;
+      }
+      if (inWindow >= max || stream.socket.bufferedAmount > MAX_SOCKET_BUFFER) {
+        dropped += 1;
+        return;
+      }
+      inWindow += 1;
+      batch.push(
+        clean.length > SERVICE_LOG_MAX_LINE_CHARS
+          ? `${clean.slice(0, SERVICE_LOG_MAX_LINE_CHARS)} …`
+          : clean,
+      );
+    };
+    const flush = () => {
+      if (dropped > 0) {
+        this.send(stream, { type: "dropped", count: dropped });
+        dropped = 0;
+      }
+      if (batch.length > 0) {
+        this.send(stream, { type: "lines", lines: batch });
+        batch = [];
+      }
+    };
+    const timer = setInterval(flush, FLUSH_INTERVAL_MS);
+    timer.unref();
+    stream.cleanup.push(() => {
+      clearInterval(timer);
+    });
+    return {
+      write: (text: string) => {
+        pending += text;
+        let index: number;
+        while ((index = pending.indexOf("\n")) !== -1) {
+          push(pending.slice(0, index));
+          pending = pending.slice(index + 1);
+        }
+        if (pending.length > SERVICE_LOG_MAX_LINE_CHARS * 2) {
+          push(pending);
+          pending = "";
+        }
+      },
+      end: () => {
+        if (pending !== "") push(pending);
+        pending = "";
+        flush();
+      },
+    };
+  }
+
+  private async runLogs(request: LogRequest, stream: LogStream): Promise<void> {
+    const source = this.resolve(request.connectionId);
+    this.assertName(source.kind, request.name);
+    const lines = this.options.logTailLines;
+    this.send(stream, {
+      type: "status",
+      state: "connecting",
+      message: `Connecting to ${this.targetLabel(source)}…`,
+    });
+
+    if (source.kind === "docker") {
+      await this.runDockerLogs(source, request.name, stream);
+      return;
+    }
+
+    const connection = await this.connectSsh(source);
+    if (stream.closed) {
+      connection.close();
+      return;
+    }
+    let channel: ClientChannel | null = null;
+    stream.cleanup.push(() => {
+      // Close the log channel first (sshd then hangs up the pty, ending journalctl -f / the
+      // PowerShell loop), and drop the connection once that is acknowledged.
+      const open = channel;
+      if (open === null) {
+        connection.close();
+        return;
+      }
+      const timer = setTimeout(() => {
+        connection.close();
+      }, 1000);
+      timer.unref();
+      open.once("close", () => {
+        clearTimeout(timer);
+        connection.close();
+      });
+      open.close();
+    });
+    let sudoProblem = false;
+    const sink = this.lineSink(stream, (line) => {
+      if (line.trim() === WINDOWS_HEARTBEAT) return false;
+      if (/^sudo: (a password is required|a terminal is required)/.test(line)) sudoProblem = true;
+      return true;
+    });
+    let started: ClientChannel;
+    try {
+      started =
+        source.kind === "systemd"
+          ? await execStream(
+              connection.client,
+              systemdLogsCommand(request.name, source.sudo, lines),
+              true,
+            )
+          : await execStream(
+              connection.client,
+              powershellCommand(windowsLogsScript(request.name, lines)),
+              false,
+            );
+    } catch (error) {
+      throw new ServiceError(
+        "remote_error",
+        `Could not start the log command: ${(error as Error).message}`,
+      );
+    }
+    // The browser may have gone while the command was starting (re-read after the await).
+    if (isClosed(stream)) {
+      started.close();
+      connection.close();
+      return;
+    }
+    channel = started;
+    this.send(stream, { type: "status", state: "streaming" });
+    let stderr = "";
+    started.on("data", (data: Buffer) => {
+      sink.write(data.toString("utf8"));
+    });
+    started.stderr.on("data", (data: Buffer) => {
+      if (stderr.length < 4000) stderr += data.toString("utf8");
+    });
+    started.on("exit", (code: number | null) => {
+      sink.end();
+      if (sudoProblem || (code !== 0 && code !== null && stderr !== "")) {
+        const failure = classifyRemoteFailure({
+          code,
+          stderr: sudoProblem ? "sudo: a password is required" : stderr,
+          stdout: "",
+        });
+        this.send(stream, { type: "error", code: failure.serviceCode, message: failure.message });
+      }
+    });
+    started.on("close", () => {
+      sink.end();
+      this.endStream(stream, "the log command ended");
+    });
+  }
+
+  private async runDockerLogs(
+    source: Extract<Source, { kind: "docker" }>,
+    name: string,
+    stream: LogStream,
+  ): Promise<void> {
+    // The SSH connection (if any) must stay open for the whole stream, so do not use withSsh.
+    let connection: SshConnection | null = null;
+    let transport: DockerTransport;
+    try {
+      if (source.mode === "ssh") {
+        connection = await this.connectSsh(source);
+        const client = connection.client;
+        stream.cleanup.push(() => {
+          connection?.close();
+        });
+        if (stream.closed) return;
+        transport = {
+          type: "stream",
+          open: async () => {
+            try {
+              return await openStreamLocal(client, source.socketPath);
+            } catch {
+              throw new ServiceError(
+                "docker_unavailable",
+                `Could not open ${source.socketPath} over SSH. Check that the SSH user may use Docker (docker group).`,
+              );
+            }
+          },
+        };
+      } else {
+        // Reuse the TLS setup by running inside withDocker and capturing the transport.
+        transport = await this.withDocker(source, (t) => Promise.resolve(t));
+      }
+      const { data } = await dockerJson(
+        transport,
+        "GET",
+        dockerPaths.inspect(name),
+        this.dockerOptions(),
+      );
+      const { tty } = parseDockerInspect(data);
+      const response = await dockerRequest(
+        transport,
+        "GET",
+        dockerPaths.logs(name, this.options.logTailLines),
+        this.options.commandTimeoutMs,
+      );
+      if ((response.statusCode ?? 0) >= 400) {
+        response.resume();
+        throw new DockerHttpError(
+          response.statusCode ?? 502,
+          `Docker answered HTTP ${String(response.statusCode)}`,
+        );
+      }
+      stream.cleanup.push(() => {
+        response.destroy();
+      });
+      if (stream.closed) return;
+      this.send(stream, { type: "status", state: "streaming" });
+      const sink = this.lineSink(stream);
+      const decoder = tty ? null : new DockerFrameDecoder();
+      response.on("data", (chunk: Buffer) => {
+        if (decoder === null) sink.write(chunk.toString("utf8"));
+        else for (const payload of decoder.push(chunk)) sink.write(payload.toString("utf8"));
+      });
+      response.on("end", () => {
+        sink.end();
+        this.endStream(stream, "the container's log stream ended (stopped?)");
+      });
+      response.on("error", () => {
+        sink.end();
+        this.endStream(stream, "the log stream was interrupted");
+      });
+    } catch (error) {
+      throw this.fromDockerError(error);
+    }
+  }
+}
+
+/** Reads the flag through a call so the check after an await is not narrowed away. */
+function isClosed(stream: { closed: boolean }): boolean {
+  return stream.closed;
+}

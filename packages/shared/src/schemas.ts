@@ -32,6 +32,8 @@ export const API_ROUTES = {
   guacInfo: `${API_PREFIX}/guac/info`,
   sftp: `${API_PREFIX}/sftp`,
   hostKeys: `${API_PREFIX}/host-keys`,
+  services: `${API_PREFIX}/services`,
+  logsTunnel: `${API_PREFIX}/tunnels/logs`,
 } as const;
 
 /** Web tabs: the reverse proxy lives outside the API prefix, at `/proxy/<connectionId>/<token>/`. */

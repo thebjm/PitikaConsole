@@ -48,6 +48,15 @@ relayed, per-connection "ignore certificate errors", optional Host header and ba
 the vault. Device pages run in an opaque-origin sandbox. Details:
 [docs/PHASE_4.md](docs/PHASE_4.md).
 
+**Phase 5: Services.** A Services sub-tab per device: Linux systemd units (`systemctl`,
+`journalctl -f`, optional `sudo -n`) and Windows services (PowerShell over OpenSSH) through the
+device's SSH connection, Docker containers through the Engine API over SSH (or TCP+TLS). Table
+with state, enabled/startup, health, search and filter; details drawer; start/stop/restart with
+an in-app confirmation; live logs with follow/pause, filter and a line cap. Names are
+allowlisted and commands are fixed templates. Every action is role-checked and audited. The
+admin audit log viewer gained user/device/action/result/date filters and CSV export. Details:
+[docs/PHASE_5.md](docs/PHASE_5.md).
+
 Phase 0 still applies:
 single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 [docs/PHASE_1.md](docs/PHASE_1.md).
@@ -58,8 +67,8 @@ single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 | 1     | Auth (Argon2id, TOTP, roles), inventory (SQLite/Drizzle), vault   | done        |
 | 2     | SSH tabs (xterm.js ↔ ssh2), key auth, jump host, SFTP             | done        |
 | 3     | guacd: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | done        |
-| 4     | Web tabs through the built-in reverse proxy                       | done (PR)   |
-| 5     | Services: systemd, Windows services, Docker, audit log viewer     | planned     |
+| 4     | Web tabs through the built-in reverse proxy                       | done        |
+| 5     | Services: systemd, Windows services, Docker, audit log viewer     | done (PR)   |
 | 6     | Discovery, importers, command palette, recordings, PWA polish     | planned     |
 | 7     | Native apps (Tauri v2): only when explicitly requested            | not started |
 

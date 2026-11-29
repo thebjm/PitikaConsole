@@ -1,14 +1,72 @@
-import { useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { Button, ErrorText, TextField } from "../../components/ui";
+import { useMemo, useState } from "react";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import type { AuditResult } from "@pitikaconsole/shared";
+import { Button, ErrorText, SelectField, TextField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
+import { auditToCsv, localToIso } from "./auditCsv";
 
 const PAGE_SIZE = 50;
 
-/** Read-only, newest-first view of the append-only audit log. */
+/** Suggestions for the action box; a trailing * matches a prefix. */
+const ACTION_PRESETS = [
+  ["login", "Sign-ins"],
+  ["service.*", "Service actions and logs"],
+  ["session.*", "Sessions (SSH, RDP, VNC, Telnet)"],
+  ["web.*", "Web tabs"],
+  ["sftp.*", "SFTP file operations"],
+  ["device.*", "Device changes"],
+  ["connection.*", "Connection changes"],
+  ["credential.*", "Credential changes"],
+  ["hostkey.*", "Host keys"],
+  ["user.*", "User changes"],
+  ["vault.*", "Vault"],
+  ["access.denied", "Access denied"],
+] as const;
+
+function download(name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
+}
+
+/** Read-only, newest-first view of the append-only audit log (admins). */
 export function AuditPanel() {
   const [action, setAction] = useState("");
-  const filter = action.trim() === "" ? {} : { action: action.trim() };
+  const [user, setUser] = useState("");
+  const [device, setDevice] = useState("");
+  const [result, setResult] = useState<AuditResult | "">("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+
+  const users = useQuery({
+    queryKey: queryKeys.users,
+    queryFn: ({ signal }) => apiClient.listUsers(signal),
+  });
+  const devices = useQuery({
+    queryKey: queryKeys.devices(),
+    queryFn: ({ signal }) => apiClient.listDevices({}, signal),
+  });
+
+  const filter = useMemo(() => {
+    const f: Record<string, string> = {};
+    if (action.trim() !== "") f.action = action.trim();
+    if (user !== "") f.user = user;
+    if (device !== "") f.device = device;
+    if (result !== "") f.result = result;
+    const fromIso = localToIso(from);
+    const toIso = localToIso(to);
+    if (fromIso) f.from = fromIso;
+    if (toIso) f.to = toIso;
+    return f;
+  }, [action, user, device, result, from, to]);
+
   const audit = useInfiniteQuery({
     queryKey: queryKeys.audit(filter),
     queryFn: ({ pageParam, signal }) =>
@@ -20,37 +78,147 @@ export function AuditPanel() {
     getNextPageParam: (page) => page.nextCursor,
   });
   const entries = audit.data?.pages.flatMap((page) => page.items) ?? [];
+  const deviceNames = useMemo(
+    () => new Map((devices.data ?? []).map((d) => [d.id, d.name])),
+    [devices.data],
+  );
+  const deviceName = (id: string) => deviceNames.get(id) ?? id.slice(0, 8);
+  const filtered = Object.keys(filter).length > 0;
 
   return (
     <div className="h-full overflow-y-auto p-6 text-sm text-slate-800 dark:text-slate-200">
-      <div className="mb-4 flex flex-wrap items-end gap-3">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
         <h1 className="text-lg font-semibold">Audit log</h1>
-        <TextField
-          label="Filter by action"
-          placeholder="login, device.create…"
-          value={action}
+        <span className="text-xs text-slate-500">
+          {entries.length} loaded{audit.hasNextPage ? " (more available)" : ""}
+        </span>
+        <div className="ml-auto flex gap-2">
+          <Button
+            onClick={() => {
+              void audit.refetch();
+            }}
+          >
+            Refresh
+          </Button>
+          <Button
+            disabled={entries.length === 0}
+            title="Exports the entries loaded below (use Load older entries for more)"
+            onClick={() => {
+              download(
+                `pitikaconsole-audit-${new Date().toISOString().slice(0, 19).replace(/:/g, "")}.csv`,
+                auditToCsv(entries, deviceName),
+              );
+            }}
+          >
+            Export CSV
+          </Button>
+        </div>
+      </div>
+      <fieldset
+        aria-label="Audit filters"
+        className="mb-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-6"
+      >
+        <SelectField
+          label="User"
+          value={user}
           onChange={(e) => {
-            setAction(e.target.value);
-          }}
-          className="ml-auto w-56"
-        />
-        <Button
-          onClick={() => {
-            void audit.refetch();
+            setUser(e.target.value);
           }}
         >
-          Refresh
+          <option value="">Anyone</option>
+          {(users.data ?? []).map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.username}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField
+          label="Device"
+          value={device}
+          onChange={(e) => {
+            setDevice(e.target.value);
+          }}
+        >
+          <option value="">Any device</option>
+          {(devices.data ?? []).map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name}
+            </option>
+          ))}
+        </SelectField>
+        <div>
+          <TextField
+            label="Action"
+            placeholder="service.*, login…"
+            list="audit-action-presets"
+            value={action}
+            onChange={(e) => {
+              setAction(e.target.value);
+            }}
+          />
+          <datalist id="audit-action-presets">
+            {ACTION_PRESETS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </datalist>
+        </div>
+        <SelectField
+          label="Result"
+          value={result}
+          onChange={(e) => {
+            setResult(e.target.value as AuditResult | "");
+          }}
+        >
+          <option value="">Any result</option>
+          <option value="success">Success</option>
+          <option value="failure">Failure</option>
+          <option value="denied">Denied</option>
+        </SelectField>
+        <TextField
+          label="From"
+          type="datetime-local"
+          value={from}
+          onChange={(e) => {
+            setFrom(e.target.value);
+          }}
+        />
+        <TextField
+          label="Until"
+          type="datetime-local"
+          value={to}
+          onChange={(e) => {
+            setTo(e.target.value);
+          }}
+        />
+      </fieldset>
+      {filtered ? (
+        <Button
+          variant="ghost"
+          className="mb-2 text-xs"
+          onClick={() => {
+            setAction("");
+            setUser("");
+            setDevice("");
+            setResult("");
+            setFrom("");
+            setTo("");
+          }}
+        >
+          Clear filters
         </Button>
-      </div>
+      ) : null}
       <ErrorText error={audit.error} />
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px] text-left">
+        <table className="w-full min-w-[820px] text-left">
           <thead className="text-xs text-slate-500">
             <tr>
               <th className="pb-1">Time</th>
               <th>User</th>
               <th>Action</th>
               <th>Result</th>
+              <th>Device</th>
               <th>Target</th>
               <th>Client</th>
             </tr>
@@ -71,6 +239,12 @@ export function AuditPanel() {
                 >
                   {entry.result}
                 </td>
+                <td className="py-1.5 pr-3 text-xs">
+                  {entry.deviceId ? deviceName(entry.deviceId) : ""}
+                  {entry.protocol ? (
+                    <span className="block text-slate-500">{entry.protocol}</span>
+                  ) : null}
+                </td>
                 <td className="py-1.5 pr-3 font-mono text-xs break-all">
                   {entry.target ?? ""}
                   {entry.detail ? (
@@ -84,7 +258,9 @@ export function AuditPanel() {
         </table>
       </div>
       {entries.length === 0 && !audit.isPending ? (
-        <p className="mt-3 text-slate-500">No entries.</p>
+        <p className="mt-3 text-slate-500">
+          {filtered ? "No entries match the filters." : "No entries."}
+        </p>
       ) : null}
       {audit.hasNextPage ? (
         <Button

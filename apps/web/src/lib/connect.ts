@@ -1,5 +1,5 @@
-import { isGuacProtocol, resolveWebTarget } from "@pitikaconsole/shared";
-import type { Device, Protocol } from "@pitikaconsole/shared";
+import { SERVICE_KIND_LABELS, isGuacProtocol, resolveWebTarget } from "@pitikaconsole/shared";
+import type { Device, Protocol, ServiceKind } from "@pitikaconsole/shared";
 import type { OpenPanelRequest } from "../stores/workspace";
 import { connectionLabel } from "./inventory";
 
@@ -11,8 +11,8 @@ export const PROTOCOL_LABELS: Record<Protocol, string> = {
   vnc: "VNC",
   telnet: "Telnet",
   web: "Web",
-  winrm: "Windows services",
-  docker: "Docker",
+  winrm: "Windows services (WinRM)",
+  docker: "Docker containers",
 };
 
 /** Phase in which each protocol becomes usable. Anything above BUILT_PHASE is shown disabled. */
@@ -26,10 +26,34 @@ export const PROTOCOL_PHASE: Record<Protocol, number> = {
   docker: 5,
 };
 
-export const BUILT_PHASE = 4;
+export const BUILT_PHASE = 5;
+
+/** Protocols that are part of a built phase but deliberately not implemented (see PHASE_5.md). */
+export const DEFERRED_PROTOCOLS: Partial<Record<Protocol, string>> = {
+  winrm: "WinRM is not supported yet: use OpenSSH Server and an SSH connection instead",
+};
 
 export function isProtocolAvailable(protocol: Protocol): boolean {
-  return PROTOCOL_PHASE[protocol] <= BUILT_PHASE;
+  return PROTOCOL_PHASE[protocol] <= BUILT_PHASE && DEFERRED_PROTOCOLS[protocol] === undefined;
+}
+
+/** Connections whose sub-tab is read-only for viewers (the Services list). */
+export function viewerCanOpen(protocol: Protocol): boolean {
+  return protocol === "docker";
+}
+
+/** Panel request for the Services panel of one connection (SSH → systemd/Windows, Docker). */
+export function servicesPanelRequest(
+  device: Pick<Device, "id" | "name">,
+  connectionId: string,
+  kind: ServiceKind,
+): OpenPanelRequest {
+  return {
+    id: `services:${connectionId}`,
+    component: "services",
+    title: `${kind === "docker" ? "Docker" : "Services"}: ${device.name}`,
+    params: { connectionId, kind, label: `${SERVICE_KIND_LABELS[kind]} · ${device.name}` },
+  };
 }
 
 /** Panel request for a new SSH terminal sub-tab on this connection. */
@@ -75,6 +99,8 @@ export function connectPanelRequest(
   if (connection.protocol === "ssh") return sshPanelRequest(device, connection);
   if (isGuacProtocol(connection.protocol)) return remotePanelRequest(device, connection);
   if (connection.protocol === "web") return webPanelRequest(device, connection);
+  if (connection.protocol === "docker")
+    return servicesPanelRequest(device, connection.id, "docker");
   return null;
 }
 

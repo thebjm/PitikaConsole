@@ -97,7 +97,7 @@ async function openChooser() {
 }
 
 describe("Connect chooser", () => {
-  it("lists every connection, marks future protocols, and does not open the edit form", async () => {
+  it("lists every connection plus Services, and does not open the edit form", async () => {
     renderSidebar([device([...FULL, DOCKER])]);
     const menu = await openChooser();
     expect(openPanel).not.toHaveBeenCalled();
@@ -106,21 +106,60 @@ describe("Connect chooser", () => {
       expect.stringContaining("SSH"),
       expect.stringContaining("RDP"),
       expect.stringContaining("Web"),
-      expect.stringContaining("Docker"),
+      expect.stringContaining("Docker containers"),
+      expect.stringContaining("Services (systemd)"),
       "Edit device…",
     ]);
     expect(await within(menu).findAllByText(/admin \(nmsadmin\)/)).toHaveLength(2);
-    expect(items[0]).not.toHaveAttribute("aria-disabled", "true");
-    expect(items[1]).not.toHaveAttribute("aria-disabled", "true");
+    for (const item of items.slice(0, 5)) expect(item).not.toHaveAttribute("aria-disabled", "true");
     expect(items[1]).not.toHaveTextContent("Coming in Phase");
-    expect(items[2]).not.toHaveAttribute("aria-disabled", "true");
     expect(items[2]).toHaveTextContent("https://192.168.77.129/");
-    expect(items[3]).toHaveAttribute("aria-disabled", "true");
-    expect(items[3]).toHaveTextContent("Coming in Phase 5");
     expect(items[0]).toHaveFocus();
 
     await userEvent.click(items[3] as HTMLElement);
+    expect(openPanel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: `services:${DOCKER.id}`,
+        component: "services",
+        params: expect.objectContaining({ connectionId: DOCKER.id, kind: "docker" }) as unknown,
+      }),
+    );
+  });
+
+  it("opens the systemd Services panel from the SSH connection", async () => {
+    renderSidebar([device(FULL)]);
+    const menu = await openChooser();
+    await userEvent.click(within(menu).getByRole("menuitem", { name: /Services \(systemd\)/ }));
+    expect(openPanel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: `services:${FULL[0]?.id ?? ""}`,
+        title: "Services: nmsserver",
+        params: expect.objectContaining({ kind: "systemd" }) as unknown,
+      }),
+    );
+  });
+
+  it("explains that WinRM is deferred and offers Windows services over SSH", async () => {
+    const win = { ...device([conn("1", "ssh", 22), conn("5", "winrm", 5985)]), osType: "windows" };
+    renderSidebar([win]);
+    const menu = await openChooser();
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items[1]).toHaveAttribute("aria-disabled", "true");
+    expect(items[1]).toHaveTextContent("use OpenSSH");
+    expect(items[2]).toHaveTextContent("Windows services");
+    await userEvent.click(items[1] as HTMLElement);
     expect(openPanel).not.toHaveBeenCalled();
+  });
+
+  it("lets viewers open Services read-only but not sessions", async () => {
+    renderSidebar([device([...FULL, DOCKER])], viewerSession);
+    const menu = await openChooser();
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items[0]).toHaveAttribute("aria-disabled", "true");
+    expect(items[3]).not.toHaveAttribute("aria-disabled", "true");
+    expect(items[4]).toHaveTextContent("read-only list");
+    await userEvent.click(items[4] as HTMLElement);
+    expect(openPanel).toHaveBeenCalledWith(expect.objectContaining({ component: "services" }));
   });
 
   it("opens a web tab from the Web entry", async () => {
@@ -211,7 +250,7 @@ describe("Connect chooser", () => {
     await userEvent.keyboard("{ArrowDown}");
     expect(items[1]).toHaveFocus();
     await userEvent.keyboard("{ArrowUp}{ArrowUp}");
-    expect(items[3]).toHaveFocus();
+    expect(items[4]).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(row).toHaveFocus();

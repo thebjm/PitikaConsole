@@ -68,6 +68,19 @@ import type {
 } from "./ssh.js";
 import type { HealthResponse } from "./schemas.js";
 import { GuacInfoSchema } from "./guac.js";
+import {
+  ServiceActionResponseSchema,
+  ServiceDetailsSchema,
+  ServiceListResponseSchema,
+  ServiceLogTicketResponseSchema,
+} from "./services.js";
+import type {
+  ServiceAction,
+  ServiceActionResponse,
+  ServiceDetails,
+  ServiceListResponse,
+  ServiceLogTicketResponse,
+} from "./services.js";
 import type { GuacInfo } from "./guac.js";
 
 export class ApiError extends Error {
@@ -169,6 +182,18 @@ export interface ApiClient {
   ): Promise<SftpOkResponse>;
   /** URL for a browser download (GET with the session cookie). */
   sftpDownloadUrl(sessionId: string, path: string): string;
+
+  /** Services panel: systemd units / Windows services / containers behind a connection. */
+  listServices(connectionId: string, signal?: AbortSignal): Promise<ServiceListResponse>;
+  getService(connectionId: string, id: string, signal?: AbortSignal): Promise<ServiceDetails>;
+  /** Start, stop or restart. Always sends confirm: true; ask the user before calling. */
+  serviceAction(
+    connectionId: string,
+    id: string,
+    action: ServiceAction,
+  ): Promise<ServiceActionResponse>;
+  /** Single-use token for `WS /tunnels/logs?token=` (live logs of one service). */
+  createServiceLogTicket(connectionId: string, id: string): Promise<ServiceLogTicketResponse>;
 }
 
 export function normalizeBaseUrl(baseUrl: string): string {
@@ -394,5 +419,27 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     sftpDownloadUrl: (sessionId, path) =>
       `${baseUrl}${API_ROUTES.sftp}/${enc(sessionId)}/download${toQueryString({ path })}`,
+
+    listServices: (connectionId, signal) =>
+      get(`${API_ROUTES.services}/${enc(connectionId)}`, ServiceListResponseSchema, signal),
+    getService: (connectionId, id, signal) =>
+      get(
+        `${API_ROUTES.services}/${enc(connectionId)}/items/${enc(id)}`,
+        ServiceDetailsSchema,
+        signal,
+      ),
+    serviceAction: (connectionId, id, action) =>
+      send(
+        "POST",
+        `${API_ROUTES.services}/${enc(connectionId)}/items/${enc(id)}/actions`,
+        ServiceActionResponseSchema,
+        { action, confirm: true },
+      ),
+    createServiceLogTicket: (connectionId, id) =>
+      send(
+        "POST",
+        `${API_ROUTES.services}/${enc(connectionId)}/items/${enc(id)}/logs`,
+        ServiceLogTicketResponseSchema,
+      ),
   };
 }

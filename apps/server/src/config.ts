@@ -124,6 +124,20 @@ const EnvSchema = z.object({
     .min(1)
     .max(100 * 1024)
     .default(256),
+  PITIKA_SERVICES_COMMAND_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(600).default(45),
+  PITIKA_SERVICES_MAX_LOG_STREAMS_PER_USER: z.coerce.number().int().min(1).max(50).default(5),
+  PITIKA_SERVICES_LOG_TAIL_LINES: z.coerce.number().int().min(0).max(5000).default(200),
+  PITIKA_SERVICES_LOG_MAX_LINES_PER_SECOND: z.coerce
+    .number()
+    .int()
+    .min(10)
+    .max(10_000)
+    .default(500),
+  PITIKA_SERVICES_LOG_MAX_MINUTES: z.coerce
+    .number()
+    .min(1)
+    .max(24 * 60)
+    .default(120),
 });
 
 export interface ServerConfig {
@@ -177,6 +191,12 @@ export interface ServerConfig {
   /** HTML/CSS larger than this is passed through without URL rewriting. */
   webMaxRewriteBytes: number;
   webMaxUploadBytes: number;
+  /** Services panel (Phase 5). */
+  servicesCommandTimeoutMs: number;
+  servicesMaxLogStreamsPerUser: number;
+  servicesLogTailLines: number;
+  servicesLogMaxLinesPerSecond: number;
+  servicesLogMaxMs: number;
 }
 
 export class ConfigError extends Error {
@@ -256,5 +276,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     webResponseTimeoutMs: parsed.PITIKA_WEB_RESPONSE_TIMEOUT_SECONDS * 1000,
     webMaxRewriteBytes: Math.round(parsed.PITIKA_WEB_MAX_REWRITE_MB * 1024 * 1024),
     webMaxUploadBytes: Math.round(parsed.PITIKA_WEB_MAX_UPLOAD_MB * 1024 * 1024),
+    servicesCommandTimeoutMs: parsed.PITIKA_SERVICES_COMMAND_TIMEOUT_SECONDS * 1000,
+    servicesMaxLogStreamsPerUser: parsed.PITIKA_SERVICES_MAX_LOG_STREAMS_PER_USER,
+    servicesLogTailLines: parsed.PITIKA_SERVICES_LOG_TAIL_LINES,
+    servicesLogMaxLinesPerSecond: parsed.PITIKA_SERVICES_LOG_MAX_LINES_PER_SECOND,
+    servicesLogMaxMs: Math.round(parsed.PITIKA_SERVICES_LOG_MAX_MINUTES * 60_000),
   };
 }
