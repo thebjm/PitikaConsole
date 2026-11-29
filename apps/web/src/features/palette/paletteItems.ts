@@ -143,6 +143,19 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     });
     items.push(page("credentials", "Credentials", "Credentials", ["logins", "passwords", "keys"]));
     items.push(page("sessions", "Sessions", "Sessions & host keys", ["fingerprints"]));
+    items.push(
+      page("discovery", "Discovery", "Network discovery", ["scan", "find hosts", "ports"]),
+    );
+    items.push(
+      page("import", "Import", "Import devices", [
+        "csv",
+        "ssh config",
+        "mremoteng",
+        "remmina",
+        "putty",
+      ]),
+    );
+    items.push(page("recordings", "Recordings", "Recordings", ["replay", "playback", "asciicast"]));
   }
   if (ctx.isAdmin) {
     items.push(page("users", "Users", "Users", ["accounts", "roles"]));

@@ -37,6 +37,8 @@ describe("migrations", () => {
         "sessions",
         "users",
         "vault_meta",
+        "app_settings",
+        "session_recordings",
       ]),
     );
     expect(db.$client.pragma("foreign_keys", { simple: true })).toBe(1);

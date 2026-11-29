@@ -83,6 +83,19 @@ export function UserMenu() {
                 title: "Sessions",
               })
             : null}
+          {isOperator
+            ? item("Network discovery", {
+                id: "discovery",
+                component: "discovery",
+                title: "Discovery",
+              })
+            : null}
+          {isOperator
+            ? item("Import devices", { id: "import", component: "import", title: "Import" })
+            : null}
+          {isOperator
+            ? item("Recordings", { id: "recordings", component: "recordings", title: "Recordings" })
+            : null}
           {isAdmin ? item("Users", { id: "users", component: "users", title: "Users" }) : null}
           {isAdmin
             ? item("Audit log", { id: "audit", component: "audit", title: "Audit log" })
@@ -98,6 +111,16 @@ export function UserMenu() {
               className="block px-3 py-1.5 text-sm pointer-coarse:py-3 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               Export inventory (JSON, no secrets)
+            </a>
+          ) : null}
+          {isAdmin ? (
+            <a
+              role="menuitem"
+              href={apiClient.inventoryCsvUrl()}
+              download
+              className="block px-3 py-1.5 text-sm pointer-coarse:py-3 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              Export inventory (CSV, no secrets)
             </a>
           ) : null}
           {isAdmin && vault.data && !vault.data.locked ? (

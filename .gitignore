@@ -26,7 +26,8 @@ coverage/
 data/
 /vault/
 *.vault
-recordings/
+# Anchored: a bare `recordings/` would also hide the recordings source folders.
+/recordings/
 deploy/data/
 
 # Test artifacts

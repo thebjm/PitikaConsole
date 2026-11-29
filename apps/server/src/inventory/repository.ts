@@ -226,6 +226,28 @@ export class InventoryRepository {
     return this.withConnections(rows);
   }
 
+  /**
+   * Devices whose host matches one of the given hosts (case-insensitive), keyed by the lowercased
+   * host. Used by discovery to mark addresses already in the inventory.
+   */
+  devicesByHost(hosts: string[]): Map<string, { id: string; name: string }[]> {
+    const wanted = new Set(hosts.map((h) => h.toLowerCase()));
+    const result = new Map<string, { id: string; name: string }[]>();
+    if (wanted.size === 0) return result;
+    const rows = this.db
+      .select({ id: devices.id, name: devices.name, host: devices.host })
+      .from(devices)
+      .all();
+    for (const row of rows) {
+      const key = row.host.toLowerCase().replace(/\.$/, "");
+      if (!wanted.has(key)) continue;
+      const list = result.get(key) ?? [];
+      list.push({ id: row.id, name: row.name });
+      result.set(key, list);
+    }
+    return result;
+  }
+
   getDevice(id: string): Device {
     const row = this.db.select().from(devices).where(eq(devices.id, id)).get();
     if (row === undefined) throw notFound("No such device");

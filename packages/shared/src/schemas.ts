@@ -35,6 +35,12 @@ export const API_ROUTES = {
   services: `${API_PREFIX}/services`,
   logsTunnel: `${API_PREFIX}/tunnels/logs`,
   preferences: `${API_PREFIX}/me/preferences`,
+  settings: `${API_PREFIX}/settings`,
+  discoveryScans: `${API_PREFIX}/discovery/scans`,
+  importPreview: `${API_PREFIX}/import/preview`,
+  importCommit: `${API_PREFIX}/import/commit`,
+  recordings: `${API_PREFIX}/recordings`,
+  recordingStorage: `${API_PREFIX}/recording-storage`,
 } as const;
 
 /** Web tabs: the reverse proxy lives outside the API prefix, at `/proxy/<connectionId>/<token>/`. */

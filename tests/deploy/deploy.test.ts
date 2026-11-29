@@ -97,10 +97,18 @@ describe(".gitignore", () => {
   const gitignore = read(".gitignore");
 
   it("keeps secrets, databases, vault data and recordings out of Git", () => {
-    for (const pattern of [".env", "*.db", "*.sqlite", "/vault/", "recordings/", "node_modules/"]) {
+    for (const pattern of [
+      ".env",
+      "*.db",
+      "*.sqlite",
+      "/vault/",
+      "/recordings/",
+      "node_modules/",
+    ]) {
       expect(gitignore.split("\n")).toContain(pattern);
     }
-    // A bare "vault/" would also ignore the vault source folders.
+    // Bare "vault/" or "recordings/" would also ignore the source folders with those names.
     expect(gitignore.split("\n")).not.toContain("vault/");
+    expect(gitignore.split("\n")).not.toContain("recordings/");
   });
 });

@@ -40,6 +40,14 @@ services:
       PITIKA_GUACD_DRIVE_ROOT: ${PITIKA_GUACD_DRIVE_ROOT:-/tmp}
       PITIKA_GUAC_MAX_UPLOAD_MB: ${PITIKA_GUAC_MAX_UPLOAD_MB:-200}
       PITIKA_GUAC_MAX_DOWNLOAD_MB: ${PITIKA_GUAC_MAX_DOWNLOAD_MB:-2048}
+      # Session recordings (Phase 6B). SSH recordings go to /app/data/recordings by default.
+      # RDP/VNC/Telnet recordings need a folder shared with guacd; to enable them, uncomment
+      # these two lines, the pitika-recordings volume lines below (server and guacd) and the
+      # volume at the bottom. guacd writes as its own non-root user (check with
+      # `docker compose exec guacd id`), so the volume must be writable by that uid and
+      # readable by the server's user.
+      # PITIKA_GUACD_RECORDING_DIR: /recordings
+      # PITIKA_RECORDING_LOCAL_DIR: /app/recordings
     expose:
       - "8080"
     networks:
@@ -53,6 +61,7 @@ services:
       - /tmp
     volumes:
       - pitika-data:/app/data
+      # - pitika-recordings:/app/recordings
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -81,6 +90,8 @@ services:
     # RDP drive folders (/tmp/pitika-<session>) stay in memory, capped, and vanish on restart.
     tmpfs:
       - /tmp:size=${PITIKA_GUACD_DRIVE_TMPFS_SIZE:-1g},mode=1777
+    # volumes:
+    #   - pitika-recordings:/recordings
     security_opt:
       - no-new-privileges:true
 
@@ -111,3 +122,4 @@ volumes:
   pitika-data: {}
   caddy-data: {}
   caddy-config: {}
+  # pitika-recordings: {}

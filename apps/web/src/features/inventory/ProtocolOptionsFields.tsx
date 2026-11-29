@@ -1,7 +1,9 @@
+import { useContext } from "react";
 import type { ReactNode } from "react";
 import { RDP_KEYBOARD_LAYOUTS, TERMINAL_COLOR_SCHEMES } from "@pitikaconsole/shared";
 import type { Protocol } from "@pitikaconsole/shared";
 import { SelectField, TextField } from "../../components/ui";
+import { SessionContext } from "../../lib/session";
 import { hasStructuredOptions, parseOptionsText, patchOptionsText } from "./protocolOptions";
 
 interface Props {
@@ -22,6 +24,9 @@ export function ProtocolOptionsFields({
   onChange,
   credentialType = null,
 }: Props) {
+  // Context directly (not useHasRole) so the fields also render without a signed-in session.
+  const session = useContext(SessionContext);
+  const isAdmin = session?.user.role === "admin";
   const options = parseOptionsText(optionsJson);
   if (!hasStructuredOptions(protocol)) return null;
   if (options === null) {
@@ -55,6 +60,28 @@ export function ProtocolOptionsFields({
       <span>
         {label}
         {hint ? <span className="block text-xs text-slate-500">{hint}</span> : null}
+      </span>
+    </label>
+  );
+  // Session recording is an admin decision; the server refuses the change from anyone else.
+  const record = (
+    <label className="flex items-start gap-2 text-sm" key="record">
+      <input
+        type="checkbox"
+        className="mt-1"
+        disabled={!isAdmin}
+        checked={bool("record", false)}
+        onChange={(e) => {
+          set("record", e.target.checked ? true : undefined);
+        }}
+      />
+      <span>
+        Record sessions
+        <span className="block text-xs text-slate-500">
+          {isAdmin
+            ? "Records what the screen or terminal shows (never keystrokes) when Recordings → Record sessions is “Per connection”. Users see a REC badge while recording."
+            : "Only admins can change this."}
+        </span>
       </span>
     </label>
   );
@@ -119,6 +146,7 @@ export function ProtocolOptionsFields({
               </span>
             </label>
           ) : null}
+          {record}
         </div>
       </fieldset>
     );
@@ -309,6 +337,7 @@ export function ProtocolOptionsFields({
           )}
           {check("audio", "Play remote sound", true)}
           {check("console", "Admin console session (mstsc /admin)", false)}
+          {record}
         </div>
       </fieldset>
     );
@@ -331,6 +360,7 @@ export function ProtocolOptionsFields({
         <div className="space-y-2 sm:col-span-3">
           {check("clipboard", "Clipboard sharing", true)}
           {check("readOnly", "View only (no keyboard or mouse)", false)}
+          {record}
         </div>
       </fieldset>
     );
@@ -394,7 +424,10 @@ export function ProtocolOptionsFields({
           setNumber("scrollback", e.target.value);
         }}
       />
-      <div className="sm:col-span-3">{check("clipboard", "Clipboard sharing", true)}</div>
+      <div className="space-y-2 sm:col-span-3">
+        {check("clipboard", "Clipboard sharing", true)}
+        {record}
+      </div>
     </fieldset>
   );
 }

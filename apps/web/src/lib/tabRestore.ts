@@ -28,6 +28,11 @@ const PAGE_PANELS = new Set<string>([
   "sessions",
   "settings",
   "device",
+  "discovery",
+  "import",
+  "recordings",
+  // A replay only reads a saved file (no connection to a device), so it comes back as it was.
+  "recording",
 ]);
 
 /** Panels that connect to a device; restored as placeholders. */
@@ -36,6 +41,7 @@ const SESSION_PANELS = new Set<string>(["terminal", "remote", "web", "services"]
 /** The only params kept per panel kind; anything else (live session ids...) is dropped. */
 const PARAM_KEYS: Record<string, readonly string[]> = {
   device: ["deviceId"],
+  recording: ["recordingId", "label"],
   terminal: ["connectionId", "label"],
   remote: ["connectionId", "protocol", "label"],
   web: ["connectionId", "label"],

@@ -1,13 +1,14 @@
 // End-to-end SSH tests: the real app on a loopback port, a real WebSocket client, and in-process
 // ssh2 servers standing in for the device and the jump host.
 import type { AddressInfo } from "node:net";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseSshServerMessage } from "@pitikaconsole/shared";
+import { parseAsciicast, parseSshServerMessage } from "@pitikaconsole/shared";
 import type { SshServerMessage } from "@pitikaconsole/shared";
 import { sshHostKeys } from "../db/schema.js";
 import type { TestClient } from "../test/helpers.js";
@@ -639,5 +640,74 @@ describe("SFTP browser", () => {
     t.socket.close();
     await t.until(() => t.closeCode !== null, "closed");
     expect((await h.admin.get(`${sftp}/list`)).statusCode).toBe(404);
+  });
+});
+
+describe("SSH session recording", () => {
+  it("records output only (asciicast v2) when an admin turned it on, and shows REC", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pitika-ssh-rec-"));
+    cleanup.push(() => {
+      rmSync(dir, { recursive: true, force: true });
+      return Promise.resolve();
+    });
+    const h = await harness({ PITIKA_RECORDING_DIR: dir });
+    const cred = await credential(h.admin, {
+      label: "alice",
+      username: "alice",
+      secretType: "password",
+      secret: PASSWORD,
+    });
+    const plain = await sshDevice(h.admin, "plain", h.device.port, cred);
+    const recorded = await sshDevice(h.admin, "rec", h.device.port, cred, { record: true });
+
+    // Not recorded without the flag.
+    const first = await connectReady(h, h.admin, plain.connectionId);
+    expect(
+      first.t.has((m) => m.type === "status" && m.state === "ready" && m.recording === true),
+    ).toBe(false);
+    first.t.socket.close();
+    await first.t.until(() => first.t.closeCode !== null, "closed");
+
+    const opened = await openSession(h, h.admin, recorded.connectionId);
+    expect(opened.session).toMatchObject({ recording: true });
+    const second = await connectReady(h, h.admin, recorded.connectionId);
+    expect(
+      second.t.has((m) => m.type === "status" && m.state === "ready" && m.recording === true),
+    ).toBe(true);
+    second.t.type("hello\r");
+    await second.t.until(() => second.t.output.includes("you typed: hello"), "echo");
+    second.t.sendJson({ type: "resize", cols: 120, rows: 40 });
+    await second.t.until(() => h.device.sizes.some((s) => s.cols === 120), "resize");
+    second.t.type("exit\r");
+    await second.t.until(() => second.t.closeCode !== null, "close");
+    await h.admin.delete(`/api/v1/sessions/${opened.session.id}`);
+
+    const list = (await h.admin.get("/api/v1/recordings")).json<{
+      items: {
+        id: string;
+        status: string;
+        protocol: string;
+        deviceName: string;
+        sizeBytes: number;
+      }[];
+    }>().items;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ status: "complete", protocol: "ssh", deviceName: "rec" });
+    const file = await h.admin.get(`/api/v1/recordings/${list[0]?.id ?? ""}/file`);
+    const cast = parseAsciicast(file.body);
+    expect(cast.header).toMatchObject({ width: 100, height: 30 });
+    const output = cast.events
+      .filter((e) => e.type === "o")
+      .map((e) => e.data)
+      .join("");
+    expect(output).toContain("welcome to the test shell");
+    expect(output).toContain("you typed: hello");
+    expect(cast.events.some((e) => e.type === "i")).toBe(false);
+    expect(cast.events).toContainEqual(expect.objectContaining({ type: "r", data: "120x40" }));
+    expect(file.body).not.toContain(PASSWORD);
+
+    const actions = await auditActions(h.admin);
+    const opens = actions.filter((a) => a.action === "session.open").map((a) => a.detail);
+    expect(opens).toContainEqual(expect.objectContaining({ recording: list[0]?.id }));
   });
 });

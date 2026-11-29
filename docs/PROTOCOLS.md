@@ -43,7 +43,7 @@ Schemas live in `packages/shared/src/ssh.ts`.
 
 | Direction       | Message                                                                                              | Meaning                                               |
 | --------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| server → client | `{ "type": "status", "state": "connecting"\|"authenticating"\|"ready", "message"? }`                 | progress; terminal bytes flow after `ready`           |
+| server → client | `{ "type": "status", "state": "connecting"\|"authenticating"\|"ready", "message"?, "recording"? }`   | progress; `recording: true` shows the REC badge       |
 | server → client | `{ "type": "hostkey.prompt", "role": "target"\|"jump", "host", "port", "algorithm", "fingerprint" }` | unknown host key: wait for an answer                  |
 | client → server | `{ "type": "hostkey.answer", "accept": true\|false }`                                                | trust (stored) or reject (`hostkey_rejected`, closes) |
 | client → server | `{ "type": "resize", "cols": 1–1000, "rows": 1–500 }`                                                | PTY window change                                     |
@@ -118,3 +118,16 @@ Option → guacd parameter mapping:
 | `audio: false` / `console`                                                                | `disable-audio` / `console`                                                                  |                       |                                                                                                |
 | `readOnly`, `cursor`                                                                      |                                                                                              | `read-only`, `cursor` |                                                                                                |
 | `terminalType`, `fontSize`, `colorScheme`, `scrollback`, `usernameRegex`, `passwordRegex` |                                                                                              |                       | `terminal-type`, `font-size`, `color-scheme`, `scrollback`, `username-regex`, `password-regex` |
+
+## Session recordings (Phase 6B)
+
+- **SSH**: [asciicast v2](https://docs.asciinema.org/manual/asciicast/v2/). The first line is a
+  header `{"version":2,"width","height","timestamp","title"?,"env"?}`; each further line is
+  `[seconds, "o", data]` (output) or `[seconds, "r", "COLSxROWS"]` (resize). A `"m"` marker
+  is written when the size cap stops the recording. Input (`"i"`) events are never written,
+  and the player skips them in foreign files.
+- **RDP / VNC / Telnet**: the Guacamole protocol stream as guacd writes it (`recording-path`,
+  `recording-name=<id>.guac`, `create-recording-path=true`; never `recording-include-keys`),
+  played by `Guacamole.SessionRecording`.
+- `GET /api/v1/recordings/:id/file` serves either file (`application/x-asciicast` or
+  `application/octet-stream`) to its owner or an admin, and audits `recording.view`.

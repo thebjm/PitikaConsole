@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { blob, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import type { RecordingStorage } from "@pitikaconsole/shared";
 
 /**
  * SQLite schema (Drizzle). IDs are UUID v7 strings, timestamps ISO 8601 UTC strings, booleans
@@ -201,3 +202,59 @@ export const userPreferences = sqliteTable("user_preferences", {
   data: text("data", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+/** Server-wide settings edited by admins (recording mode, retention, discovery). Never secrets. */
+export const appSettings = sqliteTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+  updatedAt: text("updated_at").notNull(),
+  updatedBy: text("updated_by"),
+});
+
+/**
+ * Session recordings (metadata; the files live in the recordings folder). Like the audit log,
+ * user/device/connection ids are not foreign keys so a recording survives the device it shows.
+ */
+export const sessionRecordings = sqliteTable(
+  "session_recordings",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id").notNull(),
+    protocol: text("protocol", { enum: ["ssh", "rdp", "vnc", "telnet"] }).notNull(),
+    format: text("format", { enum: ["asciicast", "guac"] }).notNull(),
+    userId: text("user_id").notNull(),
+    username: text("username").notNull(),
+    deviceId: text("device_id"),
+    deviceName: text("device_name").notNull(),
+    connectionId: text("connection_id"),
+    host: text("host").notNull(),
+    fileName: text("file_name").notNull(),
+    startedAt: text("started_at").notNull(),
+    endedAt: text("ended_at"),
+    sizeBytes: integer("size_bytes").notNull().default(0),
+    status: text("status", {
+      enum: ["recording", "complete", "truncated", "missing", "failed"],
+    }).notNull(),
+    /** Storage target chosen when the session started (no secrets: ids and paths only). */
+    storage: text("storage", { mode: "json" })
+      .$type<RecordingStorage>()
+      .notNull()
+      .default({ type: "staging" }),
+    storageLabel: text("storage_label").notNull().default("Built-in recordings folder"),
+    /** Move to the target: pending/uploading (file still in staging), stored, failed. */
+    transfer: text("transfer", { enum: ["pending", "uploading", "stored", "failed"] })
+      .notNull()
+      .default("stored"),
+    transferError: text("transfer_error"),
+    transferAttempts: integer("transfer_attempts").notNull().default(0),
+    nextAttemptAt: text("next_attempt_at"),
+  },
+  (table) => [
+    index("recordings_started").on(table.startedAt),
+    index("recordings_user").on(table.userId),
+    index("recordings_session").on(table.sessionId),
+    index("recordings_transfer").on(table.transfer),
+  ],
+);
+
+export type SessionRecordingRow = typeof sessionRecordings.$inferSelect;

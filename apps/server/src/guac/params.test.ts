@@ -245,7 +245,7 @@ describe("buildGuacParams", () => {
   });
 
   it("never emits a parameter outside the per-protocol allowlist", () => {
-    const dangerous = ["recording-path", "typescript-path", "sftp-hostname", "remote-app"];
+    const dangerous = ["recording-include-keys", "typescript-path", "sftp-hostname", "remote-app"];
     for (const protocol of ["rdp", "vnc", "telnet"] as const) {
       for (const name of dangerous) expect(GUAC_ALLOWED_PARAMS[protocol].has(name)).toBe(false);
       const plan = resolveGuacPlan(view([password]), connection(protocol), true);
@@ -255,6 +255,28 @@ describe("buildGuacParams", () => {
     }
     // Every option a schema accepts is covered by the builder (no silently ignored fields).
     expect(Object.keys(ConnectionOptionsSchemas.rdp.shape)).toContain("keyboardLayout");
+  });
+});
+
+describe("session recording params", () => {
+  it("are sent only when a recording target is given, never with keystrokes", () => {
+    for (const protocol of ["rdp", "vnc", "telnet"] as const) {
+      const plan = resolveGuacPlan(view([password]), connection(protocol), true);
+      const plain = build(plan);
+      expect(plain.has("recording-path")).toBe(false);
+      expect(plain.has("recording-name")).toBe(false);
+      expect(plain.has("create-recording-path")).toBe(false);
+      const recorded = buildGuacParams(plan, {
+        client,
+        password: "s3cret",
+        drivePath: null,
+        recording: { path: "/recordings", name: "abc.guac" },
+      });
+      expect(recorded.get("recording-path")).toBe("/recordings");
+      expect(recorded.get("recording-name")).toBe("abc.guac");
+      expect(recorded.get("create-recording-path")).toBe("true");
+      expect(recorded.has("recording-include-keys")).toBe(false);
+    }
   });
 });
 

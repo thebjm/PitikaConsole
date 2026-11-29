@@ -1,6 +1,9 @@
 // End-to-end guacd tests: the real app on a loopback port, a real WebSocket client speaking the
 // Guacamole protocol like guacamole-common-js, and an in-process fake guacd (no Docker needed).
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
@@ -633,5 +636,59 @@ describe("guacd tunnel: behaves like real guacd 1.6.0 (clipboard/upload freeze f
     expect(t.find("disconnect")).toBeDefined();
     expect(t.find("error")).toBeUndefined();
     expect(t.closeReason).toBe(String(GUAC_STATUS.success));
+  });
+});
+
+describe("guacd session recording", () => {
+  it("asks guacd to record only when configured and enabled, never keystrokes", async () => {
+    const local = mkdtempSync(join(tmpdir(), "pitika-guac-rec-"));
+    cleanup.push(() => {
+      rmSync(local, { recursive: true, force: true });
+      return Promise.resolve();
+    });
+    // Not configured: the flag alone does nothing.
+    const off = await harness();
+    const offCred = await passwordCredential(off.admin);
+    const offRdp = await guacDevice(off.admin, "rdp", offCred, { record: true });
+    const plain = await connectReady(off, off.admin, offRdp);
+    expect(plain.guacd.params.get("recording-path")).toBe("");
+    expect(plain.guacd.params.get("recording-name")).toBe("");
+    plain.t.socket.close();
+
+    const h = await harness({
+      PITIKA_RECORDING_DIR: join(local, "ssh"),
+      PITIKA_GUACD_RECORDING_DIR: "/recordings",
+      PITIKA_RECORDING_LOCAL_DIR: local,
+    });
+    const cred = await passwordCredential(h.admin);
+    const rdp = await guacDevice(h.admin, "rdp", cred, { record: true });
+    const opened = await openSession(h.admin, rdp);
+    expect(opened.session).toMatchObject({ recording: true });
+    const a = await connectReady(h, h.admin, rdp);
+    const name = a.guacd.params.get("recording-name") ?? "";
+    expect(a.guacd.params.get("recording-path")).toBe("/recordings");
+    expect(name).toMatch(/^[0-9a-f-]{36}\.guac$/);
+    expect(a.guacd.params.get("create-recording-path")).toBe("true");
+    expect(a.guacd.params.get("recording-include-keys")).toBe("");
+    // guacd would write the file into the shared folder.
+    writeFileSync(join(local, name), "4.size,1.0,4.1024,3.768;");
+    a.t.socket.close();
+    await h.admin.delete(`/api/v1/sessions/${opened.session.id}`);
+
+    // Finalised a few seconds after the session ends.
+    const deadline = Date.now() + 8000;
+    let items: { status: string; protocol: string; sizeBytes: number }[] = [];
+    while (Date.now() < deadline) {
+      items = (await h.admin.get("/api/v1/recordings")).json<{ items: typeof items }>().items;
+      if (items[0]?.status !== "recording") break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    expect(items[0]).toMatchObject({ status: "complete", protocol: "rdp", sizeBytes: 24 });
+
+    // Global mode "off" wins over the flag.
+    await h.admin.put("/api/v1/settings", { recordings: { mode: "off" } });
+    const b = await connectReady(h, h.admin, rdp);
+    expect(b.guacd.params.get("recording-path")).toBe("");
+    b.t.socket.close();
   });
 });

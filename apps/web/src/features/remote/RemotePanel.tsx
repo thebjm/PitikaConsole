@@ -24,6 +24,7 @@ import {
 } from "./remote";
 import type { RemoteSize } from "./remote";
 import { sendFileOverStream } from "./upload";
+import { RecBadge } from "../recordings/RecBadge";
 
 type Client = GuacamoleNs.Client;
 type Tunnel = GuacamoleNs.WebSocketTunnel;
@@ -100,6 +101,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
 
   const [phase, setPhase] = useState<Phase>("idle");
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [remoteName, setRemoteName] = useState<string | null>(null);
@@ -198,6 +200,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
       return;
     }
     setSessionId(created.session.id);
+    setRecording(created.session.recording === true);
     setPhase("connecting");
 
     const tunnel = new Guacamole.WebSocketTunnel(
@@ -650,6 +653,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
             >
               {ready && unstable ? "Connection unstable" : PHASE_LABEL[phase]}
             </span>
+            {recording && !closed ? <RecBadge /> : null}
             <span className="truncate text-slate-500">
               {protocol.toUpperCase()} · {label}
               {remoteName ? ` · ${remoteName}` : ""}
@@ -911,6 +915,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
         >
           {ready && unstable ? "Unstable" : PHASE_LABEL[phase]}
         </span>
+        {recording && !closed ? <RecBadge /> : null}
         {closed ? (
           <Button className={toolbarButton} onClick={reconnect}>
             Reconnect

@@ -2,7 +2,10 @@ import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { AuditResult } from "@pitikaconsole/shared";
 import { Button, ErrorText, SelectField, TextField } from "../../components/ui";
+import type { Recording } from "@pitikaconsole/shared";
 import { apiClient, queryKeys } from "../../lib/api";
+import { useWorkspaceStore } from "../../stores/workspace";
+import { recordingIdOf, recordingPanelRequest } from "../recordings/links";
 import { auditToCsv, localToIso } from "./auditCsv";
 
 const PAGE_SIZE = 50;
@@ -21,6 +24,9 @@ const ACTION_PRESETS = [
   ["user.*", "User changes"],
   ["vault.*", "Vault"],
   ["access.denied", "Access denied"],
+  ["discovery.*", "Discovery scans"],
+  ["inventory.import", "Imports"],
+  ["recording.*", "Recordings (views, deletes, cleanup)"],
 ] as const;
 
 function download(name: string, text: string): void {
@@ -38,6 +44,7 @@ function download(name: string, text: string): void {
 
 /** Read-only, newest-first view of the append-only audit log (admins). */
 export function AuditPanel() {
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
   const [action, setAction] = useState("");
   const [user, setUser] = useState("");
   const [device, setDevice] = useState("");
@@ -250,6 +257,31 @@ export function AuditPanel() {
                   {entry.detail ? (
                     <span className="block text-slate-500">{JSON.stringify(entry.detail)}</span>
                   ) : null}
+                  {(() => {
+                    const recordingId =
+                      recordingIdOf(entry.detail) ??
+                      (entry.target?.startsWith("recording:") === true &&
+                      entry.action !== "recording.delete"
+                        ? recordingIdOf({ recording: entry.target.slice("recording:".length) })
+                        : null);
+                    return recordingId ? (
+                      <Button
+                        variant="ghost"
+                        className="mt-1 !px-2 !py-0.5 font-sans text-xs"
+                        onClick={() => {
+                          openPanel(
+                            recordingPanelRequest({
+                              id: recordingId,
+                              deviceName: entry.deviceId ? deviceName(entry.deviceId) : "session",
+                              protocol: (entry.protocol ?? "session") as Recording["protocol"],
+                            }),
+                          );
+                        }}
+                      >
+                        Play recording
+                      </Button>
+                    ) : null;
+                  })()}
                 </td>
                 <td className="py-1.5 text-slate-500">{entry.clientIp ?? ""}</td>
               </tr>

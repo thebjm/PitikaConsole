@@ -16,6 +16,7 @@ import type { HostKeyStore } from "./host-keys.js";
 import { SshConfigError, attachSecrets, resolveSshPlan } from "./params.js";
 import type { SecretReader, SshHop, SshInventoryView, SshPlanRef } from "./params.js";
 import { TunnelTokenStore } from "./tunnel-tokens.js";
+import type { RecordingService, SshRecorder } from "../recordings/service.js";
 
 export interface SessionActor {
   userId: string;
@@ -38,6 +39,8 @@ export interface SshSessionManagerOptions {
   connectTimeoutMs: number;
   hostKeyPromptMs: number;
   tokenTtlMs?: number;
+  /** Session recording (Phase 6); absent = never record. */
+  recordings?: Pick<RecordingService, "wants" | "startSsh">;
   now?: () => number;
 }
 
@@ -60,6 +63,7 @@ interface SessionRecord {
   bytesOut: number;
   pendingTimer: NodeJS.Timeout | null;
   initialSize: { cols: number; rows: number };
+  recorder: SshRecorder | null;
 }
 
 /** Pause the SSH stream when the browser falls this far behind. */
@@ -156,6 +160,7 @@ export class SshSessionManager {
       readyAt: null,
       jumpHost: plan.jump?.label ?? null,
       sftpOpen: false,
+      recording: this.options.recordings?.wants("ssh", connection.options) ?? false,
     };
     const record: SessionRecord = {
       info,
@@ -172,6 +177,7 @@ export class SshSessionManager {
       bytesOut: 0,
       pendingTimer: null,
       initialSize: { cols: 80, rows: 24 },
+      recorder: null,
     };
     const issued = this.tokens.issue(id);
     // A session whose tunnel is never opened disappears once its token can no longer be used.
@@ -335,6 +341,7 @@ export class SshSessionManager {
       case "resize":
         record.initialSize = { cols: message.cols, rows: message.rows };
         record.shell?.setWindow(message.rows, message.cols, 0, 0);
+        record.recorder?.resize(message.cols, message.rows);
         break;
       case "hostkey.answer": {
         const prompt = record.prompt;
@@ -487,6 +494,24 @@ export class SshSessionManager {
         return;
       }
       record.shell = shell;
+      if (record.info.recording === true) {
+        record.recorder =
+          this.options.recordings?.startSsh(
+            {
+              sessionId: record.info.id,
+              protocol: "ssh",
+              userId: record.actor.userId,
+              username: record.actor.username,
+              deviceId: record.info.deviceId,
+              deviceName: record.info.deviceName,
+              connectionId: record.info.connectionId,
+              host: record.info.host,
+            },
+            { ...record.initialSize, term: record.plan.term },
+          ) ?? null;
+        // Could not create the file: say so honestly rather than show a REC badge.
+        record.info.recording = record.recorder !== null;
+      }
       record.info.state = "ready";
       record.info.readyAt = nowIso(this.now());
       record.openedAudited = true;
@@ -500,9 +525,14 @@ export class SshSessionManager {
           port: record.plan.target.port,
           remoteUser: record.plan.target.username,
           jumpHost: record.plan.jump?.label ?? null,
+          ...(record.recorder ? { recording: record.recorder.id } : {}),
         },
       });
-      this.send(record, { type: "status", state: "ready" });
+      this.send(record, {
+        type: "status",
+        state: "ready",
+        recording: record.recorder !== null,
+      });
       this.pipeShell(record, shell);
     } catch (error) {
       if (record.closed) return;
@@ -526,6 +556,8 @@ export class SshSessionManager {
   private pipeShell(record: SessionRecord, shell: ClientChannel): void {
     let paused = false;
     const onData = (chunk: Buffer): void => {
+      // Recorded before the socket check so the recording matches what the remote side sent.
+      record.recorder?.output(chunk);
       const socket = record.socket;
       if (socket === null || socket.readyState !== socket.OPEN) return;
       record.bytesOut += chunk.byteLength;
@@ -592,6 +624,9 @@ export class SshSessionManager {
     );
     record.shell?.close();
     record.connection?.close();
+    const recordingId = record.recorder?.id;
+    record.recorder?.close();
+    record.recorder = null;
     this.sessions.delete(record.info.id);
     if (record.openedAudited || wasReady) {
       const opened = record.info.readyAt === null ? this.now() : Date.parse(record.info.readyAt);
@@ -605,6 +640,7 @@ export class SshSessionManager {
           durationSeconds: Math.max(0, Math.round((this.now() - opened) / 1000)),
           bytesIn: record.bytesIn,
           bytesOut: record.bytesOut,
+          ...(recordingId !== undefined ? { recording: recordingId } : {}),
           ...(how.terminatedBy ? { terminatedBy: how.terminatedBy.username } : {}),
         },
       });

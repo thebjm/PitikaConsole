@@ -26,6 +26,8 @@ export interface TunnelState {
   exit: { code: number | null; signal: string | null } | null;
   /** WebSocket close code once closed. */
   closeCode: number | null;
+  /** The server records this session (shows the REC badge). */
+  recording: boolean;
 }
 
 export interface TunnelOptions {
@@ -47,6 +49,7 @@ export const initialTunnelState: TunnelState = {
   error: null,
   exit: null,
   closeCode: null,
+  recording: false,
 };
 
 /** Split terminal input so no frame exceeds the server's limit, e.g. when pasting a big file. */
@@ -164,7 +167,11 @@ export class SshTunnel {
     const message = parsed.message;
     switch (message.type) {
       case "status":
-        this.update({ phase: message.state, prompt: null });
+        this.update({
+          phase: message.state,
+          prompt: null,
+          ...(message.recording !== undefined ? { recording: message.recording } : {}),
+        });
         break;
       case "hostkey.prompt":
         this.update({ phase: "hostkey", prompt: message });

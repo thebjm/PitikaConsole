@@ -11,7 +11,11 @@ const PROTOCOLS = [
     name: "Command palette, tab restore, themes, phone layout, installable app (available)",
     phase: 6,
   },
-  { name: "Network discovery, importers, session recording playback (next)", phase: 6 },
+  {
+    name: "Network discovery, importers, session recording + playback (available)",
+    phase: 6,
+  },
+  { name: "Native desktop and mobile apps (Tauri; only when you ask)", phase: 7 },
 ];
 
 export function WelcomePanel() {
