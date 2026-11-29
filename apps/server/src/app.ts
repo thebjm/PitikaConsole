@@ -31,6 +31,8 @@ import { HttpError } from "./lib/errors.js";
 import { loggerOptions } from "./logger.js";
 import { ESCAPE_CSP, ESCAPE_PAGE, isFrameEscape, webProxyRoutes } from "./proxy/routes.js";
 import { WebSessionManager } from "./proxy/session-manager.js";
+import { ServiceManager } from "./services/manager.js";
+import { serviceRoutes } from "./services/routes.js";
 import { healthRoute } from "./routes/health.js";
 import { wsRoute } from "./routes/ws.js";
 import { HostKeyStore } from "./ssh/host-keys.js";
@@ -219,6 +221,26 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   hub.link((predicate) => {
     web.closeWhere(predicate);
   });
+  const services = new ServiceManager({
+    inventory,
+    readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
+    isVaultLocked: () => vault.isLocked(),
+    hostKeys,
+    audit: (event) => {
+      audit.record(event);
+    },
+    isAuthSessionActive: (id) => auth.isSessionActive(id),
+    commandTimeoutMs: config.servicesCommandTimeoutMs,
+    connectTimeoutMs: config.sshConnectTimeoutMs,
+    maxLogStreamsPerUser: config.servicesMaxLogStreamsPerUser,
+    logTailLines: config.servicesLogTailLines,
+    logMaxLinesPerSecond: config.servicesLogMaxLinesPerSecond,
+    logMaxMs: config.servicesLogMaxMs,
+    now,
+  });
+  hub.link((predicate) => {
+    services.closeWhere(predicate);
+  });
   const ctx: AppContext = {
     config,
     db: database.db,
@@ -233,6 +255,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     ssh,
     guac,
     web,
+    services,
     cookieName: sessionCookieName(config.cookieSecure),
   };
   app.decorate("ctx", ctx);
@@ -248,6 +271,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     ssh.start();
     guac.start();
     web.start();
+    services.start();
     if (config.requireMfaForAll) {
       app.log.info("MFA is required for every account on this server");
     }
@@ -259,6 +283,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     ssh.stop();
     guac.stop();
     web.stop();
+    services.stop();
     vault.stop();
     hub.closeAll();
     database.close();
@@ -341,6 +366,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(sshRoutes, { ctx });
   await app.register(guacRoutes, { ctx });
   await app.register(webProxyRoutes, { ctx });
+  await app.register(serviceRoutes, { ctx });
 
   const webRoot = config.webDistDir === undefined ? undefined : resolve(config.webDistDir);
   if (webRoot !== undefined) {

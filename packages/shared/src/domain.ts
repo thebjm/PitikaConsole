@@ -489,6 +489,22 @@ export const ConnectionOptionsSchemas = {
       .string()
       .regex(/^[a-z0-9-]{1,32}$/)
       .default("xterm-256color"),
+    /**
+     * Services panel over this SSH login: "auto" picks systemd or Windows services from the
+     * device's OS type, "off" hides it. Unset means "auto".
+     */
+    services: z.enum(["auto", "systemd", "windows", "off"]).optional(),
+    /**
+     * Run systemctl start/stop/restart and journalctl through sudo. Without a password sudo runs
+     * non-interactively (`sudo -n`); when sudo asks, the UI prompts for the password (used once,
+     * never stored) unless `sudoUseCredential` supplies it.
+     */
+    sudo: z.boolean().optional(),
+    /**
+     * Give sudo the password of this connection's own (password-type) vault credential. Read on
+     * the server only; key credentials cannot provide it and fall back to the prompt.
+     */
+    sudoUseCredential: z.boolean().optional(),
   }),
   rdp: z.strictObject({
     domain: z.string().trim().max(128).optional(),
@@ -562,8 +578,29 @@ export const ConnectionOptionsSchemas = {
     ignoreCert: z.boolean().default(false),
   }),
   docker: z.strictObject({
+    /**
+     * "ssh": talk to the Docker Engine API through the device's SSH login (forwarded UNIX
+     * socket). "tcp-tls": connect to the daemon's TLS port (the connection's port, default 2376).
+     */
     mode: z.enum(["ssh", "tcp-tls"]).default("ssh"),
     ignoreCert: z.boolean().default(false),
+    /** ssh mode: which SSH connection of the device to use. Unset = its first SSH connection. */
+    sshConnectionId: IdSchema.optional(),
+    /** ssh mode: the daemon socket on the device. Unset = /var/run/docker.sock. */
+    socketPath: z
+      .string()
+      .trim()
+      .regex(/^\/[A-Za-z0-9._/-]{1,200}$/, { error: "Enter an absolute socket path" })
+      .optional(),
+    /** tcp-tls mode: the CA certificate (PEM) that signed the daemon's certificate. Not secret. */
+    caCertPem: z
+      .string()
+      .trim()
+      .max(20_000)
+      .refine((value) => value.includes("-----BEGIN CERTIFICATE-----"), {
+        error: "Paste a PEM certificate (-----BEGIN CERTIFICATE-----)",
+      })
+      .optional(),
   }),
 } as const satisfies Record<Protocol, z.ZodType>;
 
@@ -827,6 +864,12 @@ export const AuditQuerySchema = z.object({
   user: IdSchema.optional(),
   device: IdSchema.optional(),
   action: z.string().trim().max(64).optional(),
+  /** Exact result: success, failure or denied. */
+  result: AuditResultSchema.optional(),
+  /** Inclusive lower bound (ISO timestamp). */
+  from: TimestampSchema.optional(),
+  /** Exclusive upper bound (ISO timestamp). */
+  to: TimestampSchema.optional(),
 });
 export type AuditQuery = z.input<typeof AuditQuerySchema>;
 

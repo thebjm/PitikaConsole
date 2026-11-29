@@ -18,6 +18,7 @@ import { safeEqual } from "./lib/ids.js";
 import type { GuacSessionManager } from "./guac/session-manager.js";
 import type { WebSessionManager } from "./proxy/session-manager.js";
 import type { HostKeyStore } from "./ssh/host-keys.js";
+import type { ServiceManager } from "./services/manager.js";
 import type { SshSessionManager } from "./ssh/session-manager.js";
 import type { StatusMonitor } from "./status/monitor.js";
 import type { Vault } from "./vault/vault.js";
@@ -44,6 +45,7 @@ export interface AppContext {
   ssh: SshSessionManager;
   guac: GuacSessionManager;
   web: WebSessionManager;
+  services: ServiceManager;
   cookieName: string;
 }
 

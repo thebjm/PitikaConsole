@@ -1,13 +1,18 @@
 import { useEffect, useRef } from "react";
 import type { KeyboardEvent } from "react";
+import { serviceSources } from "@pitikaconsole/shared";
 import type { Credential, Device } from "@pitikaconsole/shared";
 import {
+  DEFERRED_PROTOCOLS,
   PROTOCOL_LABELS,
   PROTOCOL_PHASE,
   isProtocolAvailable,
   needsCredential,
+  servicesPanelRequest,
+  viewerCanOpen,
   webUrl,
 } from "../../lib/connect";
+import { useWorkspaceStore } from "../../stores/workspace";
 
 type Connection = Device["connections"][number];
 
@@ -35,9 +40,12 @@ interface Entry {
 
 function entryFor(connection: Connection, canConnect: boolean): Entry {
   let disabledReason: string | null = null;
-  if (!isProtocolAvailable(connection.protocol)) {
+  const deferred = DEFERRED_PROTOCOLS[connection.protocol];
+  if (deferred !== undefined) {
+    disabledReason = deferred;
+  } else if (!isProtocolAvailable(connection.protocol)) {
     disabledReason = `Coming in Phase ${String(PROTOCOL_PHASE[connection.protocol])}`;
-  } else if (!canConnect) {
+  } else if (!canConnect && !viewerCanOpen(connection.protocol)) {
     disabledReason = "Viewers can't open sessions";
   } else if (connection.credentialId === null && needsCredential(connection.protocol)) {
     disabledReason = "No credential: pick one in Edit device";
@@ -61,7 +69,13 @@ export function ConnectChooser({
   className = "absolute left-2 right-2 top-full mt-1",
 }: ConnectChooserProps) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const openPanel = useWorkspaceStore((state) => state.openPanel);
   const entries = device.connections.map((c) => entryFor(c, canConnect));
+  // Services over SSH (systemd / Windows). Docker connections are listed as connections above.
+  // Viewers may open the panel read-only (list and status; no actions, no logs).
+  const services = serviceSources(device).filter(
+    (s) => s.kind === "systemd" || s.kind === "windows",
+  );
   const credentialLabel = (id: string | null): string | null => {
     if (id === null) return null;
     return credentials?.find((c) => c.id === id)?.label ?? "saved credential";
@@ -174,6 +188,36 @@ export function ConnectChooser({
           );
         })
       )}
+      {services.map((source) => {
+        const disabled = source.disabledReason !== null;
+        return (
+          <button
+            key={`services:${source.connectionId}`}
+            type="button"
+            role="menuitem"
+            aria-disabled={disabled}
+            title={source.disabledReason ?? undefined}
+            onClick={() => {
+              if (disabled || source.kind === null) return;
+              openPanel(servicesPanelRequest(device, source.connectionId, source.kind));
+              onClose();
+            }}
+            className={`${itemClass} ${
+              disabled
+                ? "cursor-not-allowed text-slate-400 dark:text-slate-500"
+                : "hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+          >
+            <span className="font-medium">{source.label}</span>
+            <span className="truncate text-xs text-slate-500">
+              {canConnect ? "list, start/stop/restart, logs" : "read-only list"}
+            </span>
+            {source.disabledReason ? (
+              <span className="text-xs italic text-slate-400">{source.disabledReason}</span>
+            ) : null}
+          </button>
+        );
+      })}
       <div className="my-1 border-t border-slate-200 dark:border-slate-700" />
       <button
         type="button"

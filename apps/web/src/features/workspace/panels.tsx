@@ -6,7 +6,7 @@ const PROTOCOLS = [
   { name: "SSH + SFTP (available)", phase: 2 },
   { name: "RDP, VNC, Telnet through guacd (available)", phase: 3 },
   { name: "Device web UIs through the built-in reverse proxy (available)", phase: 4 },
-  { name: "Services: systemd, Windows, Docker", phase: 5 },
+  { name: "Services: systemd, Windows (OpenSSH), Docker + audit log viewer (available)", phase: 5 },
 ];
 
 export function WelcomePanel() {
@@ -44,7 +44,12 @@ export function WelcomePanel() {
           with its own address bar. Tick &quot;Ignore certificate errors&quot; for self-signed
           HTTPS.
         </li>
-        <li>Admins manage users and read the audit log from the user menu.</li>
+        <li>
+          Services: the device menu lists &quot;Services (systemd)&quot; or &quot;Windows
+          services&quot; for each SSH connection, and Docker connections open the container list.
+          Start, stop and restart ask first and are written to the audit log.
+        </li>
+        <li>Admins manage users and read (filter, export) the audit log from the user menu.</li>
       </ul>
       <h2 className="mt-6 text-sm font-semibold text-slate-900 dark:text-slate-100">Roadmap</h2>
       <ul className="mt-2 space-y-1 text-sm">

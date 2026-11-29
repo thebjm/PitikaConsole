@@ -1,4 +1,4 @@
-import { and, desc, eq, lt } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { AuditEntry, AuditPage, AuditResult } from "@pitikaconsole/shared";
 import type { Db } from "../db/index.js";
@@ -26,6 +26,11 @@ export interface AuditFilter {
   user?: string | undefined;
   device?: string | undefined;
   action?: string | undefined;
+  result?: AuditResult | undefined;
+  /** Inclusive lower bound, ISO timestamp. */
+  from?: string | undefined;
+  /** Exclusive upper bound, ISO timestamp. */
+  to?: string | undefined;
 }
 
 function toEntry(row: AuditRow): AuditEntry {
@@ -77,7 +82,24 @@ export class AuditLog {
     if (filter.cursor !== undefined) conditions.push(lt(auditLog.id, filter.cursor));
     if (filter.user !== undefined) conditions.push(eq(auditLog.userId, filter.user));
     if (filter.device !== undefined) conditions.push(eq(auditLog.deviceId, filter.device));
-    if (filter.action !== undefined) conditions.push(eq(auditLog.action, filter.action));
+    if (filter.action !== undefined) {
+      // "service.*" (trailing *) matches a prefix; anything else is an exact match.
+      if (filter.action.endsWith("*")) {
+        const prefix = filter.action.slice(0, -1).replace(/[!%_]/g, (c) => `!${c}`);
+        conditions.push(sql`${auditLog.action} LIKE ${`${prefix}%`} ESCAPE '!'`);
+      } else {
+        conditions.push(eq(auditLog.action, filter.action));
+      }
+    }
+    if (filter.result !== undefined) conditions.push(eq(auditLog.result, filter.result));
+    // ts is stored as ISO 8601 UTC ("…Z"), so string comparison is time order. Normalise the
+    // bounds the same way so "+05:30" inputs compare correctly.
+    if (filter.from !== undefined) {
+      conditions.push(gte(auditLog.ts, new Date(filter.from).toISOString()));
+    }
+    if (filter.to !== undefined) {
+      conditions.push(lt(auditLog.ts, new Date(filter.to).toISOString()));
+    }
     const rows = this.db
       .select()
       .from(auditLog)

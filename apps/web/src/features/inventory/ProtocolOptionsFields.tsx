@@ -8,13 +8,20 @@ interface Props {
   protocol: Protocol;
   optionsJson: string;
   onChange: (optionsJson: string) => void;
+  /** Secret type of the connection's credential (SSH: decides if it can feed sudo). */
+  credentialType?: "password" | "key" | "token" | null;
 }
 
 /**
  * Friendly fields for the RDP / VNC / Telnet options. They edit the same JSON as the advanced
  * box, so anything set there stays; unset fields fall back to the server defaults.
  */
-export function ProtocolOptionsFields({ protocol, optionsJson, onChange }: Props) {
+export function ProtocolOptionsFields({
+  protocol,
+  optionsJson,
+  onChange,
+  credentialType = null,
+}: Props) {
   const options = parseOptionsText(optionsJson);
   if (!hasStructuredOptions(protocol)) return null;
   if (options === null) {
@@ -66,6 +73,120 @@ export function ProtocolOptionsFields({ protocol, optionsJson, onChange }: Props
       <option value="32">32-bit</option>
     </SelectField>
   );
+
+  if (protocol === "ssh") {
+    return (
+      <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="SSH options">
+        <SelectField
+          label="Services panel"
+          value={str("services")}
+          onChange={(e) => {
+            set("services", e.target.value === "" ? undefined : e.target.value);
+          }}
+        >
+          <option value="">Auto (from OS type)</option>
+          <option value="systemd">Linux systemd</option>
+          <option value="windows">Windows services (OpenSSH)</option>
+          <option value="off">Off</option>
+        </SelectField>
+        <div className="space-y-2 sm:col-span-2">
+          {check(
+            "sudo",
+            "Use sudo for service actions and logs",
+            false,
+            "Runs systemctl start/stop/restart and journalctl through sudo. If sudo asks for a password, PitikaConsole asks you for it (used once, never saved).",
+          )}
+          {bool("sudo", false) ? (
+            <label className="ml-6 flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                disabled={credentialType !== "password" && !bool("sudoUseCredential", false)}
+                checked={bool("sudoUseCredential", false)}
+                onChange={(e) => {
+                  set("sudoUseCredential", e.target.checked ? true : undefined);
+                }}
+              />
+              <span>
+                Use the SSH credential&apos;s password for sudo
+                <span className="block text-xs text-slate-500">
+                  {credentialType === "password"
+                    ? "The server gives sudo the saved login password, so you are not asked each time. It never reaches the browser."
+                    : credentialType === "key"
+                      ? "Not available with a key credential: you will be asked for the sudo password instead."
+                      : "Pick a password credential for this connection to use this."}
+                </span>
+              </span>
+            </label>
+          ) : null}
+        </div>
+      </fieldset>
+    );
+  }
+
+  if (protocol === "docker") {
+    const mode = str("mode") === "tcp-tls" ? "tcp-tls" : "ssh";
+    return (
+      <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="Docker options">
+        <SelectField
+          label="Reach Docker via"
+          value={mode}
+          onChange={(e) => {
+            set("mode", e.target.value === "ssh" ? undefined : e.target.value);
+          }}
+        >
+          <option value="ssh">SSH (this device&apos;s SSH login)</option>
+          <option value="tcp-tls">TCP + TLS (daemon port)</option>
+        </SelectField>
+        {mode === "ssh" ? (
+          <TextField
+            label="Docker socket"
+            value={str("socketPath")}
+            placeholder="/var/run/docker.sock"
+            hint="The SSH user must be allowed to use it (docker group)."
+            onChange={(e) => {
+              set("socketPath", e.target.value.trim() === "" ? undefined : e.target.value.trim());
+            }}
+            className="sm:col-span-2"
+          />
+        ) : (
+          <>
+            <div className="sm:col-span-2">
+              {check(
+                "ignoreCert",
+                "Ignore certificate errors",
+                false,
+                "Only for your own daemon with a self-signed certificate.",
+              )}
+            </div>
+            <label className="flex flex-col gap-1 text-sm sm:col-span-3">
+              <span>CA certificate (PEM, optional)</span>
+              <textarea
+                rows={3}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-xs dark:border-slate-600 dark:bg-slate-900"
+                value={str("caCertPem")}
+                placeholder="-----BEGIN CERTIFICATE-----"
+                onChange={(e) => {
+                  set("caCertPem", e.target.value.trim() === "" ? undefined : e.target.value);
+                }}
+              />
+              <span className="text-xs text-slate-500">
+                Port defaults to 2376. For client-certificate auth, pick a credential whose secret
+                holds the client certificate and its private key (PEM, pasted together).
+              </span>
+            </label>
+          </>
+        )}
+        {mode === "ssh" ? (
+          <p className="text-xs text-slate-500 sm:col-span-3">
+            Uses this device&apos;s first SSH connection with a credential (set
+            &quot;sshConnectionId&quot; in the advanced options to pick another). No credential is
+            needed on the Docker connection itself.
+          </p>
+        ) : null}
+      </fieldset>
+    );
+  }
 
   if (protocol === "web") {
     return (
