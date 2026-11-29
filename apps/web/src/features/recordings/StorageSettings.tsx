@@ -234,7 +234,9 @@ export function StorageSettings({ data }: { data: AppSettingsResponse }) {
       <h2 className="mb-1 font-semibold">Recording storage (admins)</h2>
       <p className="mb-3 text-xs text-slate-500">
         Sessions always record to the built-in folder first ({data.recording.stagingDir}
-        {data.recording.guacStagingDir ? `; RDP/VNC/Telnet: ${data.recording.guacStagingDir}` : ""}
+        {data.recording.remoteStagingDir
+          ? `; RDP/VNC/Telnet: ${data.recording.remoteStagingDir}`
+          : ""}
         ). When a session ends, the file is moved to the location chosen here. Changing it only
         affects new recordings; older ones stay where they were saved.
       </p>

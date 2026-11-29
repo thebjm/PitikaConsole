@@ -1,6 +1,6 @@
 import type { FastifyPluginCallback } from "fastify";
-import { API_ROUTES, GUAC_STATUS } from "@pitikaconsole/shared";
-import type { GuacInfo } from "@pitikaconsole/shared";
+import { API_ROUTES, REMOTE_STATUS } from "@pitikaconsole/shared";
+import type { RemoteInfo } from "@pitikaconsole/shared";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { isOriginAllowed, requireRole } from "../context.js";
@@ -8,13 +8,13 @@ import { clampSize, sanitizeTimezone } from "./params.js";
 
 declare module "fastify" {
   interface FastifyRequest {
-    /** Set by the guacd tunnel handshake once its token has been consumed. */
-    guacSessionId?: string;
+    /** Set by the engine tunnel handshake once its token has been consumed. */
+    remoteSessionId?: string;
   }
 }
 
-/** guacamole-common-js connects to `<url>?<data>`; PitikaConsole puts these in `data`. */
-const GuacTunnelQuerySchema = z.object({
+/** @pitikaconsole/remote-client connects to `<url>?<data>`; PitikaConsole puts these in `data`. */
+const RemoteTunnelQuerySchema = z.object({
   token: z.string().min(32).max(100),
   width: z.coerce.number().int().optional(),
   height: z.coerce.number().int().optional(),
@@ -24,25 +24,25 @@ const GuacTunnelQuerySchema = z.object({
 
 /**
  * The RDP/VNC/Telnet tunnel. Sessions are created through the shared `POST /sessions` route
- * (operator role, so viewers cannot open them); this WebSocket only carries Guacamole
+ * (operator role, so viewers cannot open them); this WebSocket only carries RemoteClient
  * instructions for a session whose single-use token it was given.
  */
-export const guacRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx }, next) => {
-  const sessions = ctx.guac;
+export const remoteRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx }, next) => {
+  const sessions = ctx.remote;
   const operator = { preHandler: requireRole(ctx, "operator") };
 
-  app.get(API_ROUTES.guacInfo, operator, (): GuacInfo => {
-    const { host, port } = sessions.guacdAddress;
+  app.get(API_ROUTES.remoteInfo, operator, (): RemoteInfo => {
+    const { host, port } = sessions.engineAddress;
     return {
-      guacd: host.includes(":") ? `[${host}]:${String(port)}` : `${host}:${String(port)}`,
-      maxUploadBytes: ctx.config.guacMaxUploadBytes,
-      maxDownloadBytes: ctx.config.guacMaxDownloadBytes,
-      driveAvailable: ctx.config.guacdDriveRoot !== null,
+      engine: host.includes(":") ? `[${host}]:${String(port)}` : `${host}:${String(port)}`,
+      maxUploadBytes: ctx.config.remoteMaxUploadBytes,
+      maxDownloadBytes: ctx.config.remoteMaxDownloadBytes,
+      driveAvailable: ctx.config.engineDriveRoot !== null,
     };
   });
 
   app.get(
-    API_ROUTES.guacTunnel,
+    API_ROUTES.remoteTunnel,
     {
       websocket: true,
       preValidation: (request, reply, proceed) => {
@@ -52,7 +52,7 @@ export const guacRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
             .send({ error: { code: "origin_not_allowed", message: "Origin not allowed" } });
           return;
         }
-        const query = GuacTunnelQuerySchema.safeParse(request.query);
+        const query = RemoteTunnelQuerySchema.safeParse(request.query);
         const id = query.success ? sessions.consumeToken(query.data.token) : null;
         if (id === null) {
           void reply.code(401).send({
@@ -60,17 +60,17 @@ export const guacRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
           });
           return;
         }
-        request.guacSessionId = id;
+        request.remoteSessionId = id;
         proceed();
       },
     },
     (socket, request) => {
-      const id = request.guacSessionId;
+      const id = request.remoteSessionId;
       if (id === undefined) {
-        socket.close(1011, String(GUAC_STATUS.serverError));
+        socket.close(1011, String(REMOTE_STATUS.serverError));
         return;
       }
-      const query = GuacTunnelQuerySchema.safeParse(request.query);
+      const query = RemoteTunnelQuerySchema.safeParse(request.query);
       const data = query.success ? query.data : undefined;
       const client = {
         ...clampSize(data?.width ?? 1024, data?.height ?? 768, data?.dpi ?? 96),

@@ -7,7 +7,7 @@ built.
 
 - **Tauri v2** wraps `apps/web` for Windows, macOS, Linux and Android from one codebase.
   **Capacitor** is the fallback for Android if Tauri's mobile target blocks something.
-- Native apps are **clients** of a PitikaConsole server. guacd, SSH, SFTP, the reverse proxy and
+- Native apps are **clients** of a PitikaConsole server. remote engine, SSH, SFTP, the reverse proxy and
   the vault stay on the server. The app never stores device credentials.
 - The wrapper provides its own implementation of `apps/web/src/platform` (server URL picker,
   secure storage for the session only, deep links, notifications). The UI code is unchanged.
@@ -39,6 +39,6 @@ apps/mobile    Tauri v2 mobile target, or Capacitor if needed
 
 ## Open questions for when Phase 7 starts
 
-- How the app trusts the server's Caddy internal CA (pinning the root certificate vs. importing it).
+- How the app trusts the server's self-signed or private-CA certificate (pinning it vs. importing it).
 - Whether a native shell should keep a session cookie across restarts or always ask for login + MFA.
 - Which signing identities the owner has (Windows, Apple, Play).

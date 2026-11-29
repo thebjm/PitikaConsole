@@ -252,7 +252,7 @@ written until **Import**. **Dry run** reports what would happen.
 | mRemoteNG      | `confCons.xml`: folders → groups ("Parent / Child"), RDP/VNC/SSH2/Telnet/HTTP(S) connections, ports, usernames              |
 | Remmina        | One or more `.remmina` files: RDP, VNC, SSH/SFTP, WWW; `group=` → group                                                     |
 | PuTTY          | A `.reg` export: `reg export HKCU\Software\SimonTatham\PuTTY\Sessions putty.reg` (SSH and Telnet sessions)                  |
-| Guacamole      | `user-mapping.xml`: every connection with its protocol, host, port and username                                             |
+| remote engine  | `user-mapping.xml`: every connection with its protocol, host, port and username                                             |
 
 - **Passwords are never imported or read into anything.** Imports never create credentials.
   The preview counts the passwords it skipped ("3 password(s) in the file were skipped"). Saved
@@ -295,19 +295,19 @@ written until **Import**. **Dry run** reports what would happen.
   keystrokes are never recorded**, because they include passwords typed at sudo or login
   prompts (anything the remote side echoes back is in the output, as on screen). Resizes are
   recorded.
-- **RDP / VNC / Telnet**: guacd writes the recording itself. Because guacd runs in its own
+- **RDP / VNC / Telnet**: remote engine writes the recording itself. Because remote engine runs in its own
   container, it needs a folder shared with the server (see the nmsserver steps below):
-  - `PITIKA_GUACD_RECORDING_DIR`: the folder as guacd sees it, e.g. `/recordings`.
+  - `PITIKA_ENGINE_RECORDING_DIR`: the folder as remote engine sees it, e.g. `/recordings`.
   - `PITIKA_RECORDING_LOCAL_DIR`: the same folder as the server sees it.
 
-  Without both, recording RDP/VNC/Telnet is unavailable and the Recordings page says why. guacd
-  is told `recording-path`, `recording-name` (`<id>.guac`, chosen by the server) and
+  Without both, recording RDP/VNC/Telnet is unavailable and the Recordings page says why. remote engine
+  is told `recording-path`, `recording-name` (`<id>.remote`, chosen by the server) and
   `create-recording-path`, and never `recording-include-keys`, so no key events are recorded.
 
 - **Playback** opens in a tab ("Replay · device"):
   - **SSH**: the built-in player on xterm.js has play/pause, speed (0.5×–8×) and a seek slider.
     Idle gaps longer than 2 s are shortened.
-  - **RDP/VNC/Telnet**: guacamole-common-js `Guacamole.SessionRecording` has play/pause and
+  - **RDP/VNC/Telnet**: the browser remote client `remote engine.SessionRecording` has play/pause and
     seek. Download is available too.
 - **Who sees what:** admins see all recordings and can delete them (`recording.delete`
   audited). Operators see only their own. Viewers see none. Every file view/download is
@@ -342,10 +342,10 @@ written until **Import**. **Dry run** reports what would happen.
 - Importers: OpenSSH `Match`/`Include` are not evaluated, and only the first `ProxyJump` hop is
   used. No JSON importer (JSON export exists). mRemoteNG files with full-file encryption can't
   be read.
-- RDP/VNC/Telnet recordings can be played only after the session ends (guacd finishes the file),
-  and that player has no speed control. guacd recording was tested only against the fake guacd
+- RDP/VNC/Telnet recordings can be played only after the session ends (remote engine finishes the file),
+  and that player has no speed control. remote engine recording was tested only against the fake remote engine
   in the test suite (the build machine has no Docker). It needs checking on nmsserver with the
-  real guacd.
+  real remote engine.
 - Recordings are not encrypted at rest. They rely on folder permissions (0600 files for SSH).
 - Port probes and banners were tested against local test listeners, not a real LAN.
 
@@ -358,7 +358,7 @@ written until **Import**. **Dry run** reports what would happen.
 - Importers: every format with fixtures, including malformed files, XXE refusal, password
   skipping, dedupe, dry run, credential matching, RBAC and CSV round-trip.
 - Recording: the asciicast writer/reader, size caps, retention, RBAC and audit, the SSH
-  integration test recording a real session, and guacd params only when configured (fake guacd).
+  integration test recording a real session, and remote engine params only when configured (fake remote engine).
 - Web: the player engine (play, pause, speed, seek, idle cap, input skipped), the discovery,
   import and recordings pages, the Record option (admin only), audit **Play recording**, and
   StrictMode double mounts.
@@ -391,60 +391,60 @@ Tunnel from FOX-PC as before (`ssh -L 5174:localhost:5174 nmsadmin@192.168.77.12
    nmsserver SSH connection → tick **Record sessions** → open SSH: the REC badge shows. Run a
    few commands and close the tab. Recordings → Play: try pause, 4× and dragging the slider.
    Audit log → session.close row → Play recording.
-4. **RDP/VNC recording (optional, needs the guacd change below)**: tick Record sessions on the
+4. **RDP/VNC recording (optional, needs the remote engine change below)**: tick Record sessions on the
    Windows RDP connection and connect: REC shows. Disconnect, wait a few seconds, then
    Recordings → Play.
 
-### Optional: let guacd save RDP/VNC/Telnet recordings
+### Optional: let remote engine save RDP/VNC/Telnet recordings
 
-guacd runs in its own container and can only write inside it, so the server can't read its
+remote engine runs in its own container and can only write inside it, so the server can't read its
 recordings unless both see the same folder. This is the only part that needs a change outside
 the app; SSH recording works without it. It is a folder plus a container flag, not a system
 setting.
 
-1. Check which user guacd runs as, and the image tag you run:
+1. Check which user remote engine runs as, and the image tag you run:
 
    ```bash
-   docker exec pitika-guacd id
-   docker inspect -f '{{.Config.Image}}' pitika-guacd
+   docker exec pitika-engine id
+   docker inspect -f '{{.Config.Image}}' pitika-engine
    id
    ```
 
-2. Create the folder. If guacd's uid is the same as `nmsadmin`'s (both are usually 1000), no
+2. Create the folder. If remote engine's uid is the same as `nmsadmin`'s (both are usually 1000), no
    sudo is needed:
 
    ```bash
    mkdir -p ~/pitika-recordings && chmod 700 ~/pitika-recordings
    ```
 
-   If the uids differ, let guacd's uid write and your group read:
-   `sudo mkdir -p /srv/pitika/recordings && sudo chown <guacd-uid>:$(id -g) /srv/pitika/recordings && sudo chmod 2770 /srv/pitika/recordings`,
+   If the uids differ, let remote engine's uid write and your group read:
+   `sudo mkdir -p /srv/pitika/recordings && sudo chown <engine-uid>:$(id -g) /srv/pitika/recordings && sudo chmod 2770 /srv/pitika/recordings`,
    then use that path below.
 
 3. Recreate the container with the same name, the same localhost-only port and restart policy,
    plus the volume (use the image tag from step 1 if it isn't `1.6.0`):
 
    ```bash
-   docker rm -f pitika-guacd
-   docker run -d --name pitika-guacd --restart unless-stopped \
+   docker rm -f pitika-engine
+   docker run -d --name pitika-engine --restart unless-stopped \
      -p 127.0.0.1:4822:4822 \
      -v "$HOME/pitika-recordings:/recordings" \
      guacamole/guacd:1.6.0
    ```
 
-   If you started guacd with other flags before, such as a drive folder volume, add them
+   If you started remote engine with other flags before, such as a drive folder volume, add them
    again.
 
 4. Start the API with the two variables:
 
    ```bash
-   PITIKA_GUACD_RECORDING_DIR=/recordings \
+   PITIKA_ENGINE_RECORDING_DIR=/recordings \
    PITIKA_RECORDING_LOCAL_DIR=$HOME/pitika-recordings \
    pnpm --filter @pitikaconsole/server dev
    ```
 
    The Recordings page then stops showing the "RDP/VNC/Telnet recording needs a folder shared with
-   guacd" hint.
+   remote engine" hint.
 
 For the Compose stack, `deploy/docker-compose.yml` has the matching lines commented out.
 
@@ -458,7 +458,7 @@ the location there, and allow a network drive, both SFTP and SMB.
 The Recordings page (admins) has a new **Recording storage** section:
 
 - **Built-in folder on this server** (default): as before, `PITIKA_RECORDING_DIR` for SSH and
-  the guacd shared folder for RDP/VNC/Telnet.
+  the remote engine shared folder for RDP/VNC/Telnet.
 - **Folder on this server**: type a full path or **Browse…** (a folder picker that lists the
   server's folders, not files). **Create folder** makes it with its parents (mode 0700).
   **Test** shows whether it exists, whether PitikaConsole can write there (a probe file is
@@ -484,7 +484,7 @@ The Recordings page (admins) has a new **Recording storage** section:
   again every 30 s, so no restart is needed after installing it.
 
 **How recordings get there:** sessions always record to the built-in folder first. When a
-session ends (for RDP/VNC/Telnet, once guacd has finished writing the file and its size stops
+session ends (for RDP/VNC/Telnet, once remote engine has finished writing the file and its size stops
 changing), the server moves the file to the chosen location: a rename or copy for folders, an
 upload for SFTP/SMB, then a size check, then the staging copy is deleted. The list shows
 **Stored in** for every recording, with "waiting to move", "moving…" or "move failed: reason".
@@ -509,10 +509,10 @@ set on the Recordings page (with the global mode and retention, which were alrea
 | Per-recording / total cap        | page value; empty = environment | `PITIKA_RECORDING_MAX_MB` (100), `PITIKA_RECORDING_MAX_TOTAL_MB` (10240)      |
 | Storage location                 | page value                      | built-in folder                                                               |
 | Staging folder (SSH)             | —                               | `PITIKA_RECORDING_DIR` (`<data dir>/recordings`)                              |
-| guacd shared folder              | —                               | `PITIKA_GUACD_RECORDING_DIR` + `PITIKA_RECORDING_LOCAL_DIR`                   |
+| remote engine shared folder      | —                               | `PITIKA_ENGINE_RECORDING_DIR` + `PITIKA_RECORDING_LOCAL_DIR`                  |
 | smbclient path, transfer timeout | —                               | `PITIKA_SMBCLIENT_PATH` (`smbclient`), `PITIKA_STORAGE_TIMEOUT_SECONDS` (600) |
 
-The staging and guacd folders stay in the environment because guacd's container mount is a
+The staging and remote engine folders stay in the environment because remote engine's container mount is a
 one-time change outside the app; the page shows both paths.
 
 ## Decisions
@@ -534,7 +534,7 @@ one-time change outside the app; the page shows both paths.
 - **SMB was tested only against a fake smbclient** (a script in the test suite that imitates
   smbclient's commands and output). The build machine has no Samba. It needs checking on
   nmsserver against a real share.
-- guacd recordings are still tested only against the fake guacd.
+- remote engine recordings are still tested only against the fake remote engine.
 - Moves run one at a time; very large RDP recordings over slow links take a while (the
   timeout is `PITIKA_STORAGE_TIMEOUT_SECONDS`).
 - SMB free space comes from smbclient's `ls` summary, which some servers report loosely.
@@ -569,9 +569,9 @@ one-time change outside the app; the page shows both paths.
 cd ~/projects/PitikaConsole
 git pull
 pnpm build:shared
-# restart the API (Ctrl+C first); migration 0005 runs on start. Keep the two guacd
+# restart the API (Ctrl+C first); migration 0005 runs on start. Keep the two remote engine
 # variables if you use RDP recording:
-PITIKA_GUACD_RECORDING_DIR=/recordings PITIKA_RECORDING_LOCAL_DIR=$HOME/pitika-recordings \
+PITIKA_ENGINE_RECORDING_DIR=/recordings PITIKA_RECORDING_LOCAL_DIR=$HOME/pitika-recordings \
   pnpm --filter @pitikaconsole/server dev
 # second terminal
 cd apps/web && pnpm exec vite --port 5174 --force
@@ -599,5 +599,5 @@ Open **http://localhost:5174** through the tunnel and unlock the vault, then Rec
 4. **Failure and Retry**: point the storage at an SFTP/SMB target, stop that server (or unplug
    it), record a session: it shows "waiting to move" and still plays. Bring the target back and
    click **Retry**: it becomes stored.
-5. **RDP** (if the guacd folder is set up): record an RDP session; a few seconds after it ends
+5. **RDP** (if the remote engine folder is set up): record an RDP session; a few seconds after it ends
    it moves to the chosen location.

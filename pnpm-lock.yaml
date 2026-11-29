@@ -242,6 +242,9 @@ importers:
       fastify:
         specifier: 5.12.8
         version: 5.12.8
+      ldapts:
+        specifier: 9.3.6
+        version: 9.3.6
       libsodium-wrappers-sumo:
         specifier: 0.8.4
         version: 0.8.4
@@ -291,6 +294,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@pitikaconsole/remote-client':
+        specifier: workspace:*
+        version: link:../../packages/remote-client
       '@pitikaconsole/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -312,9 +318,6 @@ importers:
       dockview-react:
         specifier: 8.10.0
         version: 8.10.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      guacamole-common-js:
-        specifier: 1.6.0
-        version: 1.6.0
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -364,6 +367,8 @@ importers:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.7)(jsdom@31.0.1)(vite@8.4.0(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/remote-client: {}
 
   packages/shared:
     dependencies:
@@ -2069,9 +2074,6 @@ packages:
   graceful-fs@4.2.12:
     resolution: {integrity: sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==}
 
-  guacamole-common-js@1.6.0:
-    resolution: {integrity: sha512-71IbzKBV++9mONkpZuQyf3tpMKF/Y1DEeQ3IF8zeVE9ylFCl+N6HPm7+uTYaN4rtp32QtVRk8RYyhYgeMajyuw==}
-
   hashery@1.5.1:
     resolution: {integrity: sha512-iZyKG96/JwPz1N55vj2Ie2vXbhu440zfUfJvSwEqEbeLluk7NnapfGqa7LH0mOsnDxTF85Mx8/dyR6HfqcbmbQ==}
     engines: {node: '>=20'}
@@ -2194,6 +2196,10 @@ packages:
 
   keyv@5.6.0:
     resolution: {integrity: sha512-CYDD3SOtsHtyXeEORYRx2qBtpDJFjRTGXUtmNEMGyzYOKj1TE3tycdlho7kA1Ufx9OYWZzg52QFBGALTirzDSw==}
+
+  ldapts@9.3.6:
+    resolution: {integrity: sha512-ioiqQpJbirNCI7KOEsJbfV5t84Fi95rpcwZxwRrEUWNWDixKAbB5l8yx1LN70VnnHCNuw4GPbAxSvIOcjfR4og==}
+    engines: {node: '>=22'}
 
   levn@0.4.1:
     resolution: {integrity: sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ==}
@@ -2593,6 +2599,9 @@ packages:
 
   stream-shift@1.0.3:
     resolution: {integrity: sha512-76ORR0DO1o1hlKwTbi/DM3EXWGf3ZJYO8cXX5RJwnul2DEg2oyoZyjLNoQM8WsvZiFKCRfC1O0J7iCvie3RZmQ==}
+
+  strict-event-emitter-types@2.0.0:
+    resolution: {integrity: sha512-Nk/brWYpD85WlOgzw5h173aci0Teyv8YdIAEtV+N88nDB0dLlazZyJMIsN6eo1/AR61l+p6CJTG1JIyFaoNEEA==}
 
   string-width@4.2.3:
     resolution: {integrity: sha512-wKyQRQpjJ0sIp62ErSZdGsjMJWsap5oRNihHhu6G7JVO/9jIB6UyevL+tXuOqrng8j/cxKTWyWUwvSTriiZz/g==}
@@ -4298,8 +4307,6 @@ snapshots:
 
   graceful-fs@4.2.12: {}
 
-  guacamole-common-js@1.6.0: {}
-
   hashery@1.5.1:
     dependencies:
       hookified: 1.15.1
@@ -4409,6 +4416,10 @@ snapshots:
   keyv@5.6.0:
     dependencies:
       '@keyv/serialize': 1.1.1
+
+  ldapts@9.3.6:
+    dependencies:
+      strict-event-emitter-types: 2.0.0
 
   levn@0.4.1:
     dependencies:
@@ -4754,6 +4765,8 @@ snapshots:
   std-env@4.3.0: {}
 
   stream-shift@1.0.3: {}
+
+  strict-event-emitter-types@2.0.0: {}
 
   string-width@4.2.3:
     dependencies:

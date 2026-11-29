@@ -97,7 +97,7 @@ describe("RecordingService", () => {
   function service(
     overrides: {
       recordingDir?: string | null;
-      guacdDir?: string | null;
+      engineDir?: string | null;
       localDir?: string | null;
       maxTotalBytes?: number;
     } = {},
@@ -111,12 +111,12 @@ describe("RecordingService", () => {
       db,
       settings: () => settings,
       recordingDir: overrides.recordingDir === undefined ? tempDir() : overrides.recordingDir,
-      guacdDir: overrides.guacdDir ?? null,
+      engineDir: overrides.engineDir ?? null,
       localDir: overrides.localDir ?? null,
       maxBytes: 1_000_000,
       maxTotalBytes: overrides.maxTotalBytes ?? 1_000_000_000,
       audit: (event) => audit.push(event),
-      guacSettleMs: 0,
+      remoteSettleMs: 0,
       now: clock.now,
     });
     return {
@@ -135,14 +135,14 @@ describe("RecordingService", () => {
     expect(svc.wants("ssh", {})).toBe(false);
     expect(svc.wants("ssh", { record: true })).toBe(true);
     expect(svc.wants("web", { record: true })).toBe(false);
-    // RDP needs the shared guacd folder.
+    // RDP needs the shared engine folder.
     expect(svc.wants("rdp", { record: true })).toBe(false);
     set({ mode: "all" });
     expect(svc.wants("ssh", {})).toBe(true);
     set({ mode: "off" });
     expect(svc.wants("ssh", { record: true })).toBe(false);
-    expect(svc.availability().guacAvailable).toBe(false);
-    expect(svc.availability().hint).toMatch(/PITIKA_GUACD_RECORDING_DIR/);
+    expect(svc.availability().remoteAvailable).toBe(false);
+    expect(svc.availability().hint).toMatch(/PITIKA_ENGINE_RECORDING_DIR/);
 
     const none = service({ recordingDir: null });
     expect(none.svc.wants("ssh", { record: true })).toBe(false);
@@ -175,23 +175,27 @@ describe("RecordingService", () => {
     expect(svc.list({ limit: 10 })).toHaveLength(0);
   });
 
-  it("gives guacd its folder and a server-chosen name, then reads the size", () => {
+  it("gives engine its folder and a server-chosen name, then reads the size", () => {
     const local = tempDir();
-    const { svc } = service({ guacdDir: "/recordings", localDir: local });
-    const target = svc.startGuac({ ...input, protocol: "rdp" });
+    const { svc } = service({ engineDir: "/recordings", localDir: local });
+    const target = svc.startRemote({ ...input, protocol: "rdp" });
     expect(target).toEqual({
       id: expect.any(String) as string,
       path: "/recordings",
-      name: `${target?.id ?? ""}.guac`,
+      name: `${target?.id ?? ""}.remote`,
     });
     if (target === null) return;
     writeFileSync(join(local, target.name), "4.sync,1.0;");
-    svc.finishGuac(target.id);
-    expect(svc.get(target.id)).toMatchObject({ status: "complete", sizeBytes: 11, format: "guac" });
-    const missing = svc.startGuac({ ...input, protocol: "vnc" });
-    svc.finishGuac(missing?.id ?? "");
+    svc.finishRemote(target.id);
+    expect(svc.get(target.id)).toMatchObject({
+      status: "complete",
+      sizeBytes: 11,
+      format: "remote",
+    });
+    const missing = svc.startRemote({ ...input, protocol: "vnc" });
+    svc.finishRemote(missing?.id ?? "");
     expect(svc.get(missing?.id ?? "").status).toBe("missing");
-    expect(service().svc.startGuac(input)).toBeNull();
+    expect(service().svc.startRemote(input)).toBeNull();
   });
 
   it("removes expired recordings and the oldest ones over the size cap, audited", async () => {
@@ -257,7 +261,7 @@ describe("settings and recording routes", () => {
         recordings: { mode: "per-connection", retentionDays: 30 },
         discovery: { allowPublicRanges: false },
       },
-      recording: { sshAvailable: true, guacAvailable: false },
+      recording: { sshAvailable: true, remoteAvailable: false },
     });
     expect((await oper1.put("/api/v1/settings", { recordings: { mode: "all" } })).statusCode).toBe(
       403,

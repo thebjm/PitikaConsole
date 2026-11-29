@@ -238,10 +238,10 @@ current IP), then open `http://localhost:5174` and unlock the vault.
    Pause/Follow and the filter. Don't stop `ssh.service` (that's your way in).
 2. **Docker on nmsserver:** `sudo usermod -aG docker nmsadmin`, log out and back in. Edit the
    device, **Add connection → Docker**, leave _Reach Docker via_ = SSH. Click the device →
-   **Docker containers**: `pitika-guacd` (running) and `pitika-nginx` (if it still exists; else
+   **Docker containers**: `pitika-engine` (running) and `pitika-nginx` (if it still exists; else
    `docker run -d --name pitika-nginx -p 8081:80 nginx`). Stop and start `pitika-nginx`, open its
    Logs, then load `http://192.168.77.129:8081/` in another tab to see access lines. Restarting
-   `pitika-guacd` drops any open RDP/VNC tab for a moment.
+   `pitika-engine` drops any open RDP/VNC tab for a moment.
 3. **Windows (optional):** on the Windows PC (e.g. 10.10.9.175) enable OpenSSH Server as above,
    add an SSH connection to that device (OS type Windows), accept its host key from an SSH tab
    (a PowerShell prompt), then **Windows services**: restart **Print Spooler**, watch Logs show

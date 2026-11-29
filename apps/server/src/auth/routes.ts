@@ -129,9 +129,23 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
         result: "failure",
         userId: outcome.user?.id ?? null,
         username: outcome.user?.username ?? body.username.slice(0, 64),
-        detail: { reason: outcome.reason },
+        detail:
+          outcome.detail === undefined
+            ? { reason: outcome.reason }
+            : { reason: outcome.reason, directory: outcome.detail.slice(0, 200) },
         clientIp: request.ip,
       });
+      if (outcome.reason === "unavailable") {
+        // Same message whatever the cause, so a failed sign-in reveals nothing about the directory.
+        throw new HttpError(
+          503,
+          "directory_unavailable",
+          "AD/LDAP sign-in is not reachable right now. Local accounts still work.",
+        );
+      }
+      if (outcome.reason === "no_role") {
+        throw forbidden("Your directory account is not allowed to use PitikaConsole", "no_role");
+      }
       if (outcome.reason === "locked") {
         throw new HttpError(
           423,
@@ -151,6 +165,7 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
       result: "success",
       userId: outcome.user.id,
       username: outcome.user.username,
+      ...(outcome.via === "ldap" ? { detail: { via: "ldap", role: outcome.user.role } } : {}),
       clientIp: request.ip,
     });
     return respondWithSession(reply, outcome.token, outcome.state);

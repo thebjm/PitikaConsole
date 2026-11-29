@@ -68,7 +68,7 @@ export class TestClient {
     }
     if (
       response.statusCode < 300 &&
-      response.headers["content-type"]?.toString().includes("json")
+      response.headers["content-type"]?.toString().startsWith("application/json")
     ) {
       const body: unknown = response.json();
       if (typeof body === "object" && body !== null && "csrfToken" in body) {

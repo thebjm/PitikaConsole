@@ -28,7 +28,7 @@ export function usePaletteShortcut(setOpen: (open: boolean) => void): void {
       event.stopPropagation();
       setOpen(true);
     };
-    // Capture phase so xterm/guacamole don't see the key first.
+    // Capture phase so xterm/remote don't see the key first.
     window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("keydown", onKey, true);

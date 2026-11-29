@@ -1,16 +1,16 @@
-// Uploads a file over a Guacamole output stream, one blob per acknowledgement.
+// Uploads a file over a RemoteClient output stream, one blob per acknowledgement.
 //
-// Why not Guacamole.BlobWriter: guacd 1.6.0 acknowledges the `file` instruction itself
+// Why not RemoteClient.BlobWriter: engine 1.6.0 acknowledges the `file` instruction itself
 // ("OK (STREAM BEGIN)") and then every blob ("OK (DATA RECEIVED)"). BlobWriter starts reading
 // straight away and treats *every* ack as "send the next chunk", so the extra first ack starts a
 // second read on the same FileReader. In a busy RDP session that read is still running when
 // the next ack arrives, FileReader throws InvalidStateError inside the WebSocket message
-// handler, and guacamole-common-js closes the tunnel. This sender waits for guacd's first ack,
+// handler, and @pitikaconsole/remote-client closes the tunnel. This sender waits for engine's first ack,
 // keeps exactly one blob in flight and never runs two reads at once.
 
-/** guacamole-common-js 1.6.0 ArrayBufferWriter default: 6048 bytes (8064 base64 chars). */
+/** @pitikaconsole/remote-client 1.6.0 ArrayBufferWriter default: 6048 bytes (8064 base64 chars). */
 export const UPLOAD_BLOB_BYTES = 6048;
-/** How long guacd gets to accept (open) the file before the upload is given up. */
+/** How long engine gets to accept (open) the file before the upload is given up. */
 export const UPLOAD_START_TIMEOUT_MS = 20_000;
 
 export interface UploadAckStatus {
@@ -19,7 +19,7 @@ export interface UploadAckStatus {
   isError(): boolean;
 }
 
-/** The parts of Guacamole.ArrayBufferWriter this sender drives. */
+/** The parts of RemoteClient.ArrayBufferWriter this sender drives. */
 export interface UploadWriter {
   onack: ((status: UploadAckStatus) => void) | null;
   sendData(data: ArrayBuffer): void;
@@ -112,7 +112,7 @@ export function sendFileOverStream(
     if (finished) return;
     if (status.isError()) {
       finish();
-      // Close our side too, so guacamole-common-js frees the stream index.
+      // Close our side too, so @pitikaconsole/remote-client frees the stream index.
       writer.sendEnd();
       callbacks.onError?.(status, status.message ?? "The remote computer refused the file.");
       return;

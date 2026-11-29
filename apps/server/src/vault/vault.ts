@@ -48,13 +48,33 @@ export class Vault {
   private lastActivity = 0;
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly now: () => number;
+  private idleMs: number;
+  private autoLockStarted = false;
 
   constructor(private readonly options: VaultOptions) {
     this.now = options.now ?? Date.now;
+    this.idleMs = options.idleTimeoutMs;
   }
 
   get idleTimeoutMs(): number {
-    return this.options.idleTimeoutMs;
+    return this.idleMs;
+  }
+
+  /**
+   * Change the auto-lock timeout at runtime (Settings page). Takes effect at once: the check timer
+   * is rebuilt for the new interval, and an unlocked vault that has already been idle longer than
+   * the new timeout locks on the next check. 0 turns auto-lock off.
+   */
+  setIdleTimeoutMs(ms: number): void {
+    if (!Number.isFinite(ms) || ms < 0) throw new RangeError("idle timeout must be >= 0");
+    if (ms === this.idleMs) return;
+    this.idleMs = ms;
+    if (this.autoLockStarted) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+      this.scheduleTimer();
+      this.checkIdle();
+    }
   }
 
   isInitialized(): boolean {
@@ -67,7 +87,7 @@ export class Vault {
 
   status(): VaultStatus {
     const locked = this.isLocked();
-    const timeout = this.options.idleTimeoutMs;
+    const timeout = this.idleMs;
     return {
       initialized: this.isInitialized(),
       locked,
@@ -153,15 +173,20 @@ export class Vault {
 
   /** Lock when idle for longer than the timeout. Exposed for tests; the timer calls it too. */
   checkIdle(): void {
-    const timeout = this.options.idleTimeoutMs;
+    const timeout = this.idleMs;
     if (this.key !== null && timeout > 0 && this.now() - this.lastActivity >= timeout) {
       this.lock("idle");
     }
   }
 
   startAutoLock(): void {
-    if (this.timer !== undefined || this.options.idleTimeoutMs === 0) return;
-    const interval = Math.max(1000, Math.min(30_000, Math.floor(this.options.idleTimeoutMs / 4)));
+    this.autoLockStarted = true;
+    this.scheduleTimer();
+  }
+
+  private scheduleTimer(): void {
+    if (this.timer !== undefined || this.idleMs === 0) return;
+    const interval = Math.max(1000, Math.min(30_000, Math.floor(this.idleMs / 4)));
     this.timer = setInterval(() => {
       this.checkIdle();
     }, interval);
@@ -169,6 +194,7 @@ export class Vault {
   }
 
   stop(): void {
+    this.autoLockStarted = false;
     clearInterval(this.timer);
     this.timer = undefined;
     this.lock("shutdown");

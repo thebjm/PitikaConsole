@@ -106,22 +106,75 @@ describe("isLoopbackHost", () => {
     expect(isLoopbackHost("10.0.0.1")).toBe(false);
   });
 
-  it("configures guacd with loopback defaults and a validated drive root", () => {
+  it("configures engine with loopback defaults and a validated drive root", () => {
     expect(loadConfig({})).toMatchObject({
-      guacdHost: "127.0.0.1",
-      guacdPort: 4822,
-      guacdConnectTimeoutMs: 15_000,
-      guacMaxSessionsPerUser: 5,
-      guacdDriveRoot: "/tmp",
-      guacdDriveLocalDir: undefined,
-      guacMaxUploadBytes: 200 * 1024 * 1024,
+      engineHost: "127.0.0.1",
+      enginePort: 4822,
+      engineConnectTimeoutMs: 15_000,
+      remoteMaxSessionsPerUser: 5,
+      engineDriveRoot: "/tmp",
+      engineDriveLocalDir: undefined,
+      remoteMaxUploadBytes: 200 * 1024 * 1024,
     });
-    expect(loadConfig({ PITIKA_GUACD_HOST: "guacd", PITIKA_GUACD_DRIVE_ROOT: "" })).toMatchObject({
-      guacdHost: "guacd",
-      guacdDriveRoot: null,
+    expect(
+      loadConfig({ PITIKA_ENGINE_HOST: "engine", PITIKA_ENGINE_DRIVE_ROOT: "" }),
+    ).toMatchObject({
+      engineHost: "engine",
+      engineDriveRoot: null,
     });
-    expect(() => loadConfig({ PITIKA_GUACD_DRIVE_ROOT: "relative/dir" })).toThrow(ConfigError);
-    expect(() => loadConfig({ PITIKA_GUACD_DRIVE_ROOT: "/tmp/../etc" })).toThrow(ConfigError);
-    expect(() => loadConfig({ PITIKA_GUACD_PORT: "0" })).toThrow(ConfigError);
+    expect(() => loadConfig({ PITIKA_ENGINE_DRIVE_ROOT: "relative/dir" })).toThrow(ConfigError);
+    expect(() => loadConfig({ PITIKA_ENGINE_DRIVE_ROOT: "/tmp/../etc" })).toThrow(ConfigError);
+    expect(() => loadConfig({ PITIKA_ENGINE_PORT: "0" })).toThrow(ConfigError);
+  });
+});
+
+describe("renamed environment variables", () => {
+  it("accepts the old PITIKA_GUACD_* / PITIKA_GUAC_* names as aliases", () => {
+    const config = loadConfig({
+      PITIKA_GUACD_HOST: "10.1.2.3",
+      PITIKA_GUACD_PORT: "4823",
+      PITIKA_GUAC_MAX_SESSIONS_PER_USER: "7",
+      PITIKA_GUACD_RECORDING_DIR: "/recordings",
+    });
+    expect(config).toMatchObject({
+      engineHost: "10.1.2.3",
+      enginePort: 4823,
+      remoteMaxSessionsPerUser: 7,
+      engineRecordingDir: "/recordings",
+    });
+  });
+
+  it("prefers the new name when both are set", () => {
+    const config = loadConfig({ PITIKA_GUACD_HOST: "10.0.0.1", PITIKA_ENGINE_HOST: "10.0.0.2" });
+    expect(config.engineHost).toBe("10.0.0.2");
+  });
+});
+
+describe("built-in HTTPS settings", () => {
+  it("is off by default and parses SANs and the redirect port", () => {
+    expect(loadConfig({}).tlsEnabled).toBe(false);
+    const config = loadConfig({
+      PITIKA_TLS: "on",
+      PITIKA_TLS_SAN: "192.168.77.129, pitika.home.arpa,PITIKA.home.arpa",
+      PITIKA_HTTP_REDIRECT_PORT: "8080",
+      PITIKA_PORT: "8443",
+    });
+    expect(config).toMatchObject({
+      tlsEnabled: true,
+      tlsSans: ["192.168.77.129", "pitika.home.arpa"],
+      httpRedirectPort: 8080,
+      tlsPublicPort: 8443,
+      cookieSecure: true,
+    });
+  });
+
+  it("rejects bad SANs and a redirect port without TLS", () => {
+    expect(() => loadConfig({ PITIKA_TLS: "on", PITIKA_TLS_SAN: "bad host" })).toThrow(
+      /PITIKA_TLS_SAN/,
+    );
+    expect(() => loadConfig({ PITIKA_HTTP_REDIRECT_PORT: "8080" })).toThrow(/PITIKA_TLS=on/);
+    expect(() =>
+      loadConfig({ PITIKA_TLS: "on", PITIKA_PORT: "8443", PITIKA_HTTP_REDIRECT_PORT: "8443" }),
+    ).toThrow(/must differ/);
   });
 });

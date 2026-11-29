@@ -15,7 +15,7 @@
 5. Web: React 19 + Vite 8 + Tailwind 4 shell with a device sidebar, dockview sub-tabs, status
    bar (TanStack Query health check + WebSocket state), dark/light theme (Zustand), platform
    layer in `src/platform/`, server base URL from config, PWA manifest and SVG icon.
-6. Deployment: multi-stage non-root server image, Compose with server + guacd + Caddy, guacd
+6. Deployment: multi-stage non-root server image, Compose with server + remote engine + Caddy, remote engine
    unpublished on the backend network, Caddy the only published service on `127.0.0.1`.
 7. CI: frozen install, lint, typecheck, test, build, `pnpm audit`, image build, Trivy scans.
 8. Verify everything that can run without Docker.
@@ -43,13 +43,13 @@ See the [README](../README.md#quick-start-development-pnpm-dev): `pnpm install &
 
 ## Known gaps
 
-- **Docker not exercised yet.** `docker compose up`, the image build, guacd and Caddy have not
+- **Docker not exercised yet.** `docker compose up`, the image build, remote engine and Caddy have not
   been run; CI's `image-scan` job (or a local run on Docker Desktop / Linux) is the first real
   test. The `node:22.22.2-alpine`, `guacamole/guacd:1.6.0` and `caddy:2.11.9-alpine` tags were
   chosen from release information and not pulled.
 - **No login yet.** The control WebSocket is unauthenticated and only does ping/pong. Phase 1
   adds auth, MFA, CSRF and RBAC; keep the default loopback bindings until then.
-- **guacd is started but unused** until Phase 3.
+- **remote engine is started but unused** until Phase 3.
 - **PWA:** manifest and SVG icon only. The service worker (UI shell caching) comes in Phase 6, so
   the app is not yet installable offline. Some platforms (older iOS) want PNG icons; add them in
   Phase 6.

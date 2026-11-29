@@ -2,7 +2,7 @@ import { connect as tcpConnect } from "node:net";
 import type { Socket } from "node:net";
 import { StringDecoder } from "node:string_decoder";
 import type { WebSocket } from "ws";
-import { GUAC_SIZE_LIMITS, GUAC_STATUS } from "@pitikaconsole/shared";
+import { REMOTE_SIZE_LIMITS, REMOTE_STATUS } from "@pitikaconsole/shared";
 import type { TunnelSession } from "@pitikaconsole/shared";
 import type { AuditEvent } from "../audit/audit-log.js";
 import { HttpError, badRequest, notFound } from "../lib/errors.js";
@@ -13,61 +13,61 @@ import { TunnelTokenStore } from "../ssh/tunnel-tokens.js";
 import { VaultLockedError } from "../vault/vault.js";
 import type { RecordingService } from "../recordings/service.js";
 import {
-  GuacConfigError,
-  buildGuacParams,
+  RemoteConfigError,
+  buildRemoteParams,
   connectValues,
   passwordFor,
-  resolveGuacPlan,
+  resolveRemotePlan,
   sessionDrivePath,
 } from "./params.js";
-import type { GuacClientInfo, GuacPlanRef } from "./params.js";
+import type { RemoteClientInfo, RemotePlanRef } from "./params.js";
 import {
-  GuacParser,
-  GuacProtocolError,
+  RemoteParser,
+  RemoteProtocolError,
   base64DecodedLength,
   encodeInstruction,
 } from "./protocol.js";
-import type { GuacInstruction } from "./protocol.js";
+import type { RemoteInstruction } from "./protocol.js";
 
-export interface GuacdAddress {
+export interface EngineAddress {
   host: string;
   port: number;
 }
 
-export interface GuacSessionManagerOptions {
+export interface RemoteSessionManagerOptions {
   inventory: SshInventoryView;
   readSecret: SecretReader;
   isVaultLocked: () => boolean;
   audit: (event: AuditEvent) => void;
   isAuthSessionActive: (authSessionId: string) => boolean;
   touchAuthSession: (authSessionId: string) => void;
-  guacd: GuacdAddress;
+  engine: EngineAddress;
   maxSessionsPerUser: number;
-  /** TCP connect + guacd handshake. */
+  /** TCP connect + engine handshake. */
   connectTimeoutMs: number;
-  /** guacd-side folder that holds per-session RDP drives; null disables drive redirection. */
+  /** engine-side folder that holds per-session RDP drives; null disables drive redirection. */
   driveRoot: string | null;
   maxUploadBytes: number;
   maxDownloadBytes: number;
   /** Called when a session ends so a shared drive folder can be removed (optional). */
   cleanupDrive?: (drivePath: string) => void;
   /** Session recording (Phase 6); absent = never record. */
-  recordings?: Pick<RecordingService, "wants" | "startGuac" | "finishGuac">;
+  recordings?: Pick<RecordingService, "wants" | "startRemote" | "finishRemote">;
   tokenTtlMs?: number;
   now?: () => number;
 }
 
-/** Client → guacd instructions forwarded as-is (after the checks in onClientInstruction). */
+/** Client → engine instructions forwarded as-is (after the checks in onClientInstruction). */
 const PASSTHROUGH = new Set(["key", "mouse", "touch", "nop", "sync", "disconnect"]);
-/** Parameters the remote login prompt (guacd "required") may set through `argv`. */
+/** Parameters the remote login prompt (engine "required") may set through `argv`. */
 const ARGV_NAMES = new Set(["username", "password", "domain"]);
 
 const HIGH_WATER_BYTES = 4 * 1024 * 1024;
 const LOW_WATER_BYTES = 1024 * 1024;
 const SWEEP_INTERVAL_MS = 60_000;
 const TOUCH_EVERY_MS = 30_000;
-/** Largest browser frame / guacd instruction accepted. */
-export const GUAC_MAX_INSTRUCTION = 64 * 1024;
+/** Largest browser frame / engine instruction accepted. */
+export const REMOTE_MAX_INSTRUCTION = 64 * 1024;
 
 type ClientStreamKind = "clipboard" | "upload" | "argv";
 
@@ -87,14 +87,14 @@ interface Download {
 interface SessionRecord {
   info: TunnelSession;
   actor: SessionActor;
-  plan: GuacPlanRef;
+  plan: RemotePlanRef;
   socket: WebSocket | null;
-  guacd: Socket | null;
+  engine: Socket | null;
   closed: boolean;
   openedAudited: boolean;
   pendingTimer: NodeJS.Timeout | null;
-  client: GuacClientInfo;
-  clientParser: GuacParser;
+  client: RemoteClientInfo;
+  clientParser: RemoteParser;
   clientStreams: Map<string, ClientStream>;
   blockedStreams: Set<string>;
   downloads: Map<string, Download>;
@@ -103,12 +103,12 @@ interface SessionRecord {
   lastTouch: number;
   bytesIn: number;
   bytesOut: number;
-  /** guacd ended the session itself (`disconnect` or `error`) rather than just hanging up. */
-  guacdSaidGoodbye: boolean;
+  /** engine ended the session itself (`disconnect` or `error`) rather than just hanging up. */
+  engineSaidGoodbye: boolean;
 }
 
-export class GuacConnectError extends Error {
-  override readonly name = "GuacConnectError";
+export class RemoteConnectError extends Error {
+  override readonly name = "RemoteConnectError";
   constructor(
     readonly status: number,
     message: string,
@@ -125,19 +125,19 @@ function describeSocketError(error: unknown): string {
 }
 
 /**
- * Owns every RDP/VNC/Telnet session. The server is the only Guacamole client guacd ever talks
+ * Owns every RDP/VNC/Telnet session. The server is the only RemoteClient client engine ever talks
  * to: it performs the handshake with parameters built from the inventory and the vault, then
- * relays instructions between the browser and guacd, filtering what the browser may send.
+ * relays instructions between the browser and engine, filtering what the browser may send.
  * Keystrokes, clipboard contents and file data are never logged; file transfers are audited by
  * name and size.
  */
-export class GuacSessionManager {
+export class RemoteSessionManager {
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly tokens: TunnelTokenStore<string>;
   private readonly now: () => number;
   private sweepTimer: NodeJS.Timeout | null = null;
 
-  constructor(private readonly options: GuacSessionManagerOptions) {
+  constructor(private readonly options: RemoteSessionManagerOptions) {
     this.now = options.now ?? Date.now;
     this.tokens = new TunnelTokenStore<string>(options.tokenTtlMs ?? 30_000, this.now);
   }
@@ -154,7 +154,7 @@ export class GuacSessionManager {
     if (this.sweepTimer !== null) clearInterval(this.sweepTimer);
     this.sweepTimer = null;
     for (const record of [...this.sessions.values()]) {
-      this.close(record, { status: GUAC_STATUS.success, reason: "server shutting down" });
+      this.close(record, { status: REMOTE_STATUS.success, reason: "server shutting down" });
     }
   }
 
@@ -166,8 +166,8 @@ export class GuacSessionManager {
     }
   }
 
-  get guacdAddress(): GuacdAddress {
-    return { ...this.options.guacd };
+  get engineAddress(): EngineAddress {
+    return { ...this.options.engine };
   }
 
   // ───────────── REST side ─────────────
@@ -187,11 +187,11 @@ export class GuacSessionManager {
       );
     }
     const connection = this.options.inventory.getConnection(connectionId);
-    let plan: GuacPlanRef;
+    let plan: RemotePlanRef;
     try {
-      plan = resolveGuacPlan(this.options.inventory, connection, this.options.driveRoot !== null);
+      plan = resolveRemotePlan(this.options.inventory, connection, this.options.driveRoot !== null);
     } catch (error) {
-      if (error instanceof GuacConfigError) throw badRequest(error.message, "config_invalid");
+      if (error instanceof RemoteConfigError) throw badRequest(error.message, "config_invalid");
       throw error;
     }
     if (plan.credentialId !== null && this.options.isVaultLocked()) {
@@ -225,12 +225,12 @@ export class GuacSessionManager {
       actor,
       plan,
       socket: null,
-      guacd: null,
+      engine: null,
       closed: false,
       openedAudited: false,
       pendingTimer: null,
       client: { width: 1024, height: 768, dpi: 96, timezone: null },
-      clientParser: new GuacParser({ maxInstructionLength: GUAC_MAX_INSTRUCTION }),
+      clientParser: new RemoteParser({ maxInstructionLength: REMOTE_MAX_INSTRUCTION }),
       clientStreams: new Map(),
       blockedStreams: new Set(),
       downloads: new Map(),
@@ -239,13 +239,13 @@ export class GuacSessionManager {
       lastTouch: 0,
       bytesIn: 0,
       bytesOut: 0,
-      guacdSaidGoodbye: false,
+      engineSaidGoodbye: false,
     };
     const issued = this.tokens.issue(id);
     record.pendingTimer = setTimeout(
       () => {
         if (record.socket === null) {
-          this.close(record, { status: GUAC_STATUS.success, reason: "unused" });
+          this.close(record, { status: REMOTE_STATUS.success, reason: "unused" });
         }
       },
       issued.expiresAt - this.now() + 1000,
@@ -305,17 +305,17 @@ export class GuacSessionManager {
     return id;
   }
 
-  attach(sessionId: string, socket: WebSocket, client: GuacClientInfo): void {
+  attach(sessionId: string, socket: WebSocket, client: RemoteClientInfo): void {
     const record = this.sessions.get(sessionId);
     if (record === undefined || record.closed) {
-      socket.close(1008, String(GUAC_STATUS.clientUnauthorized));
+      socket.close(1008, String(REMOTE_STATUS.clientUnauthorized));
       return;
     }
     record.socket = socket;
     record.client = client;
     if (record.pendingTimer !== null) clearTimeout(record.pendingTimer);
     record.pendingTimer = null;
-    // guacamole-common-js treats the first internal instruction as the tunnel UUID.
+    // @pitikaconsole/remote-client treats the first internal instruction as the tunnel UUID.
     this.sendText(record, encodeInstruction("", record.info.id));
 
     socket.on("message", (data, isBinary) => {
@@ -323,10 +323,10 @@ export class GuacSessionManager {
     });
     socket.on("close", () => {
       record.socket = null;
-      this.close(record, { status: GUAC_STATUS.success, reason: "browser closed the tab" });
+      this.close(record, { status: REMOTE_STATUS.success, reason: "browser closed the tab" });
     });
     socket.on("error", () => {
-      this.close(record, { status: GUAC_STATUS.serverError, reason: "socket error" });
+      this.close(record, { status: REMOTE_STATUS.serverError, reason: "socket error" });
     });
     void this.connect(record);
   }
@@ -338,11 +338,11 @@ export class GuacSessionManager {
     socket.send(text, { binary: false }, after);
   }
 
-  private sendToGuacd(record: SessionRecord, text: string): void {
-    const guacd = record.guacd;
-    if (guacd === null || guacd.destroyed) return;
+  private sendToEngine(record: SessionRecord, text: string): void {
+    const engine = record.engine;
+    if (engine === null || engine.destroyed) return;
     record.bytesIn += text.length;
-    guacd.write(text);
+    engine.write(text);
   }
 
   /** Error instruction to the browser, then close; the tab shows `message`. */
@@ -356,10 +356,10 @@ export class GuacSessionManager {
     if (record.socket !== null) {
       this.sendText(
         record,
-        encodeInstruction("error", `Session ${reason}`, GUAC_STATUS.sessionClosed),
+        encodeInstruction("error", `Session ${reason}`, REMOTE_STATUS.sessionClosed),
       );
     }
-    this.close(record, { status: GUAC_STATUS.sessionClosed, reason, terminatedBy: by });
+    this.close(record, { status: REMOTE_STATUS.sessionClosed, reason, terminatedBy: by });
   }
 
   private audit(
@@ -376,19 +376,19 @@ export class GuacSessionManager {
     });
   }
 
-  // ───────────── guacd connection ─────────────
+  // ───────────── engine connection ─────────────
 
-  private openGuacd(): Promise<Socket> {
-    const { host, port } = this.options.guacd;
+  private openEngine(): Promise<Socket> {
+    const { host, port } = this.options.engine;
     return new Promise((resolve, reject) => {
       const socket = tcpConnect({ host, port });
       const timer = setTimeout(() => {
         socket.destroy();
         reject(
-          new GuacConnectError(
-            GUAC_STATUS.upstreamTimeout,
-            `guacd at ${host}:${String(port)} did not answer in time.`,
-            "guacd_timeout",
+          new RemoteConnectError(
+            REMOTE_STATUS.upstreamTimeout,
+            `engine at ${host}:${String(port)} did not answer in time.`,
+            "engine_timeout",
           ),
         );
       }, this.options.connectTimeoutMs);
@@ -400,25 +400,25 @@ export class GuacSessionManager {
       socket.once("error", (error) => {
         clearTimeout(timer);
         reject(
-          new GuacConnectError(
-            GUAC_STATUS.upstreamUnavailable,
-            `Cannot reach guacd at ${host}:${String(port)} (${describeSocketError(error)}). ` +
-              "Check that the guacd container is running and PITIKA_GUACD_HOST/PORT point to it.",
-            "guacd_unreachable",
+          new RemoteConnectError(
+            REMOTE_STATUS.upstreamUnavailable,
+            `Cannot reach engine at ${host}:${String(port)} (${describeSocketError(error)}). ` +
+              "Check that the remote engine is running and PITIKA_ENGINE_HOST/PORT point to it.",
+            "engine_unreachable",
           ),
         );
       });
     });
   }
 
-  /** Reads instructions from guacd until `opcode` arrives (handshake only). */
+  /** Reads instructions from engine until `opcode` arrives (handshake only). */
   private expect(
     socket: Socket,
-    parser: GuacParser,
+    parser: RemoteParser,
     decoder: StringDecoder,
     opcode: string,
     deadline: number,
-  ): Promise<{ instruction: GuacInstruction; rest: GuacInstruction[] }> {
+  ): Promise<{ instruction: RemoteInstruction; rest: RemoteInstruction[] }> {
     return new Promise((resolve, reject) => {
       const cleanup = (): void => {
         socket.pause();
@@ -431,10 +431,10 @@ export class GuacSessionManager {
         () => {
           cleanup();
           reject(
-            new GuacConnectError(
-              GUAC_STATUS.upstreamTimeout,
-              `guacd did not complete the handshake (waiting for "${opcode}").`,
-              "guacd_timeout",
+            new RemoteConnectError(
+              REMOTE_STATUS.upstreamTimeout,
+              `engine did not complete the handshake (waiting for "${opcode}").`,
+              "engine_timeout",
             ),
           );
         },
@@ -443,35 +443,39 @@ export class GuacSessionManager {
       const onClose = (): void => {
         cleanup();
         reject(
-          new GuacConnectError(
-            GUAC_STATUS.upstreamError,
-            "guacd closed the connection during the handshake. Its log (docker logs pitika-guacd) " +
+          new RemoteConnectError(
+            REMOTE_STATUS.upstreamError,
+            "The remote engine closed the connection during the handshake. Its log (docker logs pitikaconsole) " +
               "has the reason; a common one is a protocol it was built without.",
-            "guacd_handshake",
+            "engine_handshake",
           ),
         );
       };
       const onData = (chunk: Buffer): void => {
-        let instructions: GuacInstruction[];
+        let instructions: RemoteInstruction[];
         try {
           instructions = parser.receive(decoder.write(chunk));
         } catch {
           cleanup();
           reject(
-            new GuacConnectError(GUAC_STATUS.upstreamError, "guacd sent malformed data.", "guacd"),
+            new RemoteConnectError(
+              REMOTE_STATUS.upstreamError,
+              "The remote engine sent malformed data.",
+              "engine",
+            ),
           );
           return;
         }
         const index = instructions.findIndex((i) => i.opcode === opcode || i.opcode === "error");
         if (index === -1) return;
         cleanup();
-        const found = instructions[index] as GuacInstruction;
+        const found = instructions[index] as RemoteInstruction;
         if (found.opcode === "error" && opcode !== "error") {
           reject(
-            new GuacConnectError(
-              Number(found.args[1]) || GUAC_STATUS.upstreamError,
-              `guacd refused the connection: ${(found.args[0] ?? "").slice(0, 200)}`,
-              "guacd_error",
+            new RemoteConnectError(
+              Number(found.args[1]) || REMOTE_STATUS.upstreamError,
+              `engine refused the connection: ${(found.args[0] ?? "").slice(0, 200)}`,
+              "engine_error",
             ),
           );
           return;
@@ -493,8 +497,8 @@ export class GuacSessionManager {
         password = passwordFor(record.plan, this.options.readSecret);
       } catch (error) {
         if (error instanceof VaultLockedError) {
-          throw new GuacConnectError(
-            GUAC_STATUS.clientUnauthorized,
+          throw new RemoteConnectError(
+            REMOTE_STATUS.clientUnauthorized,
             "The vault is locked. An admin must unlock it before sessions can use saved credentials.",
             "vault_locked",
           );
@@ -508,7 +512,7 @@ export class GuacSessionManager {
       let recording: { path: string; name: string } | null = null;
       if (record.info.recording === true) {
         const target =
-          this.options.recordings?.startGuac({
+          this.options.recordings?.startRemote({
             sessionId: record.info.id,
             protocol: record.plan.protocol,
             userId: record.actor.userId,
@@ -522,7 +526,7 @@ export class GuacSessionManager {
         record.info.recording = target !== null;
         recording = target === null ? null : { path: target.path, name: target.name };
       }
-      const params = buildGuacParams(record.plan, {
+      const params = buildRemoteParams(record.plan, {
         client: record.client,
         password,
         drivePath,
@@ -530,14 +534,14 @@ export class GuacSessionManager {
       });
 
       const deadline = Date.now() + this.options.connectTimeoutMs;
-      const socket = await this.openGuacd();
+      const socket = await this.openEngine();
       if (record.closed) {
         socket.destroy();
         return;
       }
-      record.guacd = socket;
+      record.engine = socket;
       socket.on("error", () => undefined);
-      const parser = new GuacParser({ maxInstructionLength: 1024 * 1024 });
+      const parser = new RemoteParser({ maxInstructionLength: 1024 * 1024 });
       const decoder = new StringDecoder("utf8");
       socket.write(encodeInstruction("select", record.plan.protocol));
       const { instruction: args } = await this.expect(socket, parser, decoder, "args", deadline);
@@ -578,21 +582,25 @@ export class GuacSessionManager {
           host: record.plan.host,
           port: record.plan.port,
           remoteUser: record.plan.username,
-          guacdVersion: version,
+          engineVersion: version,
           drive: drivePath !== null,
           ...(record.recordingId !== null ? { recording: record.recordingId } : {}),
         },
       });
-      this.relayFromGuacd(record, socket, parser, decoder, rest);
+      this.relayFromEngine(record, socket, parser, decoder, rest);
     } catch (error) {
       if (record.closed) return;
       const known =
-        error instanceof GuacConnectError
+        error instanceof RemoteConnectError
           ? error
-          : error instanceof GuacConfigError
-            ? new GuacConnectError(GUAC_STATUS.clientBadRequest, error.message, "config_invalid")
-            : new GuacConnectError(
-                GUAC_STATUS.serverError,
+          : error instanceof RemoteConfigError
+            ? new RemoteConnectError(
+                REMOTE_STATUS.clientBadRequest,
+                error.message,
+                "config_invalid",
+              )
+            : new RemoteConnectError(
+                REMOTE_STATUS.serverError,
                 error instanceof Error ? error.message.slice(0, 200) : "Unexpected error",
                 "internal_error",
               );
@@ -606,21 +614,21 @@ export class GuacSessionManager {
     }
   }
 
-  private relayFromGuacd(
+  private relayFromEngine(
     record: SessionRecord,
     socket: Socket,
-    parser: GuacParser,
+    parser: RemoteParser,
     decoder: StringDecoder,
-    initial: GuacInstruction[],
+    initial: RemoteInstruction[],
   ): void {
     let paused = false;
-    const forward = (instructions: GuacInstruction[]): void => {
+    const forward = (instructions: RemoteInstruction[]): void => {
       const out: string[] = [];
       for (const instruction of instructions) {
         if (instruction.opcode === "disconnect" || instruction.opcode === "error") {
-          record.guacdSaidGoodbye = true;
+          record.engineSaidGoodbye = true;
         }
-        if (this.filterFromGuacd(record, instruction)) out.push(instruction.raw);
+        if (this.filterFromEngine(record, instruction)) out.push(instruction.raw);
       }
       if (out.length === 0) return;
       const ws = record.socket;
@@ -639,35 +647,35 @@ export class GuacSessionManager {
     forward(initial);
     socket.resume();
     socket.on("data", (chunk: Buffer) => {
-      let instructions: GuacInstruction[];
+      let instructions: RemoteInstruction[];
       try {
         instructions = parser.receive(decoder.write(chunk));
       } catch (error) {
-        const message = error instanceof GuacProtocolError ? error.message : "malformed data";
-        this.fail(record, GUAC_STATUS.upstreamError, `guacd sent ${message}.`);
+        const message = error instanceof RemoteProtocolError ? error.message : "malformed data";
+        this.fail(record, REMOTE_STATUS.upstreamError, `engine sent ${message}.`);
         return;
       }
       forward(instructions);
     });
     socket.on("close", () => {
       if (record.closed) return;
-      if (record.guacdSaidGoodbye) {
-        this.close(record, { status: GUAC_STATUS.success, reason: "connection closed" });
+      if (record.engineSaidGoodbye) {
+        this.close(record, { status: REMOTE_STATUS.success, reason: "connection closed" });
         return;
       }
-      // guacd hung up without a word: its connection process crashed or was killed (a known
-      // guacd 1.6.0 failure mode around RDP display resizes). Say so, instead of closing the
+      // engine hung up without a word: its connection process crashed or was killed (a known
+      // engine 1.6.0 failure mode around RDP display resizes). Say so, instead of closing the
       // tunnel as "success" and leaving a frozen picture in the tab.
       this.fail(
         record,
-        GUAC_STATUS.upstreamError,
-        "The remote desktop service (guacd) dropped the connection unexpectedly. Check the guacd container log.",
+        REMOTE_STATUS.upstreamError,
+        "The remote engine dropped the connection unexpectedly. Check its log (docker logs pitikaconsole).",
       );
     });
   }
 
-  /** guacd → browser. Returns false to drop the instruction. */
-  private filterFromGuacd(record: SessionRecord, instruction: GuacInstruction): boolean {
+  /** engine → browser. Returns false to drop the instruction. */
+  private filterFromEngine(record: SessionRecord, instruction: RemoteInstruction): boolean {
     const [stream = ""] = instruction.args;
     switch (instruction.opcode) {
       case "file": {
@@ -685,13 +693,13 @@ export class GuacSessionManager {
         download.bytes += base64DecodedLength(instruction.args[1] ?? "");
         if (download.bytes > this.options.maxDownloadBytes) {
           download.aborted = true;
-          this.sendToGuacd(
+          this.sendToEngine(
             record,
             encodeInstruction(
               "ack",
               stream,
               "Download larger than the server limit",
-              GUAC_STATUS.clientOverrun,
+              REMOTE_STATUS.clientOverrun,
             ),
           );
           this.sendText(record, encodeInstruction("end", stream));
@@ -730,7 +738,7 @@ export class GuacSessionManager {
     });
   }
 
-  // ───────────── Browser → guacd ─────────────
+  // ───────────── Browser → engine ─────────────
 
   private onClientFrame(record: SessionRecord, data: unknown, isBinary: boolean): void {
     const chunk = Array.isArray(data)
@@ -738,15 +746,15 @@ export class GuacSessionManager {
       : Buffer.isBuffer(data)
         ? data
         : Buffer.from(data as ArrayBuffer);
-    if (isBinary || chunk.byteLength > GUAC_MAX_INSTRUCTION) {
-      this.fail(record, GUAC_STATUS.clientBadRequest, "Invalid tunnel message");
+    if (isBinary || chunk.byteLength > REMOTE_MAX_INSTRUCTION) {
+      this.fail(record, REMOTE_STATUS.clientBadRequest, "Invalid tunnel message");
       return;
     }
-    let instructions: GuacInstruction[];
+    let instructions: RemoteInstruction[];
     try {
       instructions = record.clientParser.receive(chunk.toString("utf8"));
     } catch {
-      this.fail(record, GUAC_STATUS.clientBadRequest, "Invalid tunnel message");
+      this.fail(record, REMOTE_STATUS.clientBadRequest, "Invalid tunnel message");
       return;
     }
     const out: string[] = [];
@@ -756,7 +764,7 @@ export class GuacSessionManager {
       if (record.closed) return;
     }
     if (out.length > 0 && record.info.state === "ready") {
-      this.sendToGuacd(record, out.join(""));
+      this.sendToEngine(record, out.join(""));
       const now = this.now();
       if (now - record.lastTouch > TOUCH_EVERY_MS) {
         record.lastTouch = now;
@@ -765,12 +773,15 @@ export class GuacSessionManager {
     }
   }
 
-  /** Returns the text to forward to guacd, or null to drop it. */
-  private onClientInstruction(record: SessionRecord, instruction: GuacInstruction): string | null {
+  /** Returns the text to forward to engine, or null to drop it. */
+  private onClientInstruction(
+    record: SessionRecord,
+    instruction: RemoteInstruction,
+  ): string | null {
     const { opcode, args } = instruction;
     const [stream = ""] = args;
     if (opcode === "") {
-      // Tunnel-internal ping: answer it here; guacd never sees it.
+      // Tunnel-internal ping: answer it here; engine never sees it.
       if (args[0] === "ping") this.sendText(record, instruction.raw);
       return null;
     }
@@ -782,10 +793,10 @@ export class GuacSessionManager {
         if (
           !Number.isInteger(width) ||
           !Number.isInteger(height) ||
-          width < GUAC_SIZE_LIMITS.minWidth ||
-          width > GUAC_SIZE_LIMITS.maxWidth ||
-          height < GUAC_SIZE_LIMITS.minHeight ||
-          height > GUAC_SIZE_LIMITS.maxHeight
+          width < REMOTE_SIZE_LIMITS.minWidth ||
+          width > REMOTE_SIZE_LIMITS.maxWidth ||
+          height < REMOTE_SIZE_LIMITS.minHeight ||
+          height > REMOTE_SIZE_LIMITS.maxHeight
         ) {
           return null;
         }
@@ -810,7 +821,7 @@ export class GuacSessionManager {
               "ack",
               stream,
               "File transfer is off for this connection",
-              GUAC_STATUS.clientForbidden,
+              REMOTE_STATUS.clientForbidden,
             ),
           );
         }
@@ -837,13 +848,13 @@ export class GuacSessionManager {
               "ack",
               stream,
               "Upload larger than the server limit",
-              GUAC_STATUS.clientOverrun,
+              REMOTE_STATUS.clientOverrun,
             ),
           );
           this.auditFile(record, "file.upload", open, "failure", "too_large");
           return encodeInstruction("end", stream);
         }
-        if (open.kind !== "upload" && open.bytes > GUAC_MAX_INSTRUCTION * 4) {
+        if (open.kind !== "upload" && open.bytes > REMOTE_MAX_INSTRUCTION * 4) {
           open.aborted = true;
           return encodeInstruction("end", stream);
         }
@@ -893,14 +904,14 @@ export class GuacSessionManager {
     const socket = record.socket;
     record.socket = null;
     if (socket !== null && socket.readyState === socket.OPEN) {
-      // guacamole-common-js reads the close reason as a numeric Guacamole status.
+      // @pitikaconsole/remote-client reads the close reason as a numeric RemoteClient status.
       socket.close(1000, String(how.status));
     }
-    const guacd = record.guacd;
-    record.guacd = null;
-    if (guacd !== null && !guacd.destroyed) {
-      guacd.end(encodeInstruction("disconnect"));
-      setTimeout(() => guacd.destroy(), 2000).unref();
+    const engine = record.engine;
+    record.engine = null;
+    if (engine !== null && !engine.destroyed) {
+      engine.end(encodeInstruction("disconnect"));
+      setTimeout(() => engine.destroy(), 2000).unref();
     }
     for (const [stream, download] of record.downloads) {
       if (!download.aborted) {
@@ -915,12 +926,12 @@ export class GuacSessionManager {
     }
     record.clientStreams.clear();
     this.sessions.delete(record.info.id);
-    if (record.recordingId !== null) this.options.recordings?.finishGuac(record.recordingId);
+    if (record.recordingId !== null) this.options.recordings?.finishRemote(record.recordingId);
     if (record.drivePath !== null && this.options.cleanupDrive !== undefined) {
       try {
         this.options.cleanupDrive(record.drivePath);
       } catch {
-        // Best effort; the folder is per session and private to guacd.
+        // Best effort; the folder is per session and private to engine.
       }
     }
     if (record.openedAudited || wasReady) {

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { ConnectionOptionsSchemas, RDP_KEYBOARD_LAYOUTS } from "./domain.js";
-import { GUAC_CLIENT_OPCODES, GUAC_STATUS, isGuacProtocol } from "./guac.js";
+import { REMOTE_CLIENT_OPCODES, REMOTE_STATUS, isRemoteProtocol } from "./remote.js";
 import { TunnelSessionSchema } from "./ssh.js";
 
-describe("guacd protocol options", () => {
+describe("engine protocol options", () => {
   it("fills RDP defaults and accepts the Phase 3 fields", () => {
     expect(ConnectionOptionsSchemas.rdp.parse({})).toEqual({
       security: "any",
@@ -62,19 +62,19 @@ describe("guacd protocol options", () => {
   });
 });
 
-describe("guac constants", () => {
+describe("remote constants", () => {
   it("classifies protocols and keeps handshake opcodes out of the client allowlist", () => {
-    expect(isGuacProtocol("rdp")).toBe(true);
-    expect(isGuacProtocol("telnet")).toBe(true);
-    expect(isGuacProtocol("ssh")).toBe(false);
-    expect(isGuacProtocol("web")).toBe(false);
+    expect(isRemoteProtocol("rdp")).toBe(true);
+    expect(isRemoteProtocol("telnet")).toBe(true);
+    expect(isRemoteProtocol("ssh")).toBe(false);
+    expect(isRemoteProtocol("web")).toBe(false);
     for (const opcode of ["select", "connect", "args", "get", "put", "audio", "pipe"]) {
-      expect(GUAC_CLIENT_OPCODES as readonly string[]).not.toContain(opcode);
+      expect(REMOTE_CLIENT_OPCODES as readonly string[]).not.toContain(opcode);
     }
-    expect(GUAC_STATUS.clientOverrun).toBe(0x30d);
+    expect(REMOTE_STATUS.clientOverrun).toBe(0x30d);
   });
 
-  it("allows guacd and web protocols in session records", () => {
+  it("allows engine and web protocols in session records", () => {
     const base = {
       id: "0193a0b2-1c2d-7e4f-8a9b-0c1d2e3f4a5b",
       connectionId: "0193a0b2-1c2d-7e4f-8a9b-0c1d2e3f4a5c",

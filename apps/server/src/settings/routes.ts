@@ -27,7 +27,7 @@ export function settingsResponse(ctx: AppContext): AppSettingsResponse {
       defaultMaxRecordingMb,
       defaultMaxTotalMb,
       stagingDir: ctx.config.recordingDir,
-      guacStagingDir: ctx.storageDeps.guacStagingDir,
+      remoteStagingDir: ctx.storageDeps.remoteStagingDir,
       smbAvailable: smb.available,
       smbHint: smb.hint,
       pendingTransfers: transfers.pending,
@@ -37,7 +37,17 @@ export function settingsResponse(ctx: AppContext): AppSettingsResponse {
       maxHosts: ctx.config.discoveryMaxHosts,
       defaultPorts: [...DISCOVERY_DEFAULT_PORTS],
     },
+    security: {
+      vaultIdleMinutes: Math.round(ctx.vault.idleTimeoutMs / 60_000),
+      defaultVaultIdleMinutes: Math.round(ctx.config.vaultIdleMs / 60_000),
+    },
   };
+}
+
+/** The vault auto-lock timeout in force: the panel value, else PITIKA_VAULT_IDLE_MINUTES. */
+export function effectiveVaultIdleMs(ctx: Pick<AppContext, "config" | "settings">): number {
+  const minutes = ctx.settings.get().security.vaultIdleMinutes;
+  return minutes === null ? ctx.config.vaultIdleMs : minutes * 60_000;
 }
 
 /**
@@ -68,8 +78,13 @@ export const settingsRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, 
           storage: storageLabel(ctx.storageDeps, settings.recordings.storage),
         },
         discovery: settings.discovery,
+        security: settings.security,
       },
     });
+    if (changed.includes("security.vaultIdleMinutes")) {
+      // Applies at once, no restart.
+      ctx.vault.setIdleTimeoutMs(effectiveVaultIdleMs(ctx));
+    }
     if (changed.includes("recordings.retentionDays") || changed.includes("recordings.maxTotalMb")) {
       void ctx.recordings.cleanup().catch(() => undefined);
     }

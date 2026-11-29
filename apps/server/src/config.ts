@@ -84,12 +84,12 @@ const EnvSchema = z.object({
     .min(1)
     .max(100 * 1024)
     .default(2048),
-  PITIKA_GUACD_HOST: z.string().trim().min(1).max(253).default("127.0.0.1"),
-  PITIKA_GUACD_PORT: z.coerce.number().int().min(1).max(65535).default(4822),
-  PITIKA_GUACD_CONNECT_TIMEOUT_SECONDS: z.coerce.number().int().min(2).max(300).default(15),
-  PITIKA_GUAC_MAX_SESSIONS_PER_USER: z.coerce.number().int().min(1).max(100).default(5),
-  /** Folder inside the guacd container for per-session RDP drives; empty turns drives off. */
-  PITIKA_GUACD_DRIVE_ROOT: z
+  PITIKA_ENGINE_HOST: z.string().trim().min(1).max(253).default("127.0.0.1"),
+  PITIKA_ENGINE_PORT: z.coerce.number().int().min(1).max(65535).default(4822),
+  PITIKA_ENGINE_CONNECT_TIMEOUT_SECONDS: z.coerce.number().int().min(2).max(300).default(15),
+  PITIKA_REMOTE_MAX_SESSIONS_PER_USER: z.coerce.number().int().min(1).max(100).default(5),
+  /** Folder inside the engine container for per-session RDP drives; empty turns drives off. */
+  PITIKA_ENGINE_DRIVE_ROOT: z
     .string()
     .trim()
     .default("/tmp")
@@ -97,16 +97,16 @@ const EnvSchema = z.object({
       (value) =>
         value === "" ||
         (value.startsWith("/") && !value.split("/").some((part) => part === ".." || part === ".")),
-      { error: "PITIKA_GUACD_DRIVE_ROOT must be an absolute path without '.' or '..'" },
+      { error: "PITIKA_ENGINE_DRIVE_ROOT must be an absolute path without '.' or '..'" },
     ),
   /** The same folder as seen by this server (shared volume), so drives are removed afterwards. */
-  PITIKA_GUACD_DRIVE_LOCAL_DIR: optionalString,
-  PITIKA_GUAC_MAX_UPLOAD_MB: z.coerce
+  PITIKA_ENGINE_DRIVE_LOCAL_DIR: optionalString,
+  PITIKA_REMOTE_MAX_UPLOAD_MB: z.coerce
     .number()
     .min(1)
     .max(100 * 1024)
     .default(200),
-  PITIKA_GUAC_MAX_DOWNLOAD_MB: z.coerce
+  PITIKA_REMOTE_MAX_DOWNLOAD_MB: z.coerce
     .number()
     .min(1)
     .max(100 * 1024)
@@ -149,8 +149,8 @@ const EnvSchema = z.object({
     .min(10)
     .max(1024 * 1024)
     .default(10_240),
-  /** RDP/VNC/Telnet recordings: the shared folder as seen inside the guacd container. */
-  PITIKA_GUACD_RECORDING_DIR: z
+  /** RDP/VNC/Telnet recordings: the shared folder as seen inside the engine container. */
+  PITIKA_ENGINE_RECORDING_DIR: z
     .string()
     .trim()
     .optional()
@@ -159,9 +159,9 @@ const EnvSchema = z.object({
         value === undefined ||
         value === "" ||
         (value.startsWith("/") && !value.split("/").some((part) => part === ".." || part === ".")),
-      { error: "PITIKA_GUACD_RECORDING_DIR must be an absolute path without '.' or '..'" },
+      { error: "PITIKA_ENGINE_RECORDING_DIR must be an absolute path without '.' or '..'" },
     ),
-  /** The same shared folder as seen by this server. Both must be set for guacd recordings. */
+  /** The same shared folder as seen by this server. Both must be set for engine recordings. */
   PITIKA_RECORDING_LOCAL_DIR: optionalString,
   /** Samba's smbclient, used for SMB (Windows share / NAS) recording storage. */
   PITIKA_SMBCLIENT_PATH: z.string().trim().min(1).default("smbclient"),
@@ -171,7 +171,45 @@ const EnvSchema = z.object({
   PITIKA_DISCOVERY_CONCURRENCY: z.coerce.number().int().min(1).max(256).default(64),
   PITIKA_DISCOVERY_TIMEOUT_MS: z.coerce.number().int().min(100).max(10_000).default(800),
   PITIKA_DISCOVERY_RATE_PER_SECOND: z.coerce.number().int().min(10).max(5000).default(400),
+  /** Built-in HTTPS: "on" serves TLS on PITIKA_PORT, "off" (default) leaves it to a proxy. */
+  PITIKA_TLS: z.enum(["on", "off", "true", "false", "1", "0", ""]).default("off"),
+  /** Extra names/IPs for the auto-generated certificate (comma separated). */
+  PITIKA_TLS_SAN: z.string().optional(),
+  /** Optional plain-HTTP port that only redirects to HTTPS. */
+  PITIKA_HTTP_REDIRECT_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  /** HTTPS port people type (for the redirect), when a port mapping differs from PITIKA_PORT. */
+  PITIKA_TLS_PUBLIC_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  /** LDAP / Active Directory network timeout. */
+  PITIKA_LDAP_TIMEOUT_SECONDS: z.coerce.number().int().min(2).max(120).default(10),
 });
+
+/**
+ * Old environment names (before the remote engine was renamed) and their new names. The old ones
+ * still work: when only the old name is set, its value is used for the new one.
+ */
+export const ENV_ALIASES: Readonly<Record<string, string>> = {
+  PITIKA_GUACD_HOST: "PITIKA_ENGINE_HOST",
+  PITIKA_GUACD_PORT: "PITIKA_ENGINE_PORT",
+  PITIKA_GUACD_CONNECT_TIMEOUT_SECONDS: "PITIKA_ENGINE_CONNECT_TIMEOUT_SECONDS",
+  PITIKA_GUACD_DRIVE_ROOT: "PITIKA_ENGINE_DRIVE_ROOT",
+  PITIKA_GUACD_DRIVE_LOCAL_DIR: "PITIKA_ENGINE_DRIVE_LOCAL_DIR",
+  PITIKA_GUACD_RECORDING_DIR: "PITIKA_ENGINE_RECORDING_DIR",
+  PITIKA_GUAC_MAX_SESSIONS_PER_USER: "PITIKA_REMOTE_MAX_SESSIONS_PER_USER",
+  PITIKA_GUAC_MAX_UPLOAD_MB: "PITIKA_REMOTE_MAX_UPLOAD_MB",
+  PITIKA_GUAC_MAX_DOWNLOAD_MB: "PITIKA_REMOTE_MAX_DOWNLOAD_MB",
+};
+
+/** Copy of `env` with old variable names mapped to the new ones (new names win). */
+export function applyEnvAliases(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env };
+  for (const [oldName, newName] of Object.entries(ENV_ALIASES)) {
+    if (out[newName] === undefined && env[oldName] !== undefined) out[newName] = env[oldName];
+  }
+  return out;
+}
+
+const SAN_PATTERN =
+  /^(?:\*\.)?[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 
 export interface ServerConfig {
   env: "development" | "production" | "test";
@@ -205,17 +243,17 @@ export interface ServerConfig {
   sshHostKeyPromptMs: number;
   sftpMaxUploadBytes: number;
   sftpMaxDownloadBytes: number;
-  /** guacd (Apache Guacamole proxy daemon) for RDP, VNC and Telnet. */
-  guacdHost: string;
-  guacdPort: number;
-  guacdConnectTimeoutMs: number;
-  guacMaxSessionsPerUser: number;
-  /** guacd-side parent folder for RDP drive redirection; null turns drives off. */
-  guacdDriveRoot: string | null;
+  /** engine (remote engine proxy daemon) for RDP, VNC and Telnet. */
+  engineHost: string;
+  enginePort: number;
+  engineConnectTimeoutMs: number;
+  remoteMaxSessionsPerUser: number;
+  /** engine-side parent folder for RDP drive redirection; null turns drives off. */
+  engineDriveRoot: string | null;
   /** Server-side path of the same folder (shared volume) for cleanup; undefined = no cleanup. */
-  guacdDriveLocalDir: string | undefined;
-  guacMaxUploadBytes: number;
-  guacMaxDownloadBytes: number;
+  engineDriveLocalDir: string | undefined;
+  remoteMaxUploadBytes: number;
+  remoteMaxDownloadBytes: number;
   /** Web tabs (built-in reverse proxy). */
   webMaxSessionsPerUser: number;
   webIdleMs: number;
@@ -234,9 +272,9 @@ export interface ServerConfig {
   recordingDir: string | null;
   recordingMaxBytes: number;
   recordingMaxTotalBytes: number;
-  /** guacd-side recordings folder; null = RDP/VNC/Telnet recording unavailable. */
-  guacdRecordingDir: string | null;
-  /** Server-side path of the guacd recordings folder (shared volume). */
+  /** engine-side recordings folder; null = RDP/VNC/Telnet recording unavailable. */
+  engineRecordingDir: string | null;
+  /** Server-side path of the engine recordings folder (shared volume). */
   recordingLocalDir: string | null;
   /** smbclient binary (name on PATH or full path). */
   smbclientPath: string;
@@ -246,6 +284,15 @@ export interface ServerConfig {
   discoveryConcurrency: number;
   discoveryTimeoutMs: number;
   discoveryRatePerSecond: number;
+  /** Built-in HTTPS (the single Docker image and Compose turn it on). */
+  tlsEnabled: boolean;
+  /** Names and IP addresses for the auto-generated certificate, besides localhost/127.0.0.1. */
+  tlsSans: string[];
+  /** Plain-HTTP port that redirects to HTTPS; null = none. */
+  httpRedirectPort: number | null;
+  /** HTTPS port used in redirects. */
+  tlsPublicPort: number;
+  ldapTimeoutMs: number;
 }
 
 export class ConfigError extends Error {
@@ -258,7 +305,7 @@ export function isLoopbackHost(host: string): boolean {
 
 /** Validate environment variables into a typed config. Throws ConfigError with every problem listed. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
-  const result = EnvSchema.safeParse(env);
+  const result = EnvSchema.safeParse(applyEnvAliases(env));
   if (!result.success) {
     const problems = result.error.issues
       .map((issue) => `${issue.path.join(".") || "env"}: ${issue.message}`)
@@ -270,7 +317,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   if (!isLoopbackHost(parsed.PITIKA_HOST) && !parsed.PITIKA_ALLOW_NON_LOOPBACK) {
     throw new ConfigError(
       `Refusing to bind to ${parsed.PITIKA_HOST}: PitikaConsole binds to loopback by default. ` +
-        "Set PITIKA_ALLOW_NON_LOOPBACK=true only behind HTTPS (Caddy) with login and MFA enabled.",
+        "Set PITIKA_ALLOW_NON_LOOPBACK=true only with HTTPS (PITIKA_TLS=on, or a TLS proxy) and MFA.",
     );
   }
 
@@ -282,10 +329,35 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   }
 
   const exposed = !isLoopbackHost(parsed.PITIKA_HOST);
+  const tlsEnabled = ["on", "true", "1"].includes(parsed.PITIKA_TLS);
+  const tlsSans: string[] = [];
+  for (const entry of (parsed.PITIKA_TLS_SAN ?? "").split(",")) {
+    const name = entry.trim();
+    if (name === "") continue;
+    if (isIP(name) === 0 && !SAN_PATTERN.test(name)) {
+      throw new ConfigError(
+        `Invalid configuration: PITIKA_TLS_SAN: not a host name or IP: ${name}`,
+      );
+    }
+    if (!tlsSans.includes(name.toLowerCase())) tlsSans.push(name.toLowerCase());
+  }
+  if (parsed.PITIKA_HTTP_REDIRECT_PORT !== undefined) {
+    if (!tlsEnabled) {
+      throw new ConfigError("PITIKA_HTTP_REDIRECT_PORT needs built-in HTTPS (PITIKA_TLS=on).");
+    }
+    if (parsed.PITIKA_HTTP_REDIRECT_PORT === parsed.PITIKA_PORT) {
+      throw new ConfigError("PITIKA_HTTP_REDIRECT_PORT must differ from PITIKA_PORT.");
+    }
+  }
   const cookieSecure =
     parsed.PITIKA_COOKIE_SECURE === "auto" || parsed.PITIKA_COOKIE_SECURE === ""
       ? parsed.NODE_ENV === "production"
       : parsed.PITIKA_COOKIE_SECURE === "true" || parsed.PITIKA_COOKIE_SECURE === "1";
+  // Built-in HTTPS always means Secure cookies, unless explicitly turned off.
+  const cookieSecureFinal =
+    tlsEnabled && (parsed.PITIKA_COOKIE_SECURE === "auto" || parsed.PITIKA_COOKIE_SECURE === "")
+      ? true
+      : cookieSecure;
 
   return {
     env: parsed.NODE_ENV,
@@ -296,7 +368,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     trustProxy: parsed.PITIKA_TRUST_PROXY,
     webDistDir: parsed.PITIKA_WEB_DIST_DIR,
     dataDir: parsed.PITIKA_DATA_DIR,
-    cookieSecure,
+    cookieSecure: cookieSecureFinal,
     sessionTtlMs: Math.round(parsed.PITIKA_SESSION_TTL_HOURS * 60 * 60 * 1000),
     sessionIdleMs: Math.round(parsed.PITIKA_SESSION_IDLE_MINUTES * 60 * 1000),
     vaultIdleMs: Math.round(parsed.PITIKA_VAULT_IDLE_MINUTES * 60 * 1000),
@@ -311,14 +383,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     sshHostKeyPromptMs: parsed.PITIKA_SSH_HOSTKEY_PROMPT_SECONDS * 1000,
     sftpMaxUploadBytes: Math.round(parsed.PITIKA_SFTP_MAX_UPLOAD_MB * 1024 * 1024),
     sftpMaxDownloadBytes: Math.round(parsed.PITIKA_SFTP_MAX_DOWNLOAD_MB * 1024 * 1024),
-    guacdHost: parsed.PITIKA_GUACD_HOST,
-    guacdPort: parsed.PITIKA_GUACD_PORT,
-    guacdConnectTimeoutMs: parsed.PITIKA_GUACD_CONNECT_TIMEOUT_SECONDS * 1000,
-    guacMaxSessionsPerUser: parsed.PITIKA_GUAC_MAX_SESSIONS_PER_USER,
-    guacdDriveRoot: parsed.PITIKA_GUACD_DRIVE_ROOT === "" ? null : parsed.PITIKA_GUACD_DRIVE_ROOT,
-    guacdDriveLocalDir: parsed.PITIKA_GUACD_DRIVE_LOCAL_DIR,
-    guacMaxUploadBytes: Math.round(parsed.PITIKA_GUAC_MAX_UPLOAD_MB * 1024 * 1024),
-    guacMaxDownloadBytes: Math.round(parsed.PITIKA_GUAC_MAX_DOWNLOAD_MB * 1024 * 1024),
+    engineHost: parsed.PITIKA_ENGINE_HOST,
+    enginePort: parsed.PITIKA_ENGINE_PORT,
+    engineConnectTimeoutMs: parsed.PITIKA_ENGINE_CONNECT_TIMEOUT_SECONDS * 1000,
+    remoteMaxSessionsPerUser: parsed.PITIKA_REMOTE_MAX_SESSIONS_PER_USER,
+    engineDriveRoot:
+      parsed.PITIKA_ENGINE_DRIVE_ROOT === "" ? null : parsed.PITIKA_ENGINE_DRIVE_ROOT,
+    engineDriveLocalDir: parsed.PITIKA_ENGINE_DRIVE_LOCAL_DIR,
+    remoteMaxUploadBytes: Math.round(parsed.PITIKA_REMOTE_MAX_UPLOAD_MB * 1024 * 1024),
+    remoteMaxDownloadBytes: Math.round(parsed.PITIKA_REMOTE_MAX_DOWNLOAD_MB * 1024 * 1024),
     webMaxSessionsPerUser: parsed.PITIKA_WEB_MAX_SESSIONS_PER_USER,
     webIdleMs: parsed.PITIKA_WEB_IDLE_MINUTES * 60_000,
     webConnectTimeoutMs: parsed.PITIKA_WEB_CONNECT_TIMEOUT_SECONDS * 1000,
@@ -335,10 +408,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       (parsed.PITIKA_DATA_DIR === ":memory:" ? null : join(parsed.PITIKA_DATA_DIR, "recordings")),
     recordingMaxBytes: Math.round(parsed.PITIKA_RECORDING_MAX_MB * 1024 * 1024),
     recordingMaxTotalBytes: Math.round(parsed.PITIKA_RECORDING_MAX_TOTAL_MB * 1024 * 1024),
-    guacdRecordingDir:
-      parsed.PITIKA_GUACD_RECORDING_DIR === undefined || parsed.PITIKA_GUACD_RECORDING_DIR === ""
+    engineRecordingDir:
+      parsed.PITIKA_ENGINE_RECORDING_DIR === undefined || parsed.PITIKA_ENGINE_RECORDING_DIR === ""
         ? null
-        : parsed.PITIKA_GUACD_RECORDING_DIR.replace(/\/+$/, "") || "/",
+        : parsed.PITIKA_ENGINE_RECORDING_DIR.replace(/\/+$/, "") || "/",
     recordingLocalDir: parsed.PITIKA_RECORDING_LOCAL_DIR ?? null,
     smbclientPath: parsed.PITIKA_SMBCLIENT_PATH,
     storageTimeoutMs: parsed.PITIKA_STORAGE_TIMEOUT_SECONDS * 1000,
@@ -346,5 +419,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     discoveryConcurrency: parsed.PITIKA_DISCOVERY_CONCURRENCY,
     discoveryTimeoutMs: parsed.PITIKA_DISCOVERY_TIMEOUT_MS,
     discoveryRatePerSecond: parsed.PITIKA_DISCOVERY_RATE_PER_SECOND,
+    tlsEnabled,
+    tlsSans,
+    httpRedirectPort: parsed.PITIKA_HTTP_REDIRECT_PORT ?? null,
+    tlsPublicPort: parsed.PITIKA_TLS_PUBLIC_PORT ?? parsed.PITIKA_PORT,
+    ldapTimeoutMs: parsed.PITIKA_LDAP_TIMEOUT_SECONDS * 1000,
   };
 }

@@ -43,6 +43,13 @@
       "when": 1795947700382,
       "tag": "0005_recording_storage",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1795955378138,
+      "tag": "0006_ldap_users_engine_rename",
+      "breakpoints": true
     }
   ]
 }

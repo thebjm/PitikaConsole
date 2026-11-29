@@ -524,7 +524,7 @@ export class InventoryRepository {
   }
 
   /**
-   * Decrypt a credential's secret for server-side use only (SSH, guacd handshakes from Phase 2).
+   * Decrypt a credential's secret for server-side use only (SSH, engine handshakes from Phase 2).
    * The result must never be sent to a client or logged.
    */
   revealSecretForServerUse(

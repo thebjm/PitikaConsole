@@ -25,8 +25,8 @@ export interface RecordingServiceOptions {
   settings: () => AppSettings;
   /** This server's recordings folder (SSH asciicast files); null = SSH recording unavailable. */
   recordingDir: string | null;
-  /** The shared folder as guacd sees it; null = RDP/VNC/Telnet recording unavailable. */
-  guacdDir: string | null;
+  /** The shared folder as engine sees it; null = RDP/VNC/Telnet recording unavailable. */
+  engineDir: string | null;
   /** The same shared folder as this server sees it. */
   localDir: string | null;
   /** Per-recording cap (a number, or a function so admins can change it at runtime). */
@@ -37,9 +37,9 @@ export interface RecordingServiceOptions {
    * Adapter for a storage target (folder, SFTP, SMB). Without it every recording stays in the
    * staging folder, as before.
    */
-  storageFor?: (storage: RecordingStorage, format: "asciicast" | "guac") => StorageAdapter;
-  /** How long to wait after a guacd session ends before reading the file size. */
-  guacSettleMs?: number;
+  storageFor?: (storage: RecordingStorage, format: "asciicast" | "remote") => StorageAdapter;
+  /** How long to wait after a engine session ends before reading the file size. */
+  remoteSettleMs?: number;
   cleanupIntervalMs?: number;
   now?: () => number;
 }
@@ -63,8 +63,8 @@ export interface SshRecorder {
   close(): void;
 }
 
-/** guacd recording parameters (paths as guacd sees them). */
-export interface GuacRecordingTarget {
+/** engine recording parameters (paths as engine sees them). */
+export interface RemoteRecordingTarget {
   id: string;
   path: string;
   name: string;
@@ -113,9 +113,9 @@ function fileSize(path: string): number | null {
 
 /**
  * Session recordings: decides which sessions are recorded, writes SSH recordings itself, hands
- * guacd the folder and file name for RDP/VNC/Telnet, keeps the metadata table, and removes old
+ * engine the folder and file name for RDP/VNC/Telnet, keeps the metadata table, and removes old
  * recordings (retention days + a total size cap). File names are always "<uuid>.cast" or
- * "<uuid>.guac", chosen here, so no request can steer a path.
+ * "<uuid>.remote", chosen here, so no request can steer a path.
  */
 export class RecordingService {
   private readonly now: () => number;
@@ -139,7 +139,7 @@ export class RecordingService {
     return typeof value === "function" ? value() : value;
   }
 
-  private stagingDir(format: "asciicast" | "guac"): string | null {
+  private stagingDir(format: "asciicast" | "remote"): string | null {
     return format === "asciicast" ? this.options.recordingDir : this.options.localDir;
   }
 
@@ -155,19 +155,19 @@ export class RecordingService {
     return row.storage.type === "staging" || row.transfer !== "stored";
   }
 
-  availability(): { sshAvailable: boolean; guacAvailable: boolean; hint: string | null } {
+  availability(): { sshAvailable: boolean; remoteAvailable: boolean; hint: string | null } {
     const sshAvailable = this.options.recordingDir !== null;
-    const guacAvailable = this.options.guacdDir !== null && this.options.localDir !== null;
+    const remoteAvailable = this.options.engineDir !== null && this.options.localDir !== null;
     let hint: string | null = null;
     if (!sshAvailable) {
       hint = "No recordings folder: set PITIKA_RECORDING_DIR (or use a PITIKA_DATA_DIR on disk).";
-    } else if (!guacAvailable) {
+    } else if (!remoteAvailable) {
       hint =
-        "RDP/VNC/Telnet recording needs a folder shared with guacd: set PITIKA_GUACD_RECORDING_DIR " +
-        "(path inside the guacd container) and PITIKA_RECORDING_LOCAL_DIR (same folder on this " +
+        "RDP/VNC/Telnet recording needs a folder shared with engine: set PITIKA_ENGINE_RECORDING_DIR " +
+        "(path as the remote engine sees it) and PITIKA_RECORDING_LOCAL_DIR (same folder on this " +
         "server). See docs/PHASE_6.md.";
     }
-    return { sshAvailable, guacAvailable, hint };
+    return { sshAvailable, remoteAvailable, hint };
   }
 
   /** Whether a new session on this connection should be recorded, per the global mode. */
@@ -175,15 +175,15 @@ export class RecordingService {
     if (protocol !== "ssh" && protocol !== "rdp" && protocol !== "vnc" && protocol !== "telnet") {
       return false;
     }
-    const { sshAvailable, guacAvailable } = this.availability();
-    if (protocol === "ssh" ? !sshAvailable : !guacAvailable) return false;
+    const { sshAvailable, remoteAvailable } = this.availability();
+    if (protocol === "ssh" ? !sshAvailable : !remoteAvailable) return false;
     const mode = this.options.settings().recordings.mode;
     if (mode === "off") return false;
     if (mode === "all") return true;
     return connectionOptions.record === true;
   }
 
-  private insert(input: RecordingStartInput, format: "asciicast" | "guac"): SessionRecordingRow {
+  private insert(input: RecordingStartInput, format: "asciicast" | "remote"): SessionRecordingRow {
     const id = uuidv7(this.now());
     const target = this.options.settings().recordings.storage;
     const useTarget = target.type !== "staging" && this.options.storageFor !== undefined;
@@ -207,7 +207,7 @@ export class RecordingService {
       deviceName: input.deviceName,
       connectionId: input.connectionId,
       host: input.host,
-      fileName: `${id}.${format === "asciicast" ? "cast" : "guac"}`,
+      fileName: `${id}.${format === "asciicast" ? "cast" : "remote"}`,
       startedAt: nowIso(this.now()),
       endedAt: null,
       sizeBytes: 0,
@@ -441,18 +441,18 @@ export class RecordingService {
     };
   }
 
-  /** Reserve a guacd recording; guacd writes the file itself into the shared folder. */
-  startGuac(input: RecordingStartInput): GuacRecordingTarget | null {
-    const guacdDir = this.options.guacdDir;
-    if (guacdDir === null || this.options.localDir === null) return null;
-    const row = this.insert(input, "guac");
-    return { id: row.id, path: guacdDir, name: row.fileName };
+  /** Reserve a engine recording; engine writes the file itself into the shared folder. */
+  startRemote(input: RecordingStartInput): RemoteRecordingTarget | null {
+    const engineDir = this.options.engineDir;
+    if (engineDir === null || this.options.localDir === null) return null;
+    const row = this.insert(input, "remote");
+    return { id: row.id, path: engineDir, name: row.fileName };
   }
 
-  /** After the session ends, give guacd a moment to flush, then record the file size. */
-  finishGuac(id: string): void {
-    const settle = this.options.guacSettleMs ?? 3000;
-    // guacd may still be flushing: wait until the size stops changing (up to 10 more checks).
+  /** After the session ends, give engine a moment to flush, then record the file size. */
+  finishRemote(id: string): void {
+    const settle = this.options.remoteSettleMs ?? 3000;
+    // engine may still be flushing: wait until the size stops changing (up to 10 more checks).
     const run = (previous: number | null, checks: number): void => {
       const row = this.find(id);
       if (row === undefined || row.status !== "recording") return;

@@ -17,8 +17,8 @@ import type { StorageAdapter } from "./storage.js";
 export interface StorageDeps {
   /** SSH recordings are written here first. */
   stagingDir: string | null;
-  /** guacd recordings land here (shared folder, server side). */
-  guacStagingDir: string | null;
+  /** engine recordings land here (shared folder, server side). */
+  remoteStagingDir: string | null;
   inventory: SshInventoryView;
   readSecret: SecretReader;
   isVaultLocked: () => boolean;
@@ -194,11 +194,13 @@ function smbLogin(deps: StorageDeps, credentialId: string): SmbLogin {
 export function storageAdapter(
   deps: StorageDeps,
   storage: RecordingStorage,
-  options: { format?: "asciicast" | "guac"; approveFingerprint?: string } = {},
+  options: { format?: "asciicast" | "remote"; approveFingerprint?: string } = {},
 ): StorageAdapter {
   switch (storage.type) {
     case "staging":
-      return new StagingStorage(options.format === "guac" ? deps.guacStagingDir : deps.stagingDir);
+      return new StagingStorage(
+        options.format === "remote" ? deps.remoteStagingDir : deps.stagingDir,
+      );
     case "local":
       return new LocalFolderStorage(storage.path);
     case "sftp":

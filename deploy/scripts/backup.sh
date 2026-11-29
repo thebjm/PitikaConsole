@@ -14,7 +14,7 @@ set -euo pipefail
 
 COMPOSE_FILE="deploy/docker-compose.yml"
 PROJECT="pitikaconsole"
-IMAGE="${PITIKA_IMAGE:-pitikaconsole/server:0.1.0}"
+IMAGE="${PITIKA_IMAGE:-pitikaconsole/pitikaconsole:0.1.0}"
 OUT="./backups"
 STOP=1
 WITH_REC=0
@@ -43,18 +43,18 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 ME="$(id -u):$(id -g)"
 
 was_running=0
-if [ -n "$(docker compose -f "$COMPOSE_FILE" ps -q --status running server 2>/dev/null)" ]; then
+if [ -n "$(docker compose -f "$COMPOSE_FILE" ps -q --status running pitikaconsole 2>/dev/null)" ]; then
   was_running=1
 fi
 restart() {
   if [ "$STOP" = 1 ] && [ "$was_running" = 1 ]; then
-    docker compose -f "$COMPOSE_FILE" start server >/dev/null
+    docker compose -f "$COMPOSE_FILE" start pitikaconsole >/dev/null
     echo "Server started again. Unlock the vault in the browser."
   fi
 }
 if [ "$STOP" = 1 ] && [ "$was_running" = 1 ]; then
   echo "Stopping the server for the backup ..."
-  docker compose -f "$COMPOSE_FILE" stop server >/dev/null
+  docker compose -f "$COMPOSE_FILE" stop pitikaconsole >/dev/null
   trap restart EXIT
 fi
 

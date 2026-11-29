@@ -67,7 +67,18 @@ import type {
   TunnelSession,
 } from "./ssh.js";
 import type { HealthResponse } from "./schemas.js";
-import { GuacInfoSchema } from "./guac.js";
+import { LdapSettingsResponseSchema, LdapTestResultSchema, TlsStatusSchema } from "./admin.js";
+import type {
+  AuditExportFormat,
+  LdapSettingsResponse,
+  LdapTestRequest,
+  LdapTestResult,
+  LdapUserTestRequest,
+  TlsStatus,
+  UpdateLdapSettingsRequest,
+  UploadCertificateRequest,
+} from "./admin.js";
+import { RemoteInfoSchema } from "./remote.js";
 import {
   ServiceActionResponseSchema,
   ServiceDetailsSchema,
@@ -81,7 +92,7 @@ import type {
   ServiceListResponse,
   ServiceLogTicketResponse,
 } from "./services.js";
-import type { GuacInfo } from "./guac.js";
+import type { RemoteInfo } from "./remote.js";
 import { UserPreferencesSchema } from "./preferences.js";
 import type { UpdatePreferencesRequest, UserPreferences } from "./preferences.js";
 import { ScanListSchema, ScanSchema } from "./discovery.js";
@@ -195,7 +206,7 @@ export interface ApiClient {
   deleteHostKey(id: string): Promise<void>;
 
   sftpLimits(signal?: AbortSignal): Promise<SftpLimits>;
-  guacInfo(signal?: AbortSignal): Promise<GuacInfo>;
+  remoteInfo(signal?: AbortSignal): Promise<RemoteInfo>;
   sftpList(sessionId: string, path?: string, signal?: AbortSignal): Promise<SftpListResponse>;
   sftpMkdir(sessionId: string, path: string): Promise<SftpOkResponse>;
   sftpRename(sessionId: string, from: string, to: string): Promise<SftpOkResponse>;
@@ -249,7 +260,7 @@ export interface ApiClient {
   listRecordings(query?: RecordingListQuery, signal?: AbortSignal): Promise<Recording[]>;
   getRecording(id: string, signal?: AbortSignal): Promise<Recording>;
   deleteRecording(id: string): Promise<void>;
-  /** The recording file (asciicast text or Guacamole protocol dump); fetch with the session cookie. */
+  /** The recording file (asciicast text or remote display protocol dump); fetch with the session cookie. */
   recordingFileUrl(id: string): string;
   /** Admins: retry moving a recording to the storage target. */
   retryRecordingTransfer(id: string): Promise<Recording>;
@@ -261,6 +272,23 @@ export interface ApiClient {
   browseRecordingStorage(path?: string): Promise<StorageBrowseResult>;
   /** Admins: trust an SFTP server's host key after comparing the fingerprint. */
   trustRecordingStorageHostKey(connectionId: string, fingerprint: string): Promise<void>;
+
+  /** Admins: download URL for every audit entry matching `query` (cursor/limit ignored). */
+  auditExportUrl(format: AuditExportFormat, query?: AuditQuery): string;
+
+  /** Admins: AD / LDAP sign-in settings (the bind password is never returned). */
+  getLdapSettings(signal?: AbortSignal): Promise<LdapSettingsResponse>;
+  updateLdapSettings(body: UpdateLdapSettingsRequest): Promise<LdapSettingsResponse>;
+  testLdap(body: LdapTestRequest): Promise<LdapTestResult>;
+  testLdapUser(body: LdapUserTestRequest): Promise<LdapTestResult>;
+
+  /** Admins: the HTTPS certificate in use. */
+  getTlsStatus(signal?: AbortSignal): Promise<TlsStatus>;
+  uploadCertificate(body: UploadCertificateRequest): Promise<TlsStatus>;
+  /** Admins: drop the uploaded certificate and generate a fresh self-signed one. */
+  useSelfSignedCertificate(): Promise<TlsStatus>;
+  /** Public: the certificate (PEM) this server presents. */
+  tlsCertificateDownloadUrl(): string;
 }
 
 export function normalizeBaseUrl(baseUrl: string): string {
@@ -431,7 +459,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     deleteHostKey: (id) => remove(`${API_ROUTES.hostKeys}/${enc(id)}`),
 
     sftpLimits: (signal) => get(`${API_ROUTES.sftp}/limits`, SftpLimitsSchema, signal),
-    guacInfo: (signal) => get(API_ROUTES.guacInfo, GuacInfoSchema, signal),
+    remoteInfo: (signal) => get(API_ROUTES.remoteInfo, RemoteInfoSchema, signal),
     sftpList: (sessionId, path, signal) =>
       get(
         `${API_ROUTES.sftp}/${enc(sessionId)}/list${toQueryString({ path })}`,
@@ -554,6 +582,28 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         StorageBrowseResultSchema,
         path === undefined ? {} : { path },
       ),
+    auditExportUrl: (format, query) => {
+      const filters: Record<string, string | undefined> = {
+        ...(query as Record<string, string | undefined> | undefined),
+      };
+      delete filters.cursor;
+      delete filters.limit;
+      return `${baseUrl}${API_ROUTES.auditExport}${toQueryString({
+        ...filters,
+        format,
+      })}`;
+    },
+
+    getLdapSettings: (signal) => get(API_ROUTES.ldap, LdapSettingsResponseSchema, signal),
+    updateLdapSettings: (body) => send("PUT", API_ROUTES.ldap, LdapSettingsResponseSchema, body),
+    testLdap: (body) => send("POST", API_ROUTES.ldapTest, LdapTestResultSchema, body),
+    testLdapUser: (body) => send("POST", API_ROUTES.ldapTestUser, LdapTestResultSchema, body),
+
+    getTlsStatus: (signal) => get(API_ROUTES.tls, TlsStatusSchema, signal),
+    uploadCertificate: (body) => send("PUT", API_ROUTES.tlsCertificate, TlsStatusSchema, body),
+    useSelfSignedCertificate: () => send("POST", API_ROUTES.tlsSelfSigned, TlsStatusSchema),
+    tlsCertificateDownloadUrl: () => `${baseUrl}${API_ROUTES.tlsCertificateDownload}`,
+
     trustRecordingStorageHostKey: async (connectionId, fingerprint) => {
       await send("POST", `${API_ROUTES.recordingStorage}/trust-host-key`, TrustOkSchema, {
         connectionId,

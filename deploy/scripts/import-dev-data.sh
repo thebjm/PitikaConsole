@@ -4,7 +4,7 @@
 # recording folder into the pitika-recordings volume.
 #
 # Usage (from the repository root, with the dev API stopped):
-#   deploy/scripts/import-dev-data.sh [--from apps/server/data] [--guac-recordings ~/pitika-recordings] [--force]
+#   deploy/scripts/import-dev-data.sh [--from apps/server/data] [--remote-recordings ~/pitika-recordings] [--force]
 #
 # - Refuses to run while the Compose server container or a dev API on 127.0.0.1:8080 is running,
 #   so the SQLite files are copied in a consistent state.
@@ -16,9 +16,9 @@ set -euo pipefail
 
 COMPOSE_FILE="deploy/docker-compose.yml"
 PROJECT="pitikaconsole"
-IMAGE="${PITIKA_IMAGE:-pitikaconsole/server:0.1.0}"
+IMAGE="${PITIKA_IMAGE:-pitikaconsole/pitikaconsole:0.1.0}"
 FROM="apps/server/data"
-GUAC_FROM=""
+REMOTE_FROM=""
 FORCE=0
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -26,7 +26,7 @@ die() { echo "error: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --from) [ $# -ge 2 ] || die "--from needs a folder"; FROM="$2"; shift 2 ;;
-    --guac-recordings) [ $# -ge 2 ] || die "--guac-recordings needs a folder"; GUAC_FROM="$2"; shift 2 ;;
+    --remote-recordings) [ $# -ge 2 ] || die "--remote-recordings needs a folder"; REMOTE_FROM="$2"; shift 2 ;;
     --force) FORCE=1; shift ;;
     -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
@@ -38,12 +38,12 @@ command -v docker >/dev/null || die "docker is not installed"
 [ -d "$FROM" ] || die "source folder not found: $FROM"
 [ -f "$FROM/pitikaconsole.db" ] || die "$FROM/pitikaconsole.db not found"
 [ -f "$FROM/auth.key" ] || die "$FROM/auth.key not found (the database is useless without it)"
-if [ -n "$GUAC_FROM" ]; then [ -d "$GUAC_FROM" ] || die "folder not found: $GUAC_FROM"; fi
+if [ -n "$REMOTE_FROM" ]; then [ -d "$REMOTE_FROM" ] || die "folder not found: $REMOTE_FROM"; fi
 FROM_ABS="$(cd "$FROM" && pwd)"
 
 # 1) Nothing may be writing to the database.
-if [ -n "$(docker compose -f "$COMPOSE_FILE" ps -q --status running server 2>/dev/null)" ]; then
-  die "the Compose server is running. Stop it first: docker compose -f $COMPOSE_FILE stop server"
+if [ -n "$(docker compose -f "$COMPOSE_FILE" ps -q --status running pitikaconsole 2>/dev/null)" ]; then
+  die "the Compose server is running. Stop it first: docker compose -f $COMPOSE_FILE stop pitikaconsole"
 fi
 if command -v ss >/dev/null && ss -ltn 2>/dev/null | grep -q '127.0.0.1:8080 '; then
   die "something is listening on 127.0.0.1:8080 (the dev API?). Stop it (Ctrl+C) and run again."
@@ -53,7 +53,7 @@ fi
 #    its labels. `up --no-start` creates everything without starting any container.
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "Building $IMAGE first ..."
-  docker compose -f "$COMPOSE_FILE" build server
+  docker compose -f "$COMPOSE_FILE" build pitikaconsole
 fi
 docker compose -f "$COMPOSE_FILE" up --no-start >/dev/null
 
@@ -97,11 +97,11 @@ helper "$DATA_VOL:/data" "$FROM_ABS:/src:ro" -- "
   ls -la /data
 "
 
-# 4) Optionally copy the old guacd recording folder.
-if [ -n "$GUAC_FROM" ]; then
-  GUAC_ABS="$(cd "$GUAC_FROM" && pwd)"
-  echo "Copying $GUAC_ABS -> volume $REC_VOL"
-  helper "$REC_VOL:/recordings" "$GUAC_ABS:/src:ro" -- "
+# 4) Optionally copy the old engine recording folder.
+if [ -n "$REMOTE_FROM" ]; then
+  REMOTE_ABS="$(cd "$REMOTE_FROM" && pwd)"
+  echo "Copying $REMOTE_ABS -> volume $REC_VOL"
+  helper "$REC_VOL:/recordings" "$REMOTE_ABS:/src:ro" -- "
     cp -Rp /src/. /recordings/
     chown -R 1000:1000 /recordings
     chmod 770 /recordings

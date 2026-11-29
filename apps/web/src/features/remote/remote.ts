@@ -1,4 +1,4 @@
-import { GUAC_STATUS } from "@pitikaconsole/shared";
+import { REMOTE_STATUS } from "@pitikaconsole/shared";
 
 // Pure helpers for the remote desktop tab (kept out of the component so they are easy to test).
 
@@ -75,7 +75,7 @@ export function browserTimezone(): string | null {
   }
 }
 
-/** The `data` part of the tunnel URL guacamole-common-js appends after "?". */
+/** The `data` part of the tunnel URL @pitikaconsole/remote-client appends after "?". */
 export function tunnelData(
   token: string,
   width: number,
@@ -92,32 +92,32 @@ export function tunnelData(
   return params.toString();
 }
 
-/** Messages for Guacamole status codes, for people rather than protocol logs. */
+/** Messages for RemoteClient status codes, for people rather than protocol logs. */
 export function describeStatus(code: number, message?: string | null): string {
   const detail = message && !/^\d+$/.test(message) ? message : null;
   switch (code) {
-    case GUAC_STATUS.clientUnauthorized:
+    case REMOTE_STATUS.clientUnauthorized:
       return detail ?? "Sign-in failed. Check the username and password on the connection.";
-    case GUAC_STATUS.clientForbidden:
+    case REMOTE_STATUS.clientForbidden:
       return detail ?? "The remote computer refused this login.";
-    case GUAC_STATUS.upstreamTimeout:
+    case REMOTE_STATUS.upstreamTimeout:
       return detail ?? "The remote computer did not respond in time.";
-    case GUAC_STATUS.upstreamNotFound:
+    case REMOTE_STATUS.upstreamNotFound:
       return (
         detail ??
         "The remote computer could not be reached. Check the host, port and that it is on."
       );
-    case GUAC_STATUS.upstreamUnavailable:
-      return detail ?? "The remote service is unavailable (is guacd running?).";
-    case GUAC_STATUS.upstreamError:
+    case REMOTE_STATUS.upstreamUnavailable:
+      return detail ?? "The remote service is unavailable (is engine running?).";
+    case REMOTE_STATUS.upstreamError:
       return detail ?? "The remote computer reported an error.";
-    case GUAC_STATUS.serverBusy:
+    case REMOTE_STATUS.serverBusy:
       return detail ?? "The remote computer is busy.";
-    case GUAC_STATUS.sessionClosed:
+    case REMOTE_STATUS.sessionClosed:
       return detail ?? "The session was closed.";
-    case GUAC_STATUS.sessionConflict:
+    case REMOTE_STATUS.sessionConflict:
       return detail ?? "Someone else took over this remote session.";
-    case GUAC_STATUS.clientBadRequest:
+    case REMOTE_STATUS.clientBadRequest:
       return detail ?? "The connection settings were rejected. Edit the connection.";
     default:
       return detail ?? `Connection error (code 0x${code.toString(16).padStart(4, "0")}).`;
@@ -127,11 +127,11 @@ export function describeStatus(code: number, message?: string | null): string {
 /** Worth an automatic reconnect: the link dropped, not a decision by someone. */
 export function isTransientStatus(code: number): boolean {
   return (
-    code === GUAC_STATUS.upstreamTimeout ||
-    code === GUAC_STATUS.upstreamError ||
-    code === GUAC_STATUS.upstreamNotFound ||
-    code === GUAC_STATUS.serverError ||
-    code === GUAC_STATUS.clientTimeout
+    code === REMOTE_STATUS.upstreamTimeout ||
+    code === REMOTE_STATUS.upstreamError ||
+    code === REMOTE_STATUS.upstreamNotFound ||
+    code === REMOTE_STATUS.serverError ||
+    code === REMOTE_STATUS.clientTimeout
   );
 }
 
@@ -145,8 +145,8 @@ export const RESIZE_MIN_DELTA = 8;
 
 /**
  * The size to ask the remote desktop for, or null to leave it alone. RDP's display-update
- * channel wants an even width (guacd rounds down) and 200..8192 px each way; every request
- * makes Windows re-layout the desktop (and has made guacd 1.6.0 fall over), so repeats and
+ * channel wants an even width (engine rounds down) and 200..8192 px each way; every request
+ * makes Windows re-layout the desktop (and has made engine 1.6.0 fall over), so repeats and
  * pixel-level jitter are dropped.
  */
 export function nextRemoteSize(

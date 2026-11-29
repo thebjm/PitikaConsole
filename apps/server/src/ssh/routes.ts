@@ -11,7 +11,7 @@ import {
   SftpDeleteRequestSchema,
   SftpPathRequestSchema,
   SftpRenameRequestSchema,
-  isGuacProtocol,
+  isRemoteProtocol,
   joinRemotePath,
   parentRemotePath,
 } from "@pitikaconsole/shared";
@@ -161,7 +161,7 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
 
   // ───────────── Sessions ─────────────
 
-  // Sessions of every protocol share these routes: SSH runs here, RDP/VNC/Telnet through guacd.
+  // Sessions of every protocol share these routes: SSH runs here, RDP/VNC/Telnet through engine.
   app.post(API_ROUTES.sessions, operator, (request, reply): CreateSessionResponse => {
     const { connectionId } = parse(CreateSessionRequestSchema, request.body);
     const connection = ctx.inventory.getConnection(connectionId);
@@ -175,7 +175,7 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
         web: created.web,
       };
     }
-    const manager = isGuacProtocol(connection.protocol) ? ctx.guac : sessions;
+    const manager = isRemoteProtocol(connection.protocol) ? ctx.remote : sessions;
     const created = manager.create(actorOf(request), connectionId);
     void reply.code(201);
     return { session: created.session, token: created.token, expiresAt: nowIso(created.expiresAt) };
@@ -183,7 +183,7 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
 
   app.get(API_ROUTES.sessions, operator, (request) => {
     const actor = actorOf(request);
-    const items = [...sessions.list(actor), ...ctx.guac.list(actor), ...ctx.web.list(actor)];
+    const items = [...sessions.list(actor), ...ctx.remote.list(actor), ...ctx.web.list(actor)];
     items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return { items };
   });
@@ -193,8 +193,8 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
     const actor = actorOf(request);
     const closed = ctx.web.has(id)
       ? ctx.web.terminate(actor, id)
-      : ctx.guac.has(id)
-        ? ctx.guac.terminate(actor, id)
+      : ctx.remote.has(id)
+        ? ctx.remote.terminate(actor, id)
         : sessions.terminate(actor, id);
     if (closed.userId !== actor.userId) {
       auditFor(

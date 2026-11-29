@@ -1,5 +1,5 @@
-// End-to-end guacd tests: the real app on a loopback port, a real WebSocket client speaking the
-// Guacamole protocol like guacamole-common-js, and an in-process fake guacd (no Docker needed).
+// End-to-end engine tests: the real app on a loopback port, a real WebSocket client speaking the
+// remote display protocol like @pitikaconsole/remote-client, and an in-process fake engine (no Docker needed).
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -8,13 +8,13 @@ import { createServer } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
-import { GUAC_STATUS } from "@pitikaconsole/shared";
+import { REMOTE_STATUS } from "@pitikaconsole/shared";
 import type { TestClient } from "../test/helpers.js";
 import { FakeClock, login, setupAdmin, testApp } from "../test/helpers.js";
-import { startFakeGuacd } from "../test/fake-guacd.js";
-import type { FakeGuacd, FakeGuacdConnection, FakeGuacdOptions } from "../test/fake-guacd.js";
-import { GuacParser, encodeInstruction } from "./protocol.js";
-import type { GuacInstruction } from "./protocol.js";
+import { startFakeEngine } from "../test/fake-engine.js";
+import type { FakeEngine, FakeEngineConnection, FakeEngineOptions } from "../test/fake-engine.js";
+import { RemoteParser, encodeInstruction } from "./protocol.js";
+import type { RemoteInstruction } from "./protocol.js";
 
 const PASSWORD = "Rdp-Device-Pass-1";
 const cleanup: (() => Promise<void>)[] = [];
@@ -23,12 +23,12 @@ afterEach(async () => {
   for (const fn of cleanup.splice(0).reverse()) await fn();
 });
 
-class GuacTunnel {
-  readonly instructions: GuacInstruction[] = [];
+class RemoteTunnel {
+  readonly instructions: RemoteInstruction[] = [];
   readonly frames: string[] = [];
   closeCode: number | null = null;
   closeReason = "";
-  private readonly parser = new GuacParser();
+  private readonly parser = new RemoteParser();
 
   constructor(readonly socket: WebSocket) {
     socket.on("message", (data) => {
@@ -56,7 +56,7 @@ class GuacTunnel {
     }
   }
 
-  find(opcode: string): GuacInstruction | undefined {
+  find(opcode: string): RemoteInstruction | undefined {
     return this.instructions.find((i) => i.opcode === opcode);
   }
 
@@ -70,25 +70,25 @@ interface Harness {
   clock: FakeClock;
   admin: TestClient;
   base: string;
-  guacd: FakeGuacd;
+  engine: FakeEngine;
 }
 
 async function harness(
   env: Record<string, string> = {},
-  guacdOptions: FakeGuacdOptions = {},
+  engineOptions: FakeEngineOptions = {},
 ): Promise<Harness> {
-  const guacd = await startFakeGuacd(guacdOptions);
-  cleanup.push(() => guacd.close());
+  const engine = await startFakeEngine(engineOptions);
+  cleanup.push(() => engine.close());
   const clock = new FakeClock();
   const app = await testApp({
     now: clock.now,
-    env: { PITIKA_GUACD_HOST: "127.0.0.1", PITIKA_GUACD_PORT: String(guacd.port), ...env },
+    env: { PITIKA_ENGINE_HOST: "127.0.0.1", PITIKA_ENGINE_PORT: String(engine.port), ...env },
   });
   cleanup.push(() => app.close());
   await app.listen({ host: "127.0.0.1", port: 0 });
   const port = (app.server.address() as AddressInfo).port;
   const { client: admin } = await setupAdmin(app, clock);
-  return { app, clock, admin, base: `127.0.0.1:${String(port)}`, guacd };
+  return { app, clock, admin, base: `127.0.0.1:${String(port)}`, engine };
 }
 
 async function passwordCredential(client: TestClient, username = "Administrator") {
@@ -102,7 +102,7 @@ async function passwordCredential(client: TestClient, username = "Administrator"
   return response.json<{ id: string }>().id;
 }
 
-async function guacDevice(
+async function remoteDevice(
   client: TestClient,
   protocol: "rdp" | "vnc" | "telnet",
   credentialId: string | null,
@@ -129,14 +129,14 @@ function tunnel(
   token: string,
   data = "&width=1600&height=900&dpi=120&timezone=Asia%2FKolkata",
   origin = `http://${h.base}`,
-): Promise<GuacTunnel> {
+): Promise<RemoteTunnel> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(
-      `ws://${h.base}/api/v1/tunnels/guac?token=${token}${data}`,
+      `ws://${h.base}/api/v1/tunnels/remote?token=${token}${data}`,
       "guacamole",
       { headers: { origin } },
     );
-    const t = new GuacTunnel(socket);
+    const t = new RemoteTunnel(socket);
     socket.once("open", () => {
       resolve(t);
     });
@@ -149,11 +149,11 @@ function tunnel(
 
 async function connectReady(h: Harness, client: TestClient, connectionId: string) {
   const opened = await openSession(client, connectionId);
-  const before = h.guacd.connections.length;
+  const before = h.engine.connections.length;
   const t = await tunnel(h, opened.token);
   await t.until(() => t.find("sync") !== undefined, "first sync");
-  const guacd = h.guacd.connections[before] as FakeGuacdConnection;
-  return { t, guacd, sessionId: opened.session.id, token: opened.token };
+  const engine = h.engine.connections[before] as FakeEngineConnection;
+  return { t, engine, sessionId: opened.session.id, token: opened.token };
 }
 
 async function auditItems(client: TestClient) {
@@ -163,11 +163,11 @@ async function auditItems(client: TestClient) {
   }>().items;
 }
 
-describe("guacd tunnel: handshake and relay", () => {
+describe("engine tunnel: handshake and relay", () => {
   it("performs the handshake server-side with vault credentials and relays both ways", async () => {
     const h = await harness();
     const cred = await passwordCredential(h.admin);
-    const connectionId = await guacDevice(h.admin, "rdp", cred, {
+    const connectionId = await remoteDevice(h.admin, "rdp", cred, {
       domain: "CORP",
       security: "nla",
       ignoreCert: true,
@@ -180,17 +180,17 @@ describe("guacd tunnel: handshake and relay", () => {
     expect(t.socket.protocol).toBe("guacamole");
     await t.until(() => t.find("sync") !== undefined, "first sync");
 
-    // First instruction: the tunnel UUID (internal opcode), as guacamole-common-js expects.
+    // First instruction: the tunnel UUID (internal opcode), as @pitikaconsole/remote-client expects.
     expect(t.instructions[0]).toMatchObject({ opcode: "", args: [opened.session.id] });
-    // guacd's "ready" stays on the server; display instructions come through.
+    // engine's "ready" stays on the server; display instructions come through.
     expect(t.find("ready")).toBeUndefined();
     expect(t.find("size")?.args).toEqual(["0", "1024", "768"]);
     // The browser never sees the password.
     expect(t.frames.join("")).not.toContain(PASSWORD);
 
-    const guacd = h.guacd.connections[0] as FakeGuacdConnection;
-    expect(guacd.protocol).toBe("rdp");
-    expect(guacd.handshake.map((i) => i.opcode)).toEqual([
+    const engine = h.engine.connections[0] as FakeEngineConnection;
+    expect(engine.protocol).toBe("rdp");
+    expect(engine.handshake.map((i) => i.opcode)).toEqual([
       "size",
       "audio",
       "video",
@@ -199,11 +199,11 @@ describe("guacd tunnel: handshake and relay", () => {
       "name",
       "connect",
     ]);
-    expect(guacd.handshake[0]?.args).toEqual(["1600", "900", "120"]);
-    expect(guacd.handshake[4]?.args).toEqual(["Asia/Kolkata"]);
-    expect(guacd.handshake[5]?.args).toEqual(["admin"]);
-    expect(guacd.handshake.at(-1)?.args[0]).toBe("VERSION_1_5_0");
-    expect(Object.fromEntries(guacd.params)).toMatchObject({
+    expect(engine.handshake[0]?.args).toEqual(["1600", "900", "120"]);
+    expect(engine.handshake[4]?.args).toEqual(["Asia/Kolkata"]);
+    expect(engine.handshake[5]?.args).toEqual(["admin"]);
+    expect(engine.handshake.at(-1)?.args[0]).toBe("VERSION_1_5_0");
+    expect(Object.fromEntries(engine.params)).toMatchObject({
       hostname: "192.168.77.50",
       port: "3389",
       username: "Administrator",
@@ -221,7 +221,7 @@ describe("guacd tunnel: handshake and relay", () => {
       "enable-drive": "",
     });
 
-    // Browser → guacd: input and resize pass; pings are answered locally; handshake and other
+    // Browser → engine: input and resize pass; pings are answered locally; handshake and other
     // unexpected opcodes are dropped.
     t.send("", "ping", "1764331200000");
     t.send("select", "vnc");
@@ -233,8 +233,8 @@ describe("guacd tunnel: handshake and relay", () => {
     t.send("size", "99999", "1");
     t.send("sync", "42");
     await t.until(() => t.find("") !== undefined && t.instructions.length > 4, "ping reply");
-    await h.guacd.waitFor(() => guacd.received.some((i) => i.opcode === "sync"), "sync relay");
-    expect(guacd.received.map((i) => [i.opcode, ...i.args])).toEqual([
+    await h.engine.waitFor(() => engine.received.some((i) => i.opcode === "sync"), "sync relay");
+    expect(engine.received.map((i) => [i.opcode, ...i.args])).toEqual([
       ["key", "65507", "1"],
       ["mouse", "10", "20", "1"],
       ["size", "1280", "720"],
@@ -243,20 +243,20 @@ describe("guacd tunnel: handshake and relay", () => {
     const pong = t.instructions.filter((i) => i.opcode === "" && i.args[0] === "ping");
     expect(pong[0]?.args).toEqual(["ping", "1764331200000"]);
 
-    // guacd → browser keeps flowing after the handshake.
-    guacd.send("name", "Windows 11");
+    // engine → browser keeps flowing after the handshake.
+    engine.send("name", "Windows 11");
     await t.until(() => t.find("name") !== undefined, "relayed name");
 
-    // Listed with its protocol; closing the tab closes guacd and audits open/close.
+    // Listed with its protocol; closing the tab closes engine and audits open/close.
     const list = await h.admin.get("/api/v1/sessions");
     expect(list.json<{ items: { protocol: string; state: string }[] }>().items).toEqual([
       expect.objectContaining({ protocol: "rdp", state: "ready" }),
     ]);
     t.socket.close();
-    await h.guacd.waitFor(() => guacd.closed, "guacd closed");
-    await h.guacd.waitFor(
-      () => guacd.received.some((i) => i.opcode === "disconnect"),
-      "disconnect to guacd",
+    await h.engine.waitFor(() => engine.closed, "engine closed");
+    await h.engine.waitFor(
+      () => engine.received.some((i) => i.opcode === "disconnect"),
+      "disconnect to engine",
     );
     const audit = await auditItems(h.admin);
     const open = audit.find((a) => a.action === "session.open");
@@ -269,12 +269,12 @@ describe("guacd tunnel: handshake and relay", () => {
   it("maps VNC and Telnet connections, with or without a saved credential", async () => {
     const h = await harness();
     const cred = await passwordCredential(h.admin, "pi");
-    const vnc = await guacDevice(h.admin, "vnc", cred, { readOnly: true, clipboard: false });
-    const telnet = await guacDevice(h.admin, "telnet", null, { terminalType: "vt100" });
+    const vnc = await remoteDevice(h.admin, "vnc", cred, { readOnly: true, clipboard: false });
+    const telnet = await remoteDevice(h.admin, "telnet", null, { terminalType: "vt100" });
 
     const a = await connectReady(h, h.admin, vnc);
-    expect(a.guacd.protocol).toBe("vnc");
-    expect(Object.fromEntries(a.guacd.params)).toMatchObject({
+    expect(a.engine.protocol).toBe("vnc");
+    expect(Object.fromEntries(a.engine.params)).toMatchObject({
       hostname: "192.168.77.50",
       port: "5900",
       username: "pi",
@@ -288,28 +288,28 @@ describe("guacd tunnel: handshake and relay", () => {
     a.t.send("blob", "0", Buffer.from("secret clipboard").toString("base64"));
     a.t.send("end", "0");
     a.t.send("sync", "7");
-    await h.guacd.waitFor(() => a.guacd.received.some((i) => i.opcode === "sync"), "sync");
-    expect(a.guacd.received.map((i) => i.opcode)).toEqual(["sync"]);
+    await h.engine.waitFor(() => a.engine.received.some((i) => i.opcode === "sync"), "sync");
+    expect(a.engine.received.map((i) => i.opcode)).toEqual(["sync"]);
     a.t.socket.close();
 
     const b = await connectReady(h, h.admin, telnet);
-    expect(b.guacd.protocol).toBe("telnet");
-    expect(b.guacd.params.get("username")).toBe("");
-    expect(b.guacd.params.get("password")).toBe("");
-    expect(b.guacd.params.get("terminal-type")).toBe("vt100");
-    expect(b.guacd.params.get("typescript-path")).toBe("");
+    expect(b.engine.protocol).toBe("telnet");
+    expect(b.engine.params.get("username")).toBe("");
+    expect(b.engine.params.get("password")).toBe("");
+    expect(b.engine.params.get("terminal-type")).toBe("vt100");
+    expect(b.engine.params.get("typescript-path")).toBe("");
     b.t.socket.close();
   });
 
   it("relays the clipboard both ways when enabled and lets the login prompt answer argv", async () => {
     const h = await harness();
-    const connectionId = await guacDevice(h.admin, "rdp", null);
-    const { t, guacd } = await connectReady(h, h.admin, connectionId);
+    const connectionId = await remoteDevice(h.admin, "rdp", null);
+    const { t, engine } = await connectReady(h, h.admin, connectionId);
     const text = Buffer.from("copied text").toString("base64");
     t.send("clipboard", "1", "text/plain");
     t.send("blob", "1", text);
     t.send("end", "1");
-    // guacd asked for credentials ("required"); the browser answers username/password only.
+    // engine asked for credentials ("required"); the browser answers username/password only.
     t.send("argv", "2", "text/plain", "password");
     t.send("blob", "2", Buffer.from("typed").toString("base64"));
     t.send("end", "2");
@@ -317,8 +317,8 @@ describe("guacd tunnel: handshake and relay", () => {
     t.send("blob", "3", Buffer.from("/etc").toString("base64"));
     t.send("end", "3");
     t.send("sync", "9");
-    await h.guacd.waitFor(() => guacd.received.some((i) => i.opcode === "sync"), "sync");
-    expect(guacd.received.map((i) => [i.opcode, i.args[0]])).toEqual([
+    await h.engine.waitFor(() => engine.received.some((i) => i.opcode === "sync"), "sync");
+    expect(engine.received.map((i) => [i.opcode, i.args[0]])).toEqual([
       ["clipboard", "1"],
       ["blob", "1"],
       ["end", "1"],
@@ -327,9 +327,9 @@ describe("guacd tunnel: handshake and relay", () => {
       ["end", "2"],
       ["sync", "9"],
     ]);
-    guacd.send("clipboard", "5", "text/plain");
-    guacd.send("blob", "5", text);
-    guacd.send("end", "5");
+    engine.send("clipboard", "5", "text/plain");
+    engine.send("blob", "5", text);
+    engine.send("end", "5");
     await t.until(() => t.find("end") !== undefined, "clipboard to browser");
     expect(t.find("clipboard")?.args).toEqual(["5", "text/plain"]);
     const audit = JSON.stringify(await auditItems(h.admin));
@@ -339,11 +339,14 @@ describe("guacd tunnel: handshake and relay", () => {
   });
 });
 
-describe("guacd tunnel: file transfer", () => {
+describe("engine tunnel: file transfer", () => {
   it("allows uploads into the per-session drive only, with a size limit and audit", async () => {
-    const h = await harness({ PITIKA_GUAC_MAX_UPLOAD_MB: "1", PITIKA_GUAC_MAX_DOWNLOAD_MB: "1" });
+    const h = await harness({
+      PITIKA_REMOTE_MAX_UPLOAD_MB: "1",
+      PITIKA_REMOTE_MAX_DOWNLOAD_MB: "1",
+    });
     const cred = await passwordCredential(h.admin);
-    const noDrive = await guacDevice(h.admin, "rdp", cred);
+    const noDrive = await remoteDevice(h.admin, "rdp", cred);
     const plain = await connectReady(h, h.admin, noDrive);
     plain.t.send("file", "0", "text/plain", "notes.txt");
     plain.t.send("blob", "0", Buffer.from("hi").toString("base64"));
@@ -352,49 +355,49 @@ describe("guacd tunnel: file transfer", () => {
     expect(plain.t.find("ack")?.args).toEqual([
       "0",
       "File transfer is off for this connection",
-      String(GUAC_STATUS.clientForbidden),
+      String(REMOTE_STATUS.clientForbidden),
     ]);
     plain.t.send("sync", "1");
-    await h.guacd.waitFor(() => plain.guacd.received.some((i) => i.opcode === "sync"), "sync");
-    expect(plain.guacd.received.map((i) => i.opcode)).toEqual(["sync"]);
+    await h.engine.waitFor(() => plain.engine.received.some((i) => i.opcode === "sync"), "sync");
+    expect(plain.engine.received.map((i) => i.opcode)).toEqual(["sync"]);
     plain.t.socket.close();
 
-    const withDrive = await guacDevice(h.admin, "rdp", cred, { driveRedirection: true });
-    const { t, guacd, sessionId } = await connectReady(h, h.admin, withDrive);
-    expect(guacd.params.get("enable-drive")).toBe("true");
-    expect(guacd.params.get("drive-path")).toBe(`/tmp/pitika-${sessionId}`);
-    expect(guacd.params.get("create-drive-path")).toBe("true");
+    const withDrive = await remoteDevice(h.admin, "rdp", cred, { driveRedirection: true });
+    const { t, engine, sessionId } = await connectReady(h, h.admin, withDrive);
+    expect(engine.params.get("enable-drive")).toBe("true");
+    expect(engine.params.get("drive-path")).toBe(`/tmp/pitika-${sessionId}`);
+    expect(engine.params.get("create-drive-path")).toBe("true");
 
     // A small upload passes and is audited by name and size.
     t.send("file", "0", "text/plain", "small.txt");
     t.send("blob", "0", Buffer.alloc(1000, 1).toString("base64"));
     t.send("end", "0");
-    // A big one is cut off at the limit: the browser gets an overrun ack, guacd an end.
-    // guacamole-common-js sends 6048-byte blobs; 200 of them pass the 1 MiB limit.
+    // A big one is cut off at the limit: the browser gets an overrun ack, engine an end.
+    // @pitikaconsole/remote-client sends 6048-byte blobs; 200 of them pass the 1 MiB limit.
     const chunk = Buffer.alloc(6048, 2).toString("base64");
     t.send("file", "1", "application/octet-stream", "big.iso");
     for (let i = 0; i < 200; i += 1) t.send("blob", "1", chunk);
     t.send("end", "1");
     await t.until(() => t.instructions.some((i) => i.opcode === "ack" && i.args[0] === "1"), "ack");
     expect(t.instructions.find((i) => i.opcode === "ack" && i.args[0] === "1")?.args[2]).toBe(
-      String(GUAC_STATUS.clientOverrun),
+      String(REMOTE_STATUS.clientOverrun),
     );
     t.send("sync", "2");
-    await h.guacd.waitFor(() => guacd.received.some((i) => i.opcode === "sync"), "sync");
-    const bigBlobs = guacd.received.filter((i) => i.opcode === "blob" && i.args[0] === "1");
+    await h.engine.waitFor(() => engine.received.some((i) => i.opcode === "sync"), "sync");
+    const bigBlobs = engine.received.filter((i) => i.opcode === "blob" && i.args[0] === "1");
     expect(bigBlobs.length).toBeLessThan(200);
     expect(bigBlobs.length).toBeGreaterThan(150);
-    expect(guacd.received.filter((i) => i.opcode === "end" && i.args[0] === "1")).toHaveLength(1);
+    expect(engine.received.filter((i) => i.opcode === "end" && i.args[0] === "1")).toHaveLength(1);
 
-    // Download from the drive's Download folder: guacd streams it; the limit applies too.
-    guacd.send("file", "7", "application/octet-stream", "report.pdf");
-    guacd.send("blob", "7", Buffer.alloc(2000, 3).toString("base64"));
-    guacd.send("end", "7");
-    guacd.send("file", "8", "application/octet-stream", "huge.bin");
-    for (let i = 0; i < 200; i += 1) guacd.send("blob", "8", chunk);
-    guacd.send("end", "8");
-    await h.guacd.waitFor(
-      () => guacd.received.some((i) => i.opcode === "ack" && i.args[0] === "8"),
+    // Download from the drive's Download folder: engine streams it; the limit applies too.
+    engine.send("file", "7", "application/octet-stream", "report.pdf");
+    engine.send("blob", "7", Buffer.alloc(2000, 3).toString("base64"));
+    engine.send("end", "7");
+    engine.send("file", "8", "application/octet-stream", "huge.bin");
+    for (let i = 0; i < 200; i += 1) engine.send("blob", "8", chunk);
+    engine.send("end", "8");
+    await h.engine.waitFor(
+      () => engine.received.some((i) => i.opcode === "ack" && i.args[0] === "8"),
       "download abort",
     );
     await t.until(
@@ -417,11 +420,11 @@ describe("guacd tunnel: file transfer", () => {
   });
 });
 
-describe("guacd tunnel: access control and failures", () => {
+describe("engine tunnel: access control and failures", () => {
   it("rejects reused tokens, foreign origins and viewers; checks vault and limits", async () => {
-    const h = await harness({ PITIKA_GUAC_MAX_SESSIONS_PER_USER: "2" });
+    const h = await harness({ PITIKA_REMOTE_MAX_SESSIONS_PER_USER: "2" });
     const cred = await passwordCredential(h.admin);
-    const connectionId = await guacDevice(h.admin, "rdp", cred);
+    const connectionId = await remoteDevice(h.admin, "rdp", cred);
 
     const opened = await openSession(h.admin, connectionId);
     await expect(tunnel(h, opened.token, "", "http://evil.example")).rejects.toThrow("HTTP 403");
@@ -443,7 +446,7 @@ describe("guacd tunnel: access control and failures", () => {
     });
     const viewer = await login(h.app, "viewer1", "Viewer-Strong-Pass-42", h.clock);
     expect((await viewer.post("/api/v1/sessions", { connectionId })).statusCode).toBe(403);
-    expect((await viewer.get("/api/v1/guac/info")).statusCode).toBe(403);
+    expect((await viewer.get("/api/v1/remote/info")).statusCode).toBe(403);
 
     // Admin ends the session from the list.
     const list = (await h.admin.get("/api/v1/sessions")).json<{ items: { id: string }[] }>();
@@ -451,39 +454,39 @@ describe("guacd tunnel: access control and failures", () => {
       expect((await h.admin.delete(`/api/v1/sessions/${s.id}`)).statusCode).toBe(204);
     }
     await t.until(() => t.closeCode !== null, "closed by DELETE");
-    expect(t.find("error")?.args[1]).toBe(String(GUAC_STATUS.sessionClosed));
-    expect(t.closeReason).toBe(String(GUAC_STATUS.sessionClosed));
+    expect(t.find("error")?.args[1]).toBe(String(REMOTE_STATUS.sessionClosed));
+    expect(t.closeReason).toBe(String(REMOTE_STATUS.sessionClosed));
 
     // Locked vault: 423 for saved credentials; a connection without one still opens.
     await h.admin.post("/api/v1/vault/lock");
     expect((await h.admin.post("/api/v1/sessions", { connectionId })).statusCode).toBe(423);
-    const noCred = await guacDevice(h.admin, "vnc", null);
+    const noCred = await remoteDevice(h.admin, "vnc", null);
     expect((await h.admin.post("/api/v1/sessions", { connectionId: noCred })).statusCode).toBe(201);
 
     // Drive redirection with drives turned off on the server: 400 before any traffic.
-    const info = (await h.admin.get("/api/v1/guac/info")).json<{ guacd: string }>();
-    expect(info.guacd).toBe(`127.0.0.1:${String(h.guacd.port)}`);
+    const info = (await h.admin.get("/api/v1/remote/info")).json<{ engine: string }>();
+    expect(info.engine).toBe(`127.0.0.1:${String(h.engine.port)}`);
   });
 
   it("closes the tunnel on sign-out", async () => {
     const h = await harness();
-    const connectionId = await guacDevice(h.admin, "rdp", null);
-    const { t, guacd } = await connectReady(h, h.admin, connectionId);
+    const connectionId = await remoteDevice(h.admin, "rdp", null);
+    const { t, engine } = await connectReady(h, h.admin, connectionId);
     await h.admin.post("/api/v1/auth/logout");
     await t.until(() => t.closeCode !== null, "close on logout");
-    expect(t.closeReason).toBe(String(GUAC_STATUS.sessionClosed));
-    await h.guacd.waitFor(() => guacd.closed, "guacd closed");
+    expect(t.closeReason).toBe(String(REMOTE_STATUS.sessionClosed));
+    await h.engine.waitFor(() => engine.closed, "engine closed");
   });
 
   it("refuses drive redirection when the server has drives off", async () => {
-    const h = await harness({ PITIKA_GUACD_DRIVE_ROOT: "" });
-    const connectionId = await guacDevice(h.admin, "rdp", null, { driveRedirection: true });
+    const h = await harness({ PITIKA_ENGINE_DRIVE_ROOT: "" });
+    const connectionId = await remoteDevice(h.admin, "rdp", null, { driveRedirection: true });
     const refused = await h.admin.post("/api/v1/sessions", { connectionId });
     expect(refused.statusCode).toBe(400);
     expect(refused.json()).toMatchObject({ error: { code: "config_invalid" } });
   });
 
-  it("reports a clear error when guacd is unreachable", async () => {
+  it("reports a clear error when engine is unreachable", async () => {
     // A port nothing listens on: bind, note it, close.
     const probe = createServer();
     await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
@@ -494,51 +497,51 @@ describe("guacd tunnel: access control and failures", () => {
       });
     });
 
-    const h = await harness({ PITIKA_GUACD_PORT: String(deadPort) });
-    const connectionId = await guacDevice(h.admin, "rdp", null);
+    const h = await harness({ PITIKA_ENGINE_PORT: String(deadPort) });
+    const connectionId = await remoteDevice(h.admin, "rdp", null);
     const opened = await openSession(h.admin, connectionId);
     const t = await tunnel(h, opened.token);
     await t.until(() => t.closeCode !== null, "close");
     const error = t.find("error");
-    expect(error?.args[0]).toMatch(/Cannot reach guacd at 127\.0\.0\.1:\d+ \(ECONNREFUSED\)/);
-    expect(error?.args[1]).toBe(String(GUAC_STATUS.upstreamUnavailable));
-    expect(t.closeReason).toBe(String(GUAC_STATUS.upstreamUnavailable));
+    expect(error?.args[0]).toMatch(/Cannot reach engine at 127\.0\.0\.1:\d+ \(ECONNREFUSED\)/);
+    expect(error?.args[1]).toBe(String(REMOTE_STATUS.upstreamUnavailable));
+    expect(t.closeReason).toBe(String(REMOTE_STATUS.upstreamUnavailable));
     const audit = await auditItems(h.admin);
     expect(audit.find((a) => a.action === "session.open")).toMatchObject({
       result: "failure",
-      detail: expect.objectContaining({ code: "guacd_unreachable" }) as unknown,
+      detail: expect.objectContaining({ code: "engine_unreachable" }) as unknown,
     });
   });
 
-  it("reports guacd refusing the protocol or hanging up during the handshake", async () => {
+  it("reports engine refusing the protocol or hanging up during the handshake", async () => {
     const refused = await harness({}, { behaviour: "error" });
-    const a = await guacDevice(refused.admin, "rdp", null);
+    const a = await remoteDevice(refused.admin, "rdp", null);
     const ta = await tunnel(refused, (await openSession(refused.admin, a)).token);
     await ta.until(() => ta.closeCode !== null, "close");
-    expect(ta.find("error")?.args[0]).toContain("guacd refused the connection");
+    expect(ta.find("error")?.args[0]).toContain("engine refused the connection");
 
     const hangup = await harness({}, { behaviour: "hangup" });
-    const b = await guacDevice(hangup.admin, "vnc", null);
+    const b = await remoteDevice(hangup.admin, "vnc", null);
     const tb = await tunnel(hangup, (await openSession(hangup.admin, b)).token);
     await tb.until(() => tb.closeCode !== null, "close");
-    expect(tb.find("error")?.args[0]).toContain("guacd closed the connection");
+    expect(tb.find("error")?.args[0]).toContain("engine closed the connection");
 
     const silent = await harness(
-      { PITIKA_GUACD_CONNECT_TIMEOUT_SECONDS: "2" },
+      { PITIKA_ENGINE_CONNECT_TIMEOUT_SECONDS: "2" },
       { behaviour: "silent" },
     );
-    const c = await guacDevice(silent.admin, "telnet", null);
+    const c = await remoteDevice(silent.admin, "telnet", null);
     const tc = await tunnel(silent, (await openSession(silent.admin, c)).token);
     await tc.until(() => tc.closeCode !== null, "close", 6000);
     expect(tc.find("error")?.args[0]).toContain("did not complete the handshake");
-    expect(tc.find("error")?.args[1]).toBe(String(GUAC_STATUS.upstreamTimeout));
+    expect(tc.find("error")?.args[1]).toBe(String(REMOTE_STATUS.upstreamTimeout));
   });
 
-  it("speaks to an older guacd without timezone/name", async () => {
+  it("speaks to an older engine without timezone/name", async () => {
     const h = await harness({}, { version: "VERSION_1_1_0" });
-    const connectionId = await guacDevice(h.admin, "rdp", null);
-    const { t, guacd } = await connectReady(h, h.admin, connectionId);
-    expect(guacd.handshake.map((i) => i.opcode)).toEqual([
+    const connectionId = await remoteDevice(h.admin, "rdp", null);
+    const { t, engine } = await connectReady(h, h.admin, connectionId);
+    expect(engine.handshake.map((i) => i.opcode)).toEqual([
       "size",
       "audio",
       "video",
@@ -550,12 +553,12 @@ describe("guacd tunnel: access control and failures", () => {
   });
 });
 
-describe("guacd tunnel: behaves like real guacd 1.6.0 (clipboard/upload freeze follow-up)", () => {
-  it("relays guacd's acks for every upload step and keeps the display flowing", async () => {
+describe("engine tunnel: behaves like real engine 1.6.0 (clipboard/upload freeze follow-up)", () => {
+  it("relays engine's acks for every upload step and keeps the display flowing", async () => {
     const h = await harness({}, { realistic: true, frameMs: 15 });
     const cred = await passwordCredential(h.admin);
-    const id = await guacDevice(h.admin, "rdp", cred, { driveRedirection: true });
-    const { t, guacd } = await connectReady(h, h.admin, id);
+    const id = await remoteDevice(h.admin, "rdp", cred, { driveRedirection: true });
+    const { t, engine } = await connectReady(h, h.admin, id);
     const frames = () => t.instructions.filter((i) => i.opcode === "sync").length;
 
     // The browser sends one blob per ack, like PitikaConsole's uploader.
@@ -579,26 +582,26 @@ describe("guacd tunnel: behaves like real guacd 1.6.0 (clipboard/upload freeze f
     ]);
     const before = frames();
     await t.until(() => frames() > before + 3, "display keeps updating after the upload");
-    await h.guacd.waitFor(() => guacd.received.some((i) => i.opcode === "end"), "end");
-    expect(guacd.received.filter((i) => i.opcode === "blob")).toHaveLength(4);
+    await h.engine.waitFor(() => engine.received.some((i) => i.opcode === "end"), "end");
+    expect(engine.received.filter((i) => i.opcode === "blob")).toHaveLength(4);
     t.socket.close();
   });
 
   it("passes non-ASCII clipboard text both ways with code-point lengths intact", async () => {
     const h = await harness({}, { realistic: true, frameMs: 15 });
-    const id = await guacDevice(h.admin, "rdp", null);
-    const { t, guacd } = await connectReady(h, h.admin, id);
+    const id = await remoteDevice(h.admin, "rdp", null);
+    const { t, engine } = await connectReady(h, h.admin, id);
     const text = "héllo € 🙂 नमस्ते";
     const data = Buffer.from(text, "utf8").toString("base64");
     t.send("clipboard", "1", "text/plain");
     t.send("blob", "1", data);
     t.send("end", "1");
-    await h.guacd.waitFor(() => guacd.received.some((i) => i.opcode === "end"), "clipboard end");
-    expect(guacd.received.find((i) => i.opcode === "blob")?.args[1]).toBe(data);
+    await h.engine.waitFor(() => engine.received.some((i) => i.opcode === "end"), "clipboard end");
+    expect(engine.received.find((i) => i.opcode === "blob")?.args[1]).toBe(data);
     // A mimetype argument with non-ASCII characters still parses (lengths are code points).
-    guacd.send("clipboard", "6", "text/plain;note=é🙂");
-    guacd.send("blob", "6", data);
-    guacd.send("end", "6");
+    engine.send("clipboard", "6", "text/plain;note=é🙂");
+    engine.send("blob", "6", data);
+    engine.send("end", "6");
     await t.until(() => t.instructions.some((i) => i.opcode === "end"), "clipboard to browser");
     expect(t.find("clipboard")?.args).toEqual(["6", "text/plain;note=é🙂"]);
     const before = t.instructions.filter((i) => i.opcode === "sync").length;
@@ -610,38 +613,38 @@ describe("guacd tunnel: behaves like real guacd 1.6.0 (clipboard/upload freeze f
     t.socket.close();
   });
 
-  it("reports guacd hanging up mid-session instead of closing the tab as a success", async () => {
+  it("reports engine hanging up mid-session instead of closing the tab as a success", async () => {
     const h = await harness();
-    const id = await guacDevice(h.admin, "rdp", null);
-    const { t, guacd } = await connectReady(h, h.admin, id);
-    guacd.socket.destroy(); // e.g. guacd's RDP process crashed
+    const id = await remoteDevice(h.admin, "rdp", null);
+    const { t, engine } = await connectReady(h, h.admin, id);
+    engine.socket.destroy(); // e.g. engine's RDP process crashed
     await t.until(() => t.closeCode !== null, "tunnel close");
     const error = t.find("error");
-    expect(error?.args[0]).toMatch(/guacd\) dropped the connection unexpectedly/);
-    expect(error?.args[1]).toBe(String(GUAC_STATUS.upstreamError));
-    expect(t.closeReason).toBe(String(GUAC_STATUS.upstreamError));
+    expect(error?.args[0]).toMatch(/remote engine dropped the connection unexpectedly/);
+    expect(error?.args[1]).toBe(String(REMOTE_STATUS.upstreamError));
+    expect(t.closeReason).toBe(String(REMOTE_STATUS.upstreamError));
     const audit = await auditItems(h.admin);
     expect(audit.find((a) => a.action === "session.close")?.detail).toMatchObject({
       reason: expect.stringMatching(/dropped the connection unexpectedly/) as unknown,
     });
   });
 
-  it("closes normally when guacd ends the session itself", async () => {
+  it("closes normally when engine ends the session itself", async () => {
     const h = await harness();
-    const id = await guacDevice(h.admin, "rdp", null);
-    const { t, guacd } = await connectReady(h, h.admin, id);
-    guacd.send("disconnect");
-    guacd.socket.end();
+    const id = await remoteDevice(h.admin, "rdp", null);
+    const { t, engine } = await connectReady(h, h.admin, id);
+    engine.send("disconnect");
+    engine.socket.end();
     await t.until(() => t.closeCode !== null, "tunnel close");
     expect(t.find("disconnect")).toBeDefined();
     expect(t.find("error")).toBeUndefined();
-    expect(t.closeReason).toBe(String(GUAC_STATUS.success));
+    expect(t.closeReason).toBe(String(REMOTE_STATUS.success));
   });
 });
 
-describe("guacd session recording", () => {
-  it("asks guacd to record only when configured and enabled, never keystrokes", async () => {
-    const local = mkdtempSync(join(tmpdir(), "pitika-guac-rec-"));
+describe("engine session recording", () => {
+  it("asks engine to record only when configured and enabled, never keystrokes", async () => {
+    const local = mkdtempSync(join(tmpdir(), "pitika-remote-rec-"));
     cleanup.push(() => {
       rmSync(local, { recursive: true, force: true });
       return Promise.resolve();
@@ -649,28 +652,28 @@ describe("guacd session recording", () => {
     // Not configured: the flag alone does nothing.
     const off = await harness();
     const offCred = await passwordCredential(off.admin);
-    const offRdp = await guacDevice(off.admin, "rdp", offCred, { record: true });
+    const offRdp = await remoteDevice(off.admin, "rdp", offCred, { record: true });
     const plain = await connectReady(off, off.admin, offRdp);
-    expect(plain.guacd.params.get("recording-path")).toBe("");
-    expect(plain.guacd.params.get("recording-name")).toBe("");
+    expect(plain.engine.params.get("recording-path")).toBe("");
+    expect(plain.engine.params.get("recording-name")).toBe("");
     plain.t.socket.close();
 
     const h = await harness({
       PITIKA_RECORDING_DIR: join(local, "ssh"),
-      PITIKA_GUACD_RECORDING_DIR: "/recordings",
+      PITIKA_ENGINE_RECORDING_DIR: "/recordings",
       PITIKA_RECORDING_LOCAL_DIR: local,
     });
     const cred = await passwordCredential(h.admin);
-    const rdp = await guacDevice(h.admin, "rdp", cred, { record: true });
+    const rdp = await remoteDevice(h.admin, "rdp", cred, { record: true });
     const opened = await openSession(h.admin, rdp);
     expect(opened.session).toMatchObject({ recording: true });
     const a = await connectReady(h, h.admin, rdp);
-    const name = a.guacd.params.get("recording-name") ?? "";
-    expect(a.guacd.params.get("recording-path")).toBe("/recordings");
-    expect(name).toMatch(/^[0-9a-f-]{36}\.guac$/);
-    expect(a.guacd.params.get("create-recording-path")).toBe("true");
-    expect(a.guacd.params.get("recording-include-keys")).toBe("");
-    // guacd would write the file into the shared folder.
+    const name = a.engine.params.get("recording-name") ?? "";
+    expect(a.engine.params.get("recording-path")).toBe("/recordings");
+    expect(name).toMatch(/^[0-9a-f-]{36}\.remote$/);
+    expect(a.engine.params.get("create-recording-path")).toBe("true");
+    expect(a.engine.params.get("recording-include-keys")).toBe("");
+    // engine would write the file into the shared folder.
     writeFileSync(join(local, name), "4.size,1.0,4.1024,3.768;");
     a.t.socket.close();
     await h.admin.delete(`/api/v1/sessions/${opened.session.id}`);
@@ -688,7 +691,7 @@ describe("guacd session recording", () => {
     // Global mode "off" wins over the flag.
     await h.admin.put("/api/v1/settings", { recordings: { mode: "off" } });
     const b = await connectReady(h, h.admin, rdp);
-    expect(b.guacd.params.get("recording-path")).toBe("");
+    expect(b.engine.params.get("recording-path")).toBe("");
     b.t.socket.close();
   });
 });

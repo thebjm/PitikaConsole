@@ -4,7 +4,7 @@ import { useControlChannelStore } from "../../stores/controlChannel";
 
 const PROTOCOLS = [
   { name: "SSH + SFTP (available)", phase: 2 },
-  { name: "RDP, VNC, Telnet through guacd (available)", phase: 3 },
+  { name: "RDP, VNC, Telnet through the remote engine (available)", phase: 3 },
   { name: "Device web UIs through the built-in reverse proxy (available)", phase: 4 },
   { name: "Services: systemd, Windows (OpenSSH), Docker + audit log viewer (available)", phase: 5 },
   {

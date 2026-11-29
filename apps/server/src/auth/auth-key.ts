@@ -39,4 +39,17 @@ export class AuthKey {
   openTotp(userId: string, blob: Uint8Array, slot: "active" | "pending"): string {
     return openString(this.key, blob, `user:${userId}:totp:${slot}`);
   }
+
+  /**
+   * Other server secrets that must work while the vault is locked: the LDAP bind password (users
+   * sign in before anyone unlocks the vault) and the HTTPS private key (needed to start at all).
+   * `context` binds a blob to its purpose, so one cannot be swapped in for another.
+   */
+  seal(context: string, value: string): Buffer {
+    return sealString(this.key, value, `server:${context}`);
+  }
+
+  open(context: string, blob: Uint8Array): string {
+    return openString(this.key, blob, `server:${context}`);
+  }
 }

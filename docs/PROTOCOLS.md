@@ -3,18 +3,18 @@
 How each connection type is carried. Built so far: the control channel (Phase 0/1), SSH and
 SFTP (Phase 2), RDP/VNC/Telnet (Phase 3) and web UIs (Phase 4).
 
-| Protocol         | Browser side                                      | Server side                                                                                   | Engine          | Phase |
-| ---------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------- | ----- |
-| Control channel  | native `WebSocket`                                | `/api/v1/ws` (`@fastify/websocket`)                                                           | server          | **0** |
-| SSH              | xterm.js + fit, search, web-links                 | `/api/v1/tunnels/ssh` ↔ `ssh2` shell channel                                                  | server (`ssh2`) | **2** |
-| SFTP             | file browser panel                                | SFTP subsystem on the same SSH connection; uploads/downloads stream through the server        | server (`ssh2`) | **2** |
-| RDP              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `rdp`                                                          | guacd           | **3** |
-| VNC              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `vnc`                                                          | guacd           | **3** |
-| Telnet           | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `telnet`                                                       | guacd           | **3** |
-| Web UI           | `<iframe>` with address bar, back/forward, reload | `/proxy/<connectionId>/…` reverse proxy                                                       | server          | **4** |
-| systemd          | Services panel                                    | `systemctl` / `journalctl -f` over SSH (optional sudo: `-n`, or a one-time password via `-S`) | server (`ssh2`) | **5** |
-| Windows services | Services panel                                    | PowerShell over OpenSSH (`-EncodedCommand`); WinRM deferred                                   | server (`ssh2`) | **5** |
-| Docker           | Services panel                                    | Engine API over SSH-forwarded `/var/run/docker.sock`, or TCP+TLS (2376)                       | server          | **5** |
+| Protocol         | Browser side                                         | Server side                                                                                   | Engine          | Phase |
+| ---------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------- | ----- |
+| Control channel  | native `WebSocket`                                   | `/api/v1/ws` (`@fastify/websocket`)                                                           | server          | **0** |
+| SSH              | xterm.js + fit, search, web-links                    | `/api/v1/tunnels/ssh` ↔ `ssh2` shell channel                                                  | server (`ssh2`) | **2** |
+| SFTP             | file browser panel                                   | SFTP subsystem on the same SSH connection; uploads/downloads stream through the server        | server (`ssh2`) | **2** |
+| RDP              | the browser remote client (`packages/remote-client`) | `/api/v1/tunnels/remote` ↔ remote engine `rdp`                                                | remote engine   | **3** |
+| VNC              | the browser remote client (`packages/remote-client`) | `/api/v1/tunnels/remote` ↔ remote engine `vnc`                                                | remote engine   | **3** |
+| Telnet           | the browser remote client (`packages/remote-client`) | `/api/v1/tunnels/remote` ↔ remote engine `telnet`                                             | remote engine   | **3** |
+| Web UI           | `<iframe>` with address bar, back/forward, reload    | `/proxy/<connectionId>/…` reverse proxy                                                       | server          | **4** |
+| systemd          | Services panel                                       | `systemctl` / `journalctl -f` over SSH (optional sudo: `-n`, or a one-time password via `-S`) | server (`ssh2`) | **5** |
+| Windows services | Services panel                                       | PowerShell over OpenSSH (`-EncodedCommand`); WinRM deferred                                   | server (`ssh2`) | **5** |
+| Docker           | Services panel                                       | Engine API over SSH-forwarded `/var/run/docker.sock`, or TCP+TLS (2376)                       | server          | **5** |
 
 ## Control channel messages (Phase 0)
 
@@ -79,30 +79,31 @@ REST over the session's SSH connection; owner only; paths may start with `~`.
 Common: 404 unknown session / not the owner / remote path missing, 409 `session_not_ready`
 before the shell is ready, 403 `remote_permission_denied`, 400 for control characters.
 
-## guacd
+## Remote engine
 
-`guacamole/guacd:1.6.0` runs only on the `backend` Docker network on port 4822. The full
-Guacamole Java web application is not used. From Phase 3 the server opens the TCP connection to
-guacd, performs the `select` / `args` / `connect` handshake with parameters it builds from the
-inventory and vault, and then relays instructions between guacd and the browser.
+The remote engine (the upstream open-source guacd 1.6.0, unmodified; see THIRD_PARTY_NOTICES.md)
+runs inside the PitikaConsole image on `127.0.0.1:4822` and is never published. The upstream Java
+web application is not used. From Phase 3 the server opens the TCP connection to the engine,
+performs the `select` / `args` / `connect` handshake with parameters it builds from the inventory
+and vault, and then relays instructions between the engine and the browser.
 
-### Guacamole tunnel (Phase 3)
+### remote engine tunnel (Phase 3)
 
 1. `POST /api/v1/sessions { connectionId }` (RDP/VNC/Telnet connection) → `{ session, token }`.
-2. `WS /api/v1/tunnels/guac?token=…&width=&height=&dpi=&timezone=`, subprotocol `guacamole`.
+2. `WS /api/v1/tunnels/remote?token=…&width=&height=&dpi=&timezone=`, subprotocol `remote`.
    Token reuse/expiry → 401 before the upgrade, foreign Origin → 403.
-3. Server → guacd: `select`, (guacd `args`), `size`, `audio`, `video`, `image`, `timezone`
-   (protocol 1.1+), `name` (1.3+), `connect`; guacd answers `ready`.
+3. Server → remote engine: `select`, (remote engine `args`), `size`, `audio`, `video`, `image`, `timezone`
+   (protocol 1.1+), `name` (1.3+), `connect`; remote engine answers `ready`.
 4. The server sends the browser the internal `0.,36.<session uuid>;` instruction (tunnel UUID)
-   and then relays Guacamole instructions unchanged in both directions (text frames, whole
+   and then relays remote engine instructions unchanged in both directions (text frames, whole
    instructions only). The browser's `0.,4.ping,…` keep-alives are answered by the server.
 5. Close: an `error` instruction (`message`, `status`) when there is a reason, then WebSocket
-   close code 1000 with the numeric Guacamole status as the reason. Common statuses: `0x0208`
-   guacd unreachable, `0x0202` timeout, `0x0301` vault locked / sign-in failed, `0x0300` invalid
+   close code 1000 with the numeric remote engine status as the reason. Common statuses: `0x0208`
+   remote engine unreachable, `0x0202` timeout, `0x0301` vault locked / sign-in failed, `0x0300` invalid
    connection settings, `0x020B` session ended (sign-out, admin, idle), `0x030D` transfer over
    the limit.
 
-Option → guacd parameter mapping:
+Option → remote engine parameter mapping:
 
 | Option (connection)                                                                       | RDP                                                                                          | VNC                   | Telnet                                                                                         |
 | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------- |
@@ -126,8 +127,8 @@ Option → guacd parameter mapping:
   `[seconds, "o", data]` (output) or `[seconds, "r", "COLSxROWS"]` (resize). A `"m"` marker
   is written when the size cap stops the recording. Input (`"i"`) events are never written,
   and the player skips them in foreign files.
-- **RDP / VNC / Telnet**: the Guacamole protocol stream as guacd writes it (`recording-path`,
-  `recording-name=<id>.guac`, `create-recording-path=true`; never `recording-include-keys`),
-  played by `Guacamole.SessionRecording`.
+- **RDP / VNC / Telnet**: the remote display protocol stream as remote engine writes it (`recording-path`,
+  `recording-name=<id>.remote`, `create-recording-path=true`; never `recording-include-keys`),
+  played by `RemoteClient.SessionRecording`.
 - `GET /api/v1/recordings/:id/file` serves either file (`application/x-asciicast` or
   `application/octet-stream`) to its owner or an admin, and audits `recording.view`.

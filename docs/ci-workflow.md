@@ -68,15 +68,15 @@ jobs:
       - name: Validate Compose file
         run: docker compose -f deploy/docker-compose.yml config --quiet
 
-      - name: Build server image
-        run: docker build -f apps/server/Dockerfile -t pitikaconsole/server:ci .
+      - name: Build the all-in-one image
+        run: docker build -t pitikaconsole/pitikaconsole:ci .
 
-      - name: Trivy scan (server image)
+      - name: Trivy scan (all-in-one image)
         # Pinned by commit SHA: trivy-action tags were hijacked in March 2026 (CVE-2026-33634).
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.76.2
-          image-ref: pitikaconsole/server:ci
+          image-ref: pitikaconsole/pitikaconsole:ci
           scanners: vuln
           severity: HIGH,CRITICAL
           ignore-unfixed: true
@@ -88,14 +88,14 @@ jobs:
           version: v0.76.2
           skip-setup-trivy: true
           scan-type: config
-          scan-ref: apps/server
+          scan-ref: Dockerfile
           severity: HIGH,CRITICAL
           exit-code: "1"
 
-      - name: Trivy scan (upstream guacd and Caddy images, report only)
-        # Upstream images are not ours to patch; findings are reported without failing the build.
+      - name: Trivy scan (upstream remote engine image, report only)
+        # The engine libraries in our image come from this upstream image and are not ours to patch; findings are reported without failing the build.
         run: |
-          for image in guacamole/guacd:1.6.0 caddy:2.11.9-alpine; do
+          for image in guacamole/guacd:1.6.0; do
             docker pull "$image"
             trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 "$image"
           done

@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import type http from "node:http";
+import https from "node:https";
 import { resolve } from "node:path";
 import Fastify from "fastify";
 import type { FastifyError, FastifyInstance, FastifyServerOptions } from "fastify";
@@ -22,9 +24,9 @@ import type { AppContext } from "./context.js";
 import { installAuthHooks, sessionCookieName } from "./context.js";
 import { openDatabase } from "./db/index.js";
 import { EventHub, WsTicketStore } from "./events/hub.js";
-import { cleanupDriveFolder } from "./guac/drive.js";
-import { guacRoutes } from "./guac/routes.js";
-import { GuacSessionManager } from "./guac/session-manager.js";
+import { cleanupDriveFolder } from "./remote/drive.js";
+import { remoteRoutes } from "./remote/routes.js";
+import { RemoteSessionManager } from "./remote/session-manager.js";
 import { InventoryRepository } from "./inventory/repository.js";
 import { inventoryRoutes } from "./inventory/routes.js";
 import { HttpError } from "./lib/errors.js";
@@ -57,7 +59,11 @@ import type { StorageDeps } from "./recordings/targets.js";
 import { recordingStorageRoutes } from "./recordings/storage-routes.js";
 import { recordingRoutes } from "./recordings/routes.js";
 import { SettingsStore } from "./settings/store.js";
-import { settingsRoutes } from "./settings/routes.js";
+import { adminSettingsRoutes } from "./settings/admin-routes.js";
+import { DirectoryService } from "./auth/ldap.js";
+import type { LdapClientFactory } from "./auth/ldap.js";
+import { TlsManager } from "./tls/manager.js";
+import { effectiveVaultIdleMs, settingsRoutes } from "./settings/routes.js";
 
 export interface BuildAppOptions {
   config: ServerConfig;
@@ -72,6 +78,8 @@ export interface BuildAppOptions {
   /** Test hooks for discovery: a fake TCP probe and fake banner / DNS probes. */
   discoveryProbe?: TcpProbe;
   discoveryHints?: HintProbes;
+  /** Test hook: a fake LDAP client. */
+  ldapClientFactory?: LdapClientFactory;
 }
 
 declare module "fastify" {
@@ -94,7 +102,7 @@ export const CONTENT_SECURITY_POLICY = {
     baseUri: ["'self'"],
     scriptSrc: ["'self'"],
     styleSrc: ["'self'"],
-    // blob: is guacamole-common-js's fallback for drawing RDP/VNC images in browsers without
+    // blob: is @pitikaconsole/remote-client's fallback for drawing RDP/VNC images in browsers without
     // createImageBitmap (images it decodes itself, never remote URLs).
     imgSrc: ["'self'", "data:", "blob:"],
     fontSrc: ["'self'"],
@@ -138,15 +146,44 @@ const STATUS_CODES: Record<number, string> = {
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const { config } = options;
   const now = options.now ?? Date.now;
+  // The database and auth.key come first: the HTTPS certificate lives there and the server
+  // cannot be created without it.
+  const database = openDatabase(config.dataDir);
+  const authKey = await AuthKey.load(config.dataDir);
+  const tls = new TlsManager({
+    db: database.db,
+    authKey,
+    extraSans: config.tlsSans,
+    enabled: config.tlsEnabled,
+    httpRedirectPort: config.httpRedirectPort,
+    now,
+  });
+  let httpsServer: https.Server | null = null;
   const app = Fastify({
     logger: options.logger ?? loggerOptions(config),
     trustProxy: config.trustProxy,
     bodyLimit: 1024 * 1024,
+    ...(config.tlsEnabled
+      ? {
+          // Built-in HTTPS. A custom server (rather than Fastify's `https` option) keeps the
+          // instance typed as a plain HTTP server for every route plugin, and gives us the
+          // tls.Server for setSecureContext (certificate changes without a restart).
+          serverFactory: (handler: http.RequestListener) => {
+            httpsServer = https.createServer(
+              { ...tls.init(), minVersion: "TLSv1.2", ALPNProtocols: ["http/1.1"] },
+              handler,
+            );
+            const server = httpsServer;
+            tls.attach((secure) => {
+              server.setSecureContext(secure);
+            });
+            return server;
+          },
+        }
+      : {}),
   });
 
   // ───────────── Services ─────────────
-  const database = openDatabase(config.dataDir);
-  const authKey = await AuthKey.load(config.dataDir);
   const audit = new AuditLog(database.db, now);
   const hub = new EventHub();
   const inventory = new InventoryRepository(database.db, now);
@@ -162,6 +199,14 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     },
     now,
   );
+  const directory = new DirectoryService({
+    db: database.db,
+    authKey,
+    timeoutMs: config.ldapTimeoutMs,
+    now,
+    ...(options.ldapClientFactory ? { clientFactory: options.ldapClientFactory } : {}),
+  });
+  auth.directory = directory;
   const vault = new Vault({
     db: database.db,
     idleTimeoutMs: config.vaultIdleMs,
@@ -187,7 +232,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const smbDetector = new SmbClientDetector(config.smbclientPath, now);
   const storageDeps: StorageDeps = {
     stagingDir: config.recordingDir,
-    guacStagingDir: config.guacdRecordingDir === null ? null : config.recordingLocalDir,
+    remoteStagingDir: config.engineRecordingDir === null ? null : config.recordingLocalDir,
     inventory,
     readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
     isVaultLocked: () => vault.isLocked(),
@@ -205,7 +250,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     db: database.db,
     settings: () => settings.get(),
     recordingDir: config.recordingDir,
-    guacdDir: config.guacdRecordingDir,
+    engineDir: config.engineRecordingDir,
     localDir: config.recordingLocalDir,
     // Panel values win; the environment gives the defaults.
     maxBytes: () => {
@@ -256,8 +301,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   hub.link((predicate) => {
     ssh.closeWhere(predicate);
   });
-  const guacDriveLocalDir = config.guacdDriveLocalDir;
-  const guac = new GuacSessionManager({
+  const remoteDriveLocalDir = config.engineDriveLocalDir;
+  const remote = new RemoteSessionManager({
     inventory,
     readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
     isVaultLocked: () => vault.isLocked(),
@@ -268,24 +313,24 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     touchAuthSession: (id) => {
       auth.touchSession(id);
     },
-    guacd: { host: config.guacdHost, port: config.guacdPort },
-    maxSessionsPerUser: config.guacMaxSessionsPerUser,
-    connectTimeoutMs: config.guacdConnectTimeoutMs,
-    driveRoot: config.guacdDriveRoot,
-    maxUploadBytes: config.guacMaxUploadBytes,
-    maxDownloadBytes: config.guacMaxDownloadBytes,
+    engine: { host: config.engineHost, port: config.enginePort },
+    maxSessionsPerUser: config.remoteMaxSessionsPerUser,
+    connectTimeoutMs: config.engineConnectTimeoutMs,
+    driveRoot: config.engineDriveRoot,
+    maxUploadBytes: config.remoteMaxUploadBytes,
+    maxDownloadBytes: config.remoteMaxDownloadBytes,
     recordings,
-    ...(guacDriveLocalDir !== undefined && config.guacdDriveRoot !== null
+    ...(remoteDriveLocalDir !== undefined && config.engineDriveRoot !== null
       ? {
           cleanupDrive: (drivePath: string) => {
-            cleanupDriveFolder(config.guacdDriveRoot ?? "", guacDriveLocalDir, drivePath);
+            cleanupDriveFolder(config.engineDriveRoot ?? "", remoteDriveLocalDir, drivePath);
           },
         }
       : {}),
     now,
   });
   hub.link((predicate) => {
-    guac.closeWhere(predicate);
+    remote.closeWhere(predicate);
   });
   const web = new WebSessionManager({
     inventory,
@@ -337,13 +382,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     monitor,
     hostKeys,
     ssh,
-    guac,
+    remote,
     web,
     services,
     settings,
     recordings,
     storageDeps,
     discovery,
+    directory,
+    tls,
     cookieName: sessionCookieName(config.cookieSecure),
   };
   app.decorate("ctx", ctx);
@@ -354,10 +401,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   sessionPurge.unref();
 
   app.addHook("onReady", (done) => {
+    vault.setIdleTimeoutMs(effectiveVaultIdleMs(ctx));
     vault.startAutoLock();
     monitor.start();
     ssh.start();
-    guac.start();
+    remote.start();
     web.start();
     services.start();
     recordings.start();
@@ -371,7 +419,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     clearInterval(sessionPurge);
     monitor.stop();
     ssh.stop();
-    guac.stop();
+    remote.stop();
     web.stop();
     services.stop();
     recordings.stop();
@@ -456,11 +504,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(auditRoutes, { ctx });
   await app.register(wsRoute, { ctx });
   await app.register(sshRoutes, { ctx });
-  await app.register(guacRoutes, { ctx });
+  await app.register(remoteRoutes, { ctx });
   await app.register(webProxyRoutes, { ctx });
   await app.register(serviceRoutes, { ctx });
   await app.register(preferenceRoutes, { ctx, now });
   await app.register(settingsRoutes, { ctx });
+  await app.register(adminSettingsRoutes, { ctx });
   await app.register(discoveryRoutes, { ctx });
   await app.register(importRoutes, { ctx });
   await app.register(recordingRoutes, { ctx });

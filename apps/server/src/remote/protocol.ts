@@ -1,31 +1,31 @@
-// The Guacamole wire format: instructions are comma-separated elements ending in ";", and every
+// The RemoteClient wire format: instructions are comma-separated elements ending in ";", and every
 // element is "<length>.<value>" where <length> counts Unicode code points (not bytes, not UTF-16
 // units). Example: "4.size,4.1024,3.768;". The parser is streaming: text can arrive in any slices.
 
-export interface GuacInstruction {
+export interface RemoteInstruction {
   opcode: string;
   args: string[];
   /** The instruction exactly as received, including the trailing ";" (for cheap forwarding). */
   raw: string;
 }
 
-export class GuacProtocolError extends Error {
-  override readonly name = "GuacProtocolError";
+export class RemoteProtocolError extends Error {
+  override readonly name = "RemoteProtocolError";
 }
 
-export interface GuacParserLimits {
+export interface RemoteParserLimits {
   /** Longest accepted instruction, in UTF-16 units of the decoded text. */
   maxInstructionLength: number;
   /** Most elements (opcode + arguments) in one instruction. */
   maxElements: number;
 }
 
-export const DEFAULT_PARSER_LIMITS: GuacParserLimits = {
+export const DEFAULT_PARSER_LIMITS: RemoteParserLimits = {
   maxInstructionLength: 256 * 1024,
   maxElements: 512,
 };
 
-/** Number of Unicode code points in a string (what Guacamole length prefixes count). */
+/** Number of Unicode code points in a string (what RemoteClient length prefixes count). */
 export function codePointLength(value: string): number {
   let count = 0;
   for (let index = 0; index < value.length; index += 1) {
@@ -70,13 +70,13 @@ function advanceCodePoints(text: string, start: number, count: number): number {
 
 /**
  * Streaming parser. Feed decoded text with receive(); complete instructions come back in order.
- * Malformed input throws GuacProtocolError (the caller should close the connection).
+ * Malformed input throws RemoteProtocolError (the caller should close the connection).
  */
-export class GuacParser {
+export class RemoteParser {
   private buffer = "";
-  private readonly limits: GuacParserLimits;
+  private readonly limits: RemoteParserLimits;
 
-  constructor(limits: Partial<GuacParserLimits> = {}) {
+  constructor(limits: Partial<RemoteParserLimits> = {}) {
     this.limits = { ...DEFAULT_PARSER_LIMITS, ...limits };
   }
 
@@ -85,9 +85,9 @@ export class GuacParser {
     return this.buffer.length;
   }
 
-  receive(text: string): GuacInstruction[] {
+  receive(text: string): RemoteInstruction[] {
     this.buffer += text;
-    const out: GuacInstruction[] = [];
+    const out: RemoteInstruction[] = [];
     let start = 0;
     for (;;) {
       const parsed = this.parseOne(start);
@@ -97,12 +97,12 @@ export class GuacParser {
     }
     this.buffer = this.buffer.slice(start);
     if (this.buffer.length > this.limits.maxInstructionLength) {
-      throw new GuacProtocolError("Instruction too long");
+      throw new RemoteProtocolError("Instruction too long");
     }
     return out;
   }
 
-  private parseOne(start: number): { instruction: GuacInstruction; end: number } | null {
+  private parseOne(start: number): { instruction: RemoteInstruction; end: number } | null {
     const text = this.buffer;
     const elements: string[] = [];
     let index = start;
@@ -113,22 +113,22 @@ export class GuacParser {
         const code = text.charCodeAt(lengthEnd);
         if (code < 0x30 || code > 0x39) break;
         lengthEnd += 1;
-        if (lengthEnd - index > 9) throw new GuacProtocolError("Element length too large");
+        if (lengthEnd - index > 9) throw new RemoteProtocolError("Element length too large");
       }
       if (lengthEnd >= text.length) return null;
       if (lengthEnd === index || text[lengthEnd] !== ".") {
-        throw new GuacProtocolError("Expected an element length");
+        throw new RemoteProtocolError("Expected an element length");
       }
       const length = Number(text.slice(index, lengthEnd));
       if (length > this.limits.maxInstructionLength) {
-        throw new GuacProtocolError("Element too long");
+        throw new RemoteProtocolError("Element too long");
       }
       const valueStart = lengthEnd + 1;
       const valueEnd = advanceCodePoints(text, valueStart, length);
       if (valueEnd === -1 || valueEnd >= text.length) return null;
       elements.push(text.slice(valueStart, valueEnd));
       if (elements.length > this.limits.maxElements) {
-        throw new GuacProtocolError("Too many elements");
+        throw new RemoteProtocolError("Too many elements");
       }
       const terminator = text[valueEnd];
       if (terminator === ";") {
@@ -138,7 +138,7 @@ export class GuacParser {
           end: valueEnd + 1,
         };
       }
-      if (terminator !== ",") throw new GuacProtocolError("Expected ',' or ';'");
+      if (terminator !== ",") throw new RemoteProtocolError("Expected ',' or ';'");
       index = valueEnd + 1;
     }
   }

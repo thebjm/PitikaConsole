@@ -1,13 +1,13 @@
-// A stand-in for guacd: a loopback TCP server that speaks the Guacamole protocol handshake
+// A stand-in for engine: a loopback TCP server that speaks the remote display protocol handshake
 // (select → args → size/audio/video/image/timezone/name → connect → ready) and then records what
 // the PitikaConsole server relays. Lives under src/test/ and is excluded from the production build.
 import { createServer } from "node:net";
 import type { AddressInfo, Server, Socket } from "node:net";
 import { StringDecoder } from "node:string_decoder";
-import { GuacParser, encodeInstruction } from "../guac/protocol.js";
-import type { GuacInstruction } from "../guac/protocol.js";
+import { RemoteParser, encodeInstruction } from "../remote/protocol.js";
+import type { RemoteInstruction } from "../remote/protocol.js";
 
-/** Parameter names guacd 1.6.0 lists in `args` (copied from its settings.c, trimmed to the
+/** Parameter names engine 1.6.0 lists in `args` (copied from its settings.c, trimmed to the
  * ones that matter for these tests plus a few PitikaConsole never sets). */
 export const FAKE_ARGS: Record<string, string[]> = {
   rdp: [
@@ -76,25 +76,25 @@ export const FAKE_ARGS: Record<string, string[]> = {
   ],
 };
 
-export interface FakeGuacdConnection {
+export interface FakeEngineConnection {
   socket: Socket;
   protocol: string;
   /** Handshake instructions after select (size, audio, ..., connect). */
-  handshake: GuacInstruction[];
+  handshake: RemoteInstruction[];
   /** Parameter values from connect, keyed by the names we sent in args. */
   params: Map<string, string>;
   /** Everything received after connect. */
-  received: GuacInstruction[];
+  received: RemoteInstruction[];
   send(opcode: string, ...args: (string | number)[]): void;
   closed: boolean;
 }
 
-export interface FakeGuacdOptions {
+export interface FakeEngineOptions {
   version?: string;
   /** "error" answers select with an error; "hangup" closes right after select; "silent" never answers. */
   behaviour?: "normal" | "error" | "hangup" | "silent";
   /**
-   * Behave like guacd 1.6.0's RDP plugin after connect: draw frames on its own (a `sync` every
+   * Behave like engine 1.6.0's RDP plugin after connect: draw frames on its own (a `sync` every
    * `frameMs`, optionally with `frameBytes` of image data) and acknowledge uploads like
    * rdp/upload.c: `file` → "OK (STREAM BEGIN)", each `blob` → "OK (DATA RECEIVED)",
    * `end` → "OK (STREAM END)". Clipboard streams get no acks, as in rdp/channels/cliprdr.c.
@@ -105,27 +105,27 @@ export interface FakeGuacdOptions {
   frameBytes?: number;
 }
 
-export interface FakeGuacd {
+export interface FakeEngine {
   port: number;
-  connections: FakeGuacdConnection[];
+  connections: FakeEngineConnection[];
   close(): Promise<void>;
   waitFor(predicate: () => boolean, what: string, timeoutMs?: number): Promise<void>;
 }
 
-export async function startFakeGuacd(options: FakeGuacdOptions = {}): Promise<FakeGuacd> {
+export async function startFakeEngine(options: FakeEngineOptions = {}): Promise<FakeEngine> {
   const version = options.version ?? "VERSION_1_5_0";
   const behaviour = options.behaviour ?? "normal";
-  const connections: FakeGuacdConnection[] = [];
+  const connections: FakeEngineConnection[] = [];
   const sockets = new Set<Socket>();
 
   const server: Server = createServer((socket) => {
     sockets.add(socket);
-    const parser = new GuacParser();
+    const parser = new RemoteParser();
     const decoder = new StringDecoder("utf8");
     let phase: "select" | "handshake" | "connected" = "select";
     let argNames: string[] = [];
     const uploads = new Set<string>();
-    const connection: FakeGuacdConnection = {
+    const connection: FakeEngineConnection = {
       socket,
       protocol: "",
       handshake: [],
@@ -204,7 +204,7 @@ export async function startFakeGuacd(options: FakeGuacdOptions = {}): Promise<Fa
         connection.received.push(instruction);
         if (options.realistic === true) {
           const [stream = ""] = instruction.args;
-          // Same messages as guacd 1.6.0 src/protocols/rdp/upload.c.
+          // Same messages as engine 1.6.0 src/protocols/rdp/upload.c.
           if (instruction.opcode === "file") {
             uploads.add(stream);
             connection.send("ack", stream, "OK (STREAM BEGIN)", 0);
@@ -230,7 +230,7 @@ export async function startFakeGuacd(options: FakeGuacdOptions = {}): Promise<Fa
     async waitFor(predicate, what, timeoutMs = 5000) {
       const deadline = Date.now() + timeoutMs;
       while (!predicate()) {
-        if (Date.now() > deadline) throw new Error(`fake guacd: timed out waiting for ${what}`);
+        if (Date.now() > deadline) throw new Error(`fake engine: timed out waiting for ${what}`);
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
     },

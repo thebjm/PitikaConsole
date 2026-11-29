@@ -12,7 +12,7 @@ set -euo pipefail
 
 COMPOSE_FILE="deploy/docker-compose.yml"
 PROJECT="pitikaconsole"
-IMAGE="${PITIKA_IMAGE:-pitikaconsole/server:0.1.0}"
+IMAGE="${PITIKA_IMAGE:-pitikaconsole/pitikaconsole:0.1.0}"
 FILE=""
 FORCE=0
 
@@ -37,7 +37,7 @@ LISTING="$(tar -tzf "$FILE")" || die "$FILE is not a readable .tar.gz"
 grep -qx './pitikaconsole.db' <<<"$LISTING" || die "$FILE has no pitikaconsole.db"
 grep -qx './auth.key' <<<"$LISTING" || die "$FILE has no auth.key"
 
-docker compose -f "$COMPOSE_FILE" stop server >/dev/null 2>&1 || true
+docker compose -f "$COMPOSE_FILE" stop pitikaconsole >/dev/null 2>&1 || true
 docker compose -f "$COMPOSE_FILE" up --no-start >/dev/null
 
 DIR_ABS="$(cd "$(dirname "$FILE")" && pwd)"

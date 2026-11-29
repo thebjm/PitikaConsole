@@ -3,18 +3,18 @@ import type { Connection, Credential, Device } from "@pitikaconsole/shared";
 import { ConnectionOptionsSchemas } from "@pitikaconsole/shared";
 import type { SshInventoryView } from "../ssh/params.js";
 import {
-  GUAC_ALLOWED_PARAMS,
-  GuacConfigError,
-  buildGuacParams,
+  REMOTE_ALLOWED_PARAMS,
+  RemoteConfigError,
+  buildRemoteParams,
   clampSize,
   connectValues,
   passwordFor,
-  resolveGuacPlan,
+  resolveRemotePlan,
   sanitizeTimezone,
   sessionDrivePath,
   unknownParams,
 } from "./params.js";
-import type { GuacPlanRef } from "./params.js";
+import type { RemotePlanRef } from "./params.js";
 
 const TS = "2026-11-28T12:00:00.000Z";
 const SESSION = "0193a0b2-1c2d-7e4f-8a9b-0c1d2e3f4a5b";
@@ -74,13 +74,13 @@ function connection(
 
 const client = { width: 1600, height: 900, dpi: 120, timezone: "Asia/Kolkata" };
 
-function build(plan: GuacPlanRef, drivePath: string | null = null): Map<string, string> {
-  return buildGuacParams(plan, { client, password: "s3cret", drivePath });
+function build(plan: RemotePlanRef, drivePath: string | null = null): Map<string, string> {
+  return buildRemoteParams(plan, { client, password: "s3cret", drivePath });
 }
 
-describe("resolveGuacPlan", () => {
+describe("resolveRemotePlan", () => {
   it("resolves an RDP connection with defaults", () => {
-    const plan = resolveGuacPlan(view([password]), connection("rdp"), true);
+    const plan = resolveRemotePlan(view([password]), connection("rdp"), true);
     expect(plan).toMatchObject({
       protocol: "rdp",
       host: "192.168.77.50",
@@ -94,47 +94,47 @@ describe("resolveGuacPlan", () => {
   });
 
   it("allows no credential (type it on the remote login screen)", () => {
-    const plan = resolveGuacPlan(view(), connection("vnc", {}, null), true);
+    const plan = resolveRemotePlan(view(), connection("vnc", {}, null), true);
     expect(plan.credentialId).toBeNull();
     expect(plan.username).toBeNull();
     expect(passwordFor(plan, () => ({ secret: "x", passphrase: null }))).toBeNull();
   });
 
-  it("rejects key/token credentials, missing credentials and non-guacd protocols", () => {
+  it("rejects key/token credentials, missing credentials and non-engine protocols", () => {
     const key = { ...password, id: "cred-k", secretType: "key" } as Credential;
-    expect(() => resolveGuacPlan(view([key]), connection("rdp", {}, "cred-k"), true)).toThrow(
+    expect(() => resolveRemotePlan(view([key]), connection("rdp", {}, "cred-k"), true)).toThrow(
       /password credential/,
     );
-    expect(() => resolveGuacPlan(view(), connection("rdp", {}, "gone"), true)).toThrow(
+    expect(() => resolveRemotePlan(view(), connection("rdp", {}, "gone"), true)).toThrow(
       /no longer exists/,
     );
-    expect(() => resolveGuacPlan(view([password]), connection("ssh"), true)).toThrow(
-      GuacConfigError,
+    expect(() => resolveRemotePlan(view([password]), connection("ssh"), true)).toThrow(
+      RemoteConfigError,
     );
   });
 
   it("rejects invalid or unknown options (strict schemas)", () => {
     expect(() =>
-      resolveGuacPlan(view([password]), connection("rdp", { "recording-path": "/etc" }), true),
+      resolveRemotePlan(view([password]), connection("rdp", { "recording-path": "/etc" }), true),
     ).toThrow(/options are invalid/);
     expect(() =>
-      resolveGuacPlan(view([password]), connection("rdp", { drivePath: "/" }), true),
+      resolveRemotePlan(view([password]), connection("rdp", { drivePath: "/" }), true),
     ).toThrow(/options are invalid/);
     expect(() =>
-      resolveGuacPlan(view([password]), connection("vnc", { colorDepth: 12 }), true),
+      resolveRemotePlan(view([password]), connection("vnc", { colorDepth: 12 }), true),
     ).toThrow(/options are invalid/);
   });
 
   it("refuses drive redirection when the server has no drive folder", () => {
     expect(() =>
-      resolveGuacPlan(view([password]), connection("rdp", { driveRedirection: true }), false),
-    ).toThrow(/PITIKA_GUACD_DRIVE_ROOT/);
+      resolveRemotePlan(view([password]), connection("rdp", { driveRedirection: true }), false),
+    ).toThrow(/PITIKA_ENGINE_DRIVE_ROOT/);
   });
 });
 
-describe("buildGuacParams", () => {
-  it("maps RDP options onto guacd parameters", () => {
-    const plan = resolveGuacPlan(
+describe("buildRemoteParams", () => {
+  it("maps RDP options onto engine parameters", () => {
+    const plan = resolveRemotePlan(
       view([password]),
       connection("rdp", {
         domain: "CORP",
@@ -169,7 +169,7 @@ describe("buildGuacParams", () => {
   });
 
   it("uses a fixed size without live resizing", () => {
-    const plan = resolveGuacPlan(
+    const plan = resolveRemotePlan(
       view([password]),
       connection("rdp", { width: 1280, height: 720 }),
       true,
@@ -182,7 +182,7 @@ describe("buildGuacParams", () => {
 
   it("lets a connection choose how the desktop follows the tab size", () => {
     const resize = (options: Record<string, unknown>) =>
-      build(resolveGuacPlan(view([password]), connection("rdp", options), true)).get(
+      build(resolveRemotePlan(view([password]), connection("rdp", options), true)).get(
         "resize-method",
       );
     expect(resize({})).toBe("display-update");
@@ -193,7 +193,7 @@ describe("buildGuacParams", () => {
   });
 
   it("adds a server-controlled drive only when asked", () => {
-    const plan = resolveGuacPlan(
+    const plan = resolveRemotePlan(
       view([password]),
       connection("rdp", { driveRedirection: true }),
       true,
@@ -203,18 +203,18 @@ describe("buildGuacParams", () => {
     expect(params.get("drive-path")).toBe(`/tmp/pitika-${SESSION}`);
     expect(params.get("create-drive-path")).toBe("true");
     expect(params.get("drive-name")).toBe("PitikaConsole");
-    expect(() => build(plan, null)).toThrow(GuacConfigError);
+    expect(() => build(plan, null)).toThrow(RemoteConfigError);
   });
 
   it("turns the clipboard off in both directions", () => {
-    const plan = resolveGuacPlan(view([password]), connection("vnc", { clipboard: false }), true);
+    const plan = resolveRemotePlan(view([password]), connection("vnc", { clipboard: false }), true);
     const params = build(plan);
     expect(params.get("disable-copy")).toBe("true");
     expect(params.get("disable-paste")).toBe("true");
   });
 
   it("maps VNC and Telnet options", () => {
-    const vnc = resolveGuacPlan(
+    const vnc = resolveRemotePlan(
       view([password]),
       connection("vnc", { readOnly: true, cursor: "remote", colorDepth: 8 }),
       true,
@@ -228,7 +228,7 @@ describe("buildGuacParams", () => {
       "read-only": "true",
       cursor: "remote",
     });
-    const telnet = resolveGuacPlan(
+    const telnet = resolveRemotePlan(
       view([password]),
       connection("telnet", { usernameRegex: "[Ll]ogin:", colorScheme: "green-black" }),
       true,
@@ -247,10 +247,10 @@ describe("buildGuacParams", () => {
   it("never emits a parameter outside the per-protocol allowlist", () => {
     const dangerous = ["recording-include-keys", "typescript-path", "sftp-hostname", "remote-app"];
     for (const protocol of ["rdp", "vnc", "telnet"] as const) {
-      for (const name of dangerous) expect(GUAC_ALLOWED_PARAMS[protocol].has(name)).toBe(false);
-      const plan = resolveGuacPlan(view([password]), connection(protocol), true);
+      for (const name of dangerous) expect(REMOTE_ALLOWED_PARAMS[protocol].has(name)).toBe(false);
+      const plan = resolveRemotePlan(view([password]), connection(protocol), true);
       for (const name of build(plan).keys()) {
-        expect(GUAC_ALLOWED_PARAMS[protocol].has(name)).toBe(true);
+        expect(REMOTE_ALLOWED_PARAMS[protocol].has(name)).toBe(true);
       }
     }
     // Every option a schema accepts is covered by the builder (no silently ignored fields).
@@ -261,19 +261,19 @@ describe("buildGuacParams", () => {
 describe("session recording params", () => {
   it("are sent only when a recording target is given, never with keystrokes", () => {
     for (const protocol of ["rdp", "vnc", "telnet"] as const) {
-      const plan = resolveGuacPlan(view([password]), connection(protocol), true);
+      const plan = resolveRemotePlan(view([password]), connection(protocol), true);
       const plain = build(plan);
       expect(plain.has("recording-path")).toBe(false);
       expect(plain.has("recording-name")).toBe(false);
       expect(plain.has("create-recording-path")).toBe(false);
-      const recorded = buildGuacParams(plan, {
+      const recorded = buildRemoteParams(plan, {
         client,
         password: "s3cret",
         drivePath: null,
-        recording: { path: "/recordings", name: "abc.guac" },
+        recording: { path: "/recordings", name: "abc.remote" },
       });
       expect(recorded.get("recording-path")).toBe("/recordings");
-      expect(recorded.get("recording-name")).toBe("abc.guac");
+      expect(recorded.get("recording-name")).toBe("abc.remote");
       expect(recorded.get("create-recording-path")).toBe("true");
       expect(recorded.has("recording-include-keys")).toBe(false);
     }
@@ -281,7 +281,7 @@ describe("session recording params", () => {
 });
 
 describe("connectValues", () => {
-  it("orders values like guacd's args, echoes the version and blanks unknown names", () => {
+  it("orders values like engine's args, echoes the version and blanks unknown names", () => {
     const params = new Map([
       ["hostname", "h"],
       ["port", "3389"],
@@ -290,7 +290,7 @@ describe("connectValues", () => {
     expect(
       connectValues(["VERSION_1_5_0", "hostname", "port", "recording-path", "password"], params),
     ).toEqual(["VERSION_1_5_0", "h", "3389", "", "p"]);
-    // guacd before 1.1 sends no version element.
+    // engine before 1.1 sends no version element.
     expect(connectValues(["hostname", "port"], params)).toEqual(["h", "3389"]);
     expect(unknownParams(["VERSION_1_5_0", "hostname"], params)).toEqual(["port", "password"]);
   });
@@ -299,9 +299,9 @@ describe("connectValues", () => {
 describe("helpers", () => {
   it("builds drive paths only from a session UUID under the configured root", () => {
     expect(sessionDrivePath("/drive/", SESSION)).toBe(`/drive/pitika-${SESSION}`);
-    expect(() => sessionDrivePath("relative", SESSION)).toThrow(GuacConfigError);
-    expect(() => sessionDrivePath("/a/../etc", SESSION)).toThrow(GuacConfigError);
-    expect(() => sessionDrivePath("/tmp", "../../etc")).toThrow(GuacConfigError);
+    expect(() => sessionDrivePath("relative", SESSION)).toThrow(RemoteConfigError);
+    expect(() => sessionDrivePath("/a/../etc", SESSION)).toThrow(RemoteConfigError);
+    expect(() => sessionDrivePath("/tmp", "../../etc")).toThrow(RemoteConfigError);
   });
 
   it("accepts IANA zone names only", () => {

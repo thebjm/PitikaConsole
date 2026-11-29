@@ -150,6 +150,8 @@ export const UserSchema = z.object({
   role: RoleSchema,
   mfaEnabled: z.boolean(),
   disabled: z.boolean(),
+  /** "ldap" users sign in with their directory password; absent means "local". */
+  source: z.enum(["local", "ldap"]).optional(),
   createdAt: TimestampSchema,
   lastLoginAt: TimestampSchema.nullable(),
 });
@@ -262,7 +264,7 @@ export const JumpHostSchema = z.union([
 ]);
 export type JumpHost = z.infer<typeof JumpHostSchema>;
 
-/** Keyboard layouts guacd 1.6 ships for RDP (`server-layout`). */
+/** Keyboard layouts engine 1.6 ships for RDP (`server-layout`). */
 export const RDP_KEYBOARD_LAYOUTS = [
   "en-us-qwerty",
   "en-gb-qwerty",
@@ -290,7 +292,7 @@ export const RDP_KEYBOARD_LAYOUTS = [
 ] as const;
 export type RdpKeyboardLayout = (typeof RDP_KEYBOARD_LAYOUTS)[number];
 
-/** Terminal colour schemes guacd understands for Telnet. */
+/** Terminal colour schemes engine understands for Telnet. */
 export const TERMINAL_COLOR_SCHEMES = [
   "gray-black",
   "black-white",
@@ -306,8 +308,8 @@ function hasControlChar(value: string): boolean {
   return false;
 }
 
-/** A POSIX regular expression passed to guacd (printable text only). */
-const GuacRegexSchema = z
+/** A POSIX regular expression passed to engine (printable text only). */
+const RemoteRegexSchema = z
   .string()
   .min(1)
   .max(256)
@@ -477,7 +479,7 @@ export function resolveWebTarget(
 }
 
 /** Per-protocol connection options. Unknown keys are rejected so typos surface early. */
-/** RDP `resize-method` choices; "none" means PitikaConsole does not ask guacd to resize. */
+/** RDP `resize-method` choices; "none" means PitikaConsole does not ask engine to resize. */
 export const RDP_RESIZE_METHODS = ["display-update", "reconnect", "none"] as const;
 export type RdpResizeMethod = (typeof RDP_RESIZE_METHODS)[number];
 
@@ -529,7 +531,7 @@ export const ConnectionOptionsSchemas = {
     clipboard: z.boolean().default(true),
     /** Redirect a per-session drive for file transfer (upload into it, download from it). */
     driveRedirection: z.boolean().default(false),
-    /** Server-side keyboard layout guacd should assume, e.g. "de-de-qwertz". */
+    /** Server-side keyboard layout engine should assume, e.g. "de-de-qwertz". */
     keyboardLayout: z.enum(RDP_KEYBOARD_LAYOUTS).optional(),
     /** Play the remote computer's sound in the browser. */
     audio: z.boolean().default(true),
@@ -560,9 +562,9 @@ export const ConnectionOptionsSchemas = {
       .string()
       .regex(/^[a-z0-9-]{1,32}$/)
       .default("xterm"),
-    /** Regular expressions guacd uses to spot the login and password prompts (its defaults are fine). */
-    usernameRegex: GuacRegexSchema.optional(),
-    passwordRegex: GuacRegexSchema.optional(),
+    /** Regular expressions engine uses to spot the login and password prompts (its defaults are fine). */
+    usernameRegex: RemoteRegexSchema.optional(),
+    passwordRegex: RemoteRegexSchema.optional(),
     fontSize: z.number().int().min(6).max(48).default(12),
     colorScheme: z.enum(TERMINAL_COLOR_SCHEMES).default("gray-black"),
     scrollback: z.number().int().min(0).max(10_000).default(1000),

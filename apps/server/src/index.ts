@@ -1,4 +1,5 @@
 import { buildApp } from "./app.js";
+import { startHttpRedirect } from "./tls/redirect.js";
 import { ConfigError, loadConfig } from "./config.js";
 
 async function main(): Promise<void> {
@@ -14,10 +15,11 @@ async function main(): Promise<void> {
   }
 
   const app = await buildApp({ config });
+  let redirect: { close: () => Promise<void> } | null = null;
 
   const shutdown = (signal: string): void => {
     app.log.info({ signal }, "shutting down");
-    app.close().then(
+    Promise.all([app.close(), redirect?.close()]).then(
       () => process.exit(0),
       (error: unknown) => {
         app.log.error({ err: error }, "error during shutdown");
@@ -33,6 +35,27 @@ async function main(): Promise<void> {
   });
 
   await app.listen({ host: config.host, port: config.port });
+  if (config.tlsEnabled) {
+    const info = app.ctx.tls.info();
+    app.log.info(
+      {
+        source: info?.source,
+        subject: info?.subject,
+        sans: info?.sans,
+        validTo: info?.validTo,
+        fingerprintSha256: info?.fingerprintSha256,
+      },
+      `HTTPS on port ${String(config.port)}`,
+    );
+    if (config.httpRedirectPort !== null) {
+      redirect = await startHttpRedirect({
+        host: config.host,
+        port: config.httpRedirectPort,
+        httpsPort: config.tlsPublicPort,
+      });
+      app.log.info(`HTTP port ${String(config.httpRedirectPort)} redirects to HTTPS`);
+    }
+  }
   app.log.info(
     { dataDir: config.dataDir, setupComplete: app.ctx.auth.hasUsers() },
     app.ctx.auth.hasUsers()
