@@ -3,6 +3,8 @@
 // syntax. Nothing a user types is ever run as a command.
 import { isValidServiceName } from "@pitikaconsole/shared";
 import type { ServiceAction, ServiceKind } from "@pitikaconsole/shared";
+import { sudoPrefix } from "./sudo.js";
+import type { SudoMode } from "./sudo.js";
 
 export class ServiceNameError extends Error {
   override readonly name = "ServiceNameError";
@@ -28,7 +30,6 @@ export function psQuote(value: string): string {
 // ───────────────────────────── systemd ─────────────────────────────
 
 const C = "LC_ALL=C SYSTEMD_COLORS=0 SYSTEMD_PAGER=";
-const sudoPrefix = (sudo: boolean) => (sudo ? "sudo -n " : "");
 
 /** Loaded units (any state) and installed unit files, separated by a marker line. */
 export const SYSTEMD_LIST_MARKER = "---PITIKA-UNIT-FILES---";
@@ -70,12 +71,13 @@ export function systemdDetailsCommand(unit: string): string {
   );
 }
 
-export function systemdActionCommand(unit: string, action: ServiceAction, sudo: boolean): string {
+/** The password (if any) never appears here: `sudo -S` reads it from stdin. */
+export function systemdActionCommand(unit: string, action: ServiceAction, sudo: SudoMode): string {
   const name = shellQuote(assertServiceName("systemd", unit));
   return `${C} ${sudoPrefix(sudo)}systemctl --no-ask-password ${action} -- ${name}`;
 }
 
-export function systemdLogsCommand(unit: string, sudo: boolean, lines: number): string {
+export function systemdLogsCommand(unit: string, sudo: SudoMode, lines: number): string {
   const name = shellQuote(assertServiceName("systemd", unit));
   return (
     `${C} ${sudoPrefix(sudo)}journalctl --no-pager --no-hostname -o short-iso ` +

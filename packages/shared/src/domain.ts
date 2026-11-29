@@ -494,8 +494,17 @@ export const ConnectionOptionsSchemas = {
      * device's OS type, "off" hides it. Unset means "auto".
      */
     services: z.enum(["auto", "systemd", "windows", "off"]).optional(),
-    /** Run systemctl start/stop/restart and journalctl through `sudo -n` (no password prompt). */
+    /**
+     * Run systemctl start/stop/restart and journalctl through sudo. Without a password sudo runs
+     * non-interactively (`sudo -n`); when sudo asks, the UI prompts for the password (used once,
+     * never stored) unless `sudoUseCredential` supplies it.
+     */
     sudo: z.boolean().optional(),
+    /**
+     * Give sudo the password of this connection's own (password-type) vault credential. Read on
+     * the server only; key credentials cannot provide it and fall back to the prompt.
+     */
+    sudoUseCredential: z.boolean().optional(),
   }),
   rdp: z.strictObject({
     domain: z.string().trim().max(128).optional(),

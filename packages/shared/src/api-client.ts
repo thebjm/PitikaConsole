@@ -191,9 +191,15 @@ export interface ApiClient {
     connectionId: string,
     id: string,
     action: ServiceAction,
+    /** Only when sudo asked for one; used once on the server, never stored. */
+    sudoPassword?: string,
   ): Promise<ServiceActionResponse>;
   /** Single-use token for `WS /tunnels/logs?token=` (live logs of one service). */
-  createServiceLogTicket(connectionId: string, id: string): Promise<ServiceLogTicketResponse>;
+  createServiceLogTicket(
+    connectionId: string,
+    id: string,
+    sudoPassword?: string,
+  ): Promise<ServiceLogTicketResponse>;
 }
 
 export function normalizeBaseUrl(baseUrl: string): string {
@@ -428,18 +434,21 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         ServiceDetailsSchema,
         signal,
       ),
-    serviceAction: (connectionId, id, action) =>
+    serviceAction: (connectionId, id, action, sudoPassword) =>
       send(
         "POST",
         `${API_ROUTES.services}/${enc(connectionId)}/items/${enc(id)}/actions`,
         ServiceActionResponseSchema,
-        { action, confirm: true },
+        sudoPassword === undefined
+          ? { action, confirm: true }
+          : { action, confirm: true, sudoPassword },
       ),
-    createServiceLogTicket: (connectionId, id) =>
+    createServiceLogTicket: (connectionId, id, sudoPassword) =>
       send(
         "POST",
         `${API_ROUTES.services}/${enc(connectionId)}/items/${enc(id)}/logs`,
         ServiceLogTicketResponseSchema,
+        sudoPassword === undefined ? {} : { sudoPassword },
       ),
   };
 }

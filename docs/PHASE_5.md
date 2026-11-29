@@ -30,7 +30,8 @@
   container list directly. WinRM connections stay in the list but are disabled with "use OpenSSH
   Server and an SSH connection instead".
 - **Connection options** (device form): SSH → _Services panel_ (Auto from OS type / systemd /
-  Windows / Off) and _Use sudo for service actions and logs_; Docker → _Reach Docker via_ (SSH /
+  Windows / Off), _Use sudo for service actions and logs_ and, under it, _Use the SSH
+  credential's password for sudo_ (password credentials only); Docker → _Reach Docker via_ (SSH /
   TCP + TLS), socket path, CA certificate, ignore certificate errors. Advanced JSON:
   `sshConnectionId` on a Docker connection picks which SSH connection to tunnel through.
 - **Audit log viewer** (admin menu → Audit log; extended, not duplicated): filters for user,
@@ -41,18 +42,19 @@
 
 ### API
 
-| Route                                                        | Role     | Notes                                                       |
-| ------------------------------------------------------------ | -------- | ----------------------------------------------------------- |
-| `GET /api/v1/services/:connectionId`                         | viewer   | list; up to 3,000 items, `truncated` flag                   |
-| `GET /api/v1/services/:connectionId/items/:name`             | viewer   | details + status text (capped at 16,000 chars)              |
-| `POST /api/v1/services/:connectionId/items/:name/actions`    | operator | `{ "action": "start"\|"stop"\|"restart", "confirm": true }` |
-| `POST /api/v1/services/:connectionId/items/:name/logs`       | operator | 201 `{ token, expiresAt }`                                  |
-| `WS /api/v1/tunnels/logs?token=…`                            | ticket   | Origin checked (403), token single-use (401)                |
-| `GET /api/v1/audit?…&result=&from=&to=` (`action=service.*`) | admin    | new filters                                                 |
+| Route                                                        | Role     | Notes                                                                             |
+| ------------------------------------------------------------ | -------- | --------------------------------------------------------------------------------- |
+| `GET /api/v1/services/:connectionId`                         | viewer   | list; up to 3,000 items, `truncated` flag                                         |
+| `GET /api/v1/services/:connectionId/items/:name`             | viewer   | details + status text (capped at 16,000 chars)                                    |
+| `POST /api/v1/services/:connectionId/items/:name/actions`    | operator | `{ "action": "start"\|"stop"\|"restart", "confirm": true, "sudoPassword"?: "…" }` |
+| `POST /api/v1/services/:connectionId/items/:name/logs`       | operator | optional body `{ "sudoPassword"?: "…" }`; 201 `{ token, expiresAt }`              |
+| `WS /api/v1/tunnels/logs?token=…`                            | ticket   | Origin checked (403), token single-use (401)                                      |
+| `GET /api/v1/audit?…&result=&from=&to=` (`action=service.*`) | admin    | new filters                                                                       |
 
 Error codes (`error.code`): `vault_locked` 423, `hostkey_unknown` 409 (message carries the
 fingerprint), `hostkey_mismatch` 409, `auth_failed` 502, `connect_failed` 502, `timeout` 504,
-`sudo_password_required` 502, `permission_denied` 502, `not_found` 404, `docker_unavailable` 502,
+`sudo_password_required` 428 (sudo wants a password: the UI shows the password field),
+`sudo_password_incorrect` 422 (the typed password was not accepted), `permission_denied` 502, `not_found` 404, `docker_unavailable` 502,
 `config_invalid` 400, `limit_reached` 429.
 
 ## Decisions
@@ -69,10 +71,10 @@ fingerprint), `hostkey_mismatch` 409, `auth_failed` 502, `connect_failed` 502, `
   `[A-Za-z0-9][A-Za-z0-9_.-]*`. Commands are fixed templates; the unit is single-quoted after `--`. PowerShell scripts
   are sent as `-EncodedCommand` (UTF-16LE base64) so no remote shell parses them. Docker uses
   fixed API paths with URL-encoded names. Users can not type commands.
-- **sudo.** Optional per SSH connection. Only actions and `journalctl` use `sudo -n` (listing
-  and status don't need root). `-n` never prompts; "a password is required" becomes the clear
-  error `sudo_password_required`. Without sudo, `systemctl --no-ask-password` turns a polkit prompt
-  into `permission_denied`.
+- **sudo.** Optional per SSH connection; only actions and `journalctl` use it (listing and
+  status don't need root). Three ways to satisfy a password-protected sudo, no sudoers edit
+  required (see "sudo passwords" below). Without sudo, `systemctl --no-ask-password` turns a
+  polkit prompt into `permission_denied`.
 - **Docker over SSH via socket forwarding, not the CLI.** The server asks sshd to forward the
   remote `/var/run/docker.sock` (OpenSSH `direct-streamlocal@openssh.com`, ssh2's
   `openssh_forwardOutStreamLocal`) and speaks Engine API HTTP over it with Node's `http`. JSON is
@@ -107,11 +109,49 @@ fingerprint), `hostkey_mismatch` 409, `auth_failed` 502, `connect_failed` 502, `
 Output is capped at 4 MiB per command, log lines at 4,000 characters; a slow browser (over 1 MiB
 buffered) gets lines dropped rather than unbounded memory.
 
+## sudo passwords
+
+When "Use sudo" is ticked, each start/stop/restart (and each live-log stream) picks one of:
+
+1. **Ask each time (default).** The command first runs as `sudo -n` (never prompts). If sudo
+   says a password is required, the API answers `428 sudo_password_required` and the confirm
+   dialog shows a **sudo password** field; the user types it and presses the action button
+   again. A wrong password answers `422 sudo_password_incorrect`, the field is cleared and the
+   user can try again. For **Logs**, the log panel shows the same field ("Show logs").
+2. **Use the SSH credential's password** (connection option). The server reads the password of
+   the connection's own vault credential and gives it to sudo, so nobody is asked (the usual case:
+   the login password is also the sudo password). Only for password credentials: with a key
+   credential the option is disabled and the prompt is used. If sudo rejects the saved password,
+   the user gets the prompt (`428`, "sudo did not accept the SSH credential's password"). A typed
+   password always wins over the saved one. Locked vault → `423`.
+3. **Passwordless sudoers rule (optional).** A `NOPASSWD` rule (below) still works without any
+   prompt, because `sudo -n` succeeds and no password is ever sent.
+
+How a password is used: the command runs as `sudo -S -p '#pitika-sudo-prompt#' systemctl …`
+(no pty for actions) or with the pty that `journalctl -f` uses. The server writes the password
+to sudo's **stdin only after it sees that prompt marker**, so it is never sent to a command that
+did not ask (NOPASSWD rules, cached sudo timestamps), and by then sudo has switched terminal echo
+off. The marker and sudo's "Sorry, try again." are removed from output. A second prompt means the
+password was wrong: for actions stdin is already closed (sudo gives up), for logs the stream is
+closed, so there is **one attempt per request** and no retry loop that could lock the account.
+`LC_ALL=C` keeps sudo's messages in English for detection; requiretty systems get a clear error
+(`Defaults:<user> !requiretty`).
+
+What happens to the password: sent once in the JSON body of the action (or log-ticket) request,
+over the normal CSRF-protected session (HTTPS in production); validated as one line (no CR/LF/NUL,
+≤ 1024 chars); never put on the command line, in the environment, in the WebSocket URL, in audit
+rows (`detail` only gets the error code) or in logs (`sudoPassword` is a redacted log key). On the
+server it is wrapped at once into a buffer that is handed out once and zero-filled after use (the
+original JSON string cannot be wiped in JavaScript; no reference is kept). For logs it is held in
+the single-use ticket for at most 30 s. In the browser the field is uncontrolled: its value is read
+when the request starts and cleared at once; it is not part of React or TanStack Query state, and
+the field has `autocomplete="off"`.
+
 ## Device setup
 
-**sudo for systemd (optional).** If `nmsadmin` can't start/stop units without a password, either
-tick "Use sudo" and allow exactly these commands without a password (`sudo visudo -f
-/etc/sudoers.d/pitikaconsole`):
+**sudo for systemd.** Tick "Use sudo" on the SSH connection. Then either type the sudo password
+when asked, or tick "Use the SSH credential's password for sudo". Optionally, to never be asked,
+allow exactly these commands without a password (`sudo visudo -f /etc/sudoers.d/pitikaconsole`):
 
 ```
 nmsadmin ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/journalctl *
@@ -152,7 +192,12 @@ list-units/list-unit-files/show`, PowerShell `ConvertTo-Json` (array, single obj
 enums, BOM), Docker list/inspect (no env leak), frame demuxing across chunk boundaries, stderr
 classification (`parsers.test.ts`); shared schemas (`services.test.ts`); integration
 (`services.integration.test.ts`): systemd list/details/actions with audit rows, injection names
-rejected before any exec, `confirm` required, sudo password required, polkit refusal, viewer 200
+rejected before any exec, `confirm` required, sudo password required (428), typed sudo password
+over stdin (wrong → 422 with one attempt, right → done, never in commands/audit/logs/responses,
+line breaks refused, not sent when sudo does not ask, ignored without "Use sudo"), the SSH
+credential's password for sudo (accepted, rejected → prompt, typed wins, locked vault 423), key
+credential → `sudo -n` + prompt, journalctl with a typed password via the ticket body (missing /
+wrong / right, prompt marker and "Sorry" stripped), polkit refusal, viewer 200
 on list / 403 on actions and logs, locked vault 423, unknown host key 409, journalctl streaming
 over a ticket, ticket reuse 401, foreign Origin 403, the remote command stopped on close,
 per-user stream limit 429 and streams ended on sign-out, Windows list/start/details/event logs,
@@ -185,8 +230,10 @@ current IP), then open `http://localhost:5174` and unlock the vault.
    yet. Click the device → **Services (systemd)**: units appear with state and enabled. Search
    `ssh`, filter **Failed**, open **Details** of `cron.service`. **Restart** `cron.service`
    (confirm in the dialog). Without sudo this usually fails with an "Interactive authentication
-   required" / permission message: then tick **Use sudo** on the SSH connection and add the
-   sudoers line above; a missing sudoers rule shows "sudo needs a password". Click **Logs** on
+   required" / permission message: then tick **Use sudo** on the SSH connection. The dialog
+   then asks for the **sudo password** (nmsadmin's password): type it and press Restart again;
+   try a wrong one first to see "sudo did not accept that password". Or tick **Use the SSH
+   credential's password for sudo** on the connection and restart without being asked. Click **Logs** on
    `ssh.service`, open another SSH tab to the server, and watch the login lines arrive; try
    Pause/Follow and the filter. Don't stop `ssh.service` (that's your way in).
 2. **Docker on nmsserver:** `sudo usermod -aG docker nmsadmin`, log out and back in. Edit the

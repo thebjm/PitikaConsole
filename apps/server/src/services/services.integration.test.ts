@@ -2,6 +2,8 @@
 // whose exec handler answers like systemctl / journalctl / powershell, plus a fake Docker Engine
 // API reached through SSH socket forwarding.
 import type { AddressInfo } from "node:net";
+import { Writable } from "node:stream";
+import { loggerOptions } from "../logger.js";
 import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,7 +15,7 @@ import type {
 } from "@pitikaconsole/shared";
 import type { TestClient } from "../test/helpers.js";
 import { FakeClock, login, setupAdmin, testApp } from "../test/helpers.js";
-import { startTestSshServer } from "../test/ssh-server.js";
+import { generateKeyPair, startTestSshServer } from "../test/ssh-server.js";
 import type { TestSshServer } from "../test/ssh-server.js";
 import {
   dockerStreamlocal,
@@ -24,6 +26,7 @@ import {
 import type { FakeDocker, FakeSystemState } from "../test/fake-services.js";
 
 const PASSWORD = "device-pass-123";
+const DEPLOY_KEY = generateKeyPair();
 const cleanup: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
@@ -40,17 +43,23 @@ interface Harness {
   docker: FakeDocker;
 }
 
-async function harness(): Promise<Harness> {
+async function harness(overrides: Parameters<typeof testApp>[0] = {}): Promise<Harness> {
   const state = fakeSystemState();
   const docker = await startFakeDocker();
   cleanup.push(() => docker.close());
-  const device = await startTestSshServer([{ username: "alice", password: PASSWORD }], {
-    exec: fakeExec(state),
-    streamlocal: dockerStreamlocal(docker),
-  });
+  const device = await startTestSshServer(
+    [
+      { username: "alice", password: PASSWORD },
+      { username: "deploy", publicKey: DEPLOY_KEY.publicKey },
+    ],
+    {
+      exec: fakeExec(state),
+      streamlocal: dockerStreamlocal(docker),
+    },
+  );
   cleanup.push(() => device.close());
   const clock = new FakeClock();
-  const app = await testApp({ now: clock.now });
+  const app = await testApp({ now: clock.now, ...overrides });
   cleanup.push(() => app.close());
   await app.listen({ host: "127.0.0.1", port: 0 });
   const port = (app.server.address() as AddressInfo).port;
@@ -279,7 +288,7 @@ describe("services: systemd over SSH", () => {
       action: "restart",
       confirm: true,
     });
-    expect(failed.statusCode).toBe(502);
+    expect(failed.statusCode).toBe(428);
     expect(failed.json()).toMatchObject({ error: { code: "sudo_password_required" } });
     expect(h.device.execs.at(-1)?.command).toContain("sudo -n systemctl --no-ask-password restart");
     expect(auditRows(h, "service.restart")[0]).toMatchObject({
@@ -293,6 +302,171 @@ describe("services: systemd over SSH", () => {
       confirm: true,
     });
     expect(ok.statusCode, ok.body).toBe(200);
+  });
+
+  it("asks for the sudo password, uses it once over stdin, and never stores or logs it", async () => {
+    const logs: string[] = [];
+    const stream = new Writable({
+      write(chunk: Buffer, _encoding, callback) {
+        logs.push(chunk.toString("utf8"));
+        callback();
+      },
+    });
+    const h = await harness({ logger: { ...loggerOptions({ logLevel: "debug" }), stream } });
+    const { ssh } = await addDevice(h, { ssh: { sudo: true } });
+    h.state.sudoNeedsPassword = true;
+    const url = `/api/v1/services/${ssh}/items/cron.service/actions`;
+
+    // 1) No password yet: sudo -n, 428, the UI shows the field.
+    const first = await h.admin.post(url, { action: "start", confirm: true });
+    expect(first.statusCode).toBe(428);
+    expect(first.json()).toMatchObject({ error: { code: "sudo_password_required" } });
+    expect(h.state.sudoStdin).toEqual([]);
+
+    // 2) Wrong password: one attempt only, 422, sudo is not left waiting for a retry.
+    const wrong = await h.admin.post(url, {
+      action: "start",
+      confirm: true,
+      sudoPassword: "wrong-guess-789",
+    });
+    expect(wrong.statusCode, wrong.body).toBe(422);
+    expect(wrong.json()).toMatchObject({ error: { code: "sudo_password_incorrect" } });
+    expect(h.state.sudoStdin).toEqual(["wrong-guess-789"]);
+    expect(h.state.units["cron.service"]?.active).toBe("inactive");
+
+    // 3) Right password: piped to sudo -S, the command line never contains it.
+    const ok = await h.admin.post(url, {
+      action: "start",
+      confirm: true,
+      sudoPassword: h.state.sudoPassword,
+    });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(h.state.units["cron.service"]?.active).toBe("active");
+    expect(h.state.sudoStdin).toEqual(["wrong-guess-789", h.state.sudoPassword]);
+    const command = h.device.execs.find((e) => e.command.includes("sudo -S"))?.command ?? "";
+    expect(command).toContain("systemctl --no-ask-password start -- 'cron.service'");
+
+    // Line breaks are refused before anything runs (no smuggled input).
+    const smuggle = await h.admin.post(url, {
+      action: "start",
+      confirm: true,
+      sudoPassword: "a\nreboot",
+    });
+    expect(smuggle.statusCode).toBe(400);
+
+    const everything = [
+      JSON.stringify(h.device.execs),
+      JSON.stringify(auditRows(h)),
+      first.body,
+      wrong.body,
+      ok.body,
+      logs.join(""),
+    ].join("\n");
+    expect(logs.join("")).toContain("/actions");
+    for (const secret of [h.state.sudoPassword, "wrong-guess-789", PASSWORD]) {
+      expect(everything).not.toContain(secret);
+    }
+    expect(auditRows(h, "service.start").map((r) => r.detail)).toEqual([
+      expect.objectContaining({ kind: "systemd" }),
+      expect.objectContaining({ error: "sudo_password_incorrect" }),
+      expect.objectContaining({ error: "sudo_password_required" }),
+    ]);
+  });
+
+  it("does not send a typed password when sudo does not ask (NOPASSWD rules)", async () => {
+    const h = await harness();
+    const { ssh } = await addDevice(h, { ssh: { sudo: true } });
+    h.state.sudoNeedsPassword = false;
+    const ok = await h.admin.post(`/api/v1/services/${ssh}/items/cron.service/actions`, {
+      action: "start",
+      confirm: true,
+      sudoPassword: "not-needed-000",
+    });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(h.state.sudoStdin).toEqual([]);
+  });
+
+  it("ignores a typed password when the connection does not use sudo", async () => {
+    const h = await harness();
+    const { ssh } = await addDevice(h);
+    const ok = await h.admin.post(`/api/v1/services/${ssh}/items/cron.service/actions`, {
+      action: "start",
+      confirm: true,
+      sudoPassword: "ignored-111",
+    });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(h.device.execs.some((e) => e.command.includes("sudo"))).toBe(false);
+  });
+
+  it("can give sudo the SSH credential's password, and falls back to the prompt", async () => {
+    const h = await harness();
+    const { ssh } = await addDevice(h, { ssh: { sudo: true, sudoUseCredential: true } });
+    h.state.sudoNeedsPassword = true;
+    const url = `/api/v1/services/${ssh}/items/cron.service/actions`;
+
+    // The login password is also the sudo password (the usual case).
+    h.state.sudoPassword = PASSWORD;
+    const ok = await h.admin.post(url, { action: "start", confirm: true });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(h.state.sudoStdin).toEqual([PASSWORD]);
+    expect(ok.body).not.toContain(PASSWORD);
+
+    // sudo rejects it: ask the user instead (428, not "incorrect", since they typed nothing).
+    h.state.sudoPassword = "different-sudo-pw";
+    const rejected = await h.admin.post(url, { action: "stop", confirm: true });
+    expect(rejected.statusCode).toBe(428);
+    const rejectedError = rejected.json<{ error: { code: string; message: string } }>().error;
+    expect(rejectedError.code).toBe("sudo_password_required");
+    expect(rejectedError.message).toContain("SSH credential");
+    // A typed password wins over the credential.
+    const typed = await h.admin.post(url, {
+      action: "stop",
+      confirm: true,
+      sudoPassword: "different-sudo-pw",
+    });
+    expect(typed.statusCode, typed.body).toBe(200);
+    expect(h.state.sudoStdin.at(-1)).toBe("different-sudo-pw");
+    expect(JSON.stringify(auditRows(h))).not.toContain(PASSWORD);
+
+    // Locked vault: 423 as everywhere else.
+    h.app.ctx.vault.lock("manual");
+    const locked = await h.admin.post(url, { action: "start", confirm: true });
+    expect(locked.statusCode).toBe(423);
+  });
+
+  it("falls back to the prompt for key credentials", async () => {
+    const h = await harness();
+    const cred = await h.admin.post("/api/v1/credentials", {
+      label: "deploy key",
+      username: "deploy",
+      secretType: "key",
+      secret: DEPLOY_KEY.privateKey,
+    });
+    expect(cred.statusCode, cred.body).toBe(201);
+    const response = await h.admin.post("/api/v1/devices", {
+      name: "keyed",
+      host: "127.0.0.1",
+      osType: "linux",
+      connections: [
+        {
+          protocol: "ssh",
+          port: h.device.port,
+          credentialId: cred.json<{ id: string }>().id,
+          options: { sudo: true, sudoUseCredential: true },
+        },
+      ],
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    const device = response.json<{ id: string; connections: { id: string }[] }>();
+    h.app.ctx.hostKeys.trust("127.0.0.1", h.device.port, h.device.hostKey, device.id);
+    h.state.sudoNeedsPassword = true;
+    const failed = await h.admin.post(
+      `/api/v1/services/${device.connections[0]?.id ?? ""}/items/cron.service/actions`,
+      { action: "start", confirm: true },
+    );
+    expect(failed.statusCode, failed.body).toBe(428);
+    expect(h.device.execs.at(-1)?.command).toContain("sudo -n systemctl");
+    expect(h.state.sudoStdin).toEqual([]);
   });
 
   it("explains polkit refusals without sudo", async () => {
@@ -378,6 +552,55 @@ describe("services: systemd over SSH", () => {
       result: "success",
       target: "systemd:nginx.service",
     });
+  });
+
+  it("asks for the sudo password for journalctl and sends it in the ticket request, not the URL", async () => {
+    const h = await harness();
+    const { ssh } = await addDevice(h, { ssh: { sudo: true } });
+    h.state.sudoNeedsPassword = true;
+    const url = `/api/v1/services/${ssh}/items/nginx.service/logs`;
+    const open = async (body?: Record<string, unknown>) => {
+      const ticket = await h.admin.post(url, body);
+      expect(ticket.statusCode, ticket.body).toBe(201);
+      expect(ticket.body).not.toContain("pass");
+      const socket = await openLogs(h, ticket.json<{ token: string }>().token);
+      if (typeof socket === "number") throw new Error(`HTTP ${String(socket)}`);
+      return socket;
+    };
+
+    const missing = await open();
+    await missing.until(() => missing.messages.some((m) => m.type === "error"), "error");
+    expect(missing.messages.find((m) => m.type === "error")).toMatchObject({
+      code: "sudo_password_required",
+    });
+
+    const wrong = await open({ sudoPassword: "nope-nope-321" });
+    await wrong.until(() => wrong.messages.some((m) => m.type === "error"), "error");
+    expect(wrong.messages.find((m) => m.type === "error")).toMatchObject({
+      code: "sudo_password_incorrect",
+    });
+    await until(() => h.state.openLogChannels.size === 0, "no log command left running");
+
+    const good = await open({ sudoPassword: h.state.sudoPassword });
+    await good.until(() => good.lines.length >= 2, "two log lines");
+    expect(good.lines).toEqual([
+      "2026-11-28T10:00:00+0000 nginx[1]: started",
+      "2026-11-28T10:00:01+0000 nginx[1]: listening on :80",
+    ]);
+    expect(h.state.sudoStdin).toEqual(["nope-nope-321", h.state.sudoPassword]);
+    const exec = h.device.execs.filter((e) => e.command.includes("journalctl")).at(-1);
+    expect(exec?.pty).toBe(true);
+    expect(exec?.command).toContain("sudo -S -p");
+    const seen = JSON.stringify([missing.messages, wrong.messages, good.messages]);
+    expect(seen).not.toContain("pitika-sudo");
+    expect(seen).not.toContain("Sorry");
+    for (const secret of [h.state.sudoPassword, "nope-nope-321"]) {
+      expect(seen).not.toContain(secret);
+      expect(JSON.stringify(h.device.execs)).not.toContain(secret);
+      expect(JSON.stringify(auditRows(h))).not.toContain(secret);
+    }
+    good.socket.close();
+    await until(() => h.state.openLogChannels.size === 0, "remote log command to stop");
   });
 
   it("limits log streams per user and ends them on sign-out", async () => {

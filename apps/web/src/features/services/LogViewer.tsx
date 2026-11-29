@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { API_ROUTES, parseServiceLogMessage } from "@pitikaconsole/shared";
-import type { ServiceItem } from "@pitikaconsole/shared";
+import {
+  API_ROUTES,
+  SUDO_PASSWORD_ERROR_CODES,
+  parseServiceLogMessage,
+} from "@pitikaconsole/shared";
+import type { ServiceErrorCode, ServiceItem } from "@pitikaconsole/shared";
 import { Button } from "../../components/ui";
 import { apiClient } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
@@ -13,7 +17,7 @@ type LogState =
   | { phase: "connecting"; message?: string }
   | { phase: "streaming" }
   | { phase: "ended"; reason: string }
-  | { phase: "error"; message: string };
+  | { phase: "error"; message: string; code?: ServiceErrorCode };
 
 export interface LogViewerProps {
   connectionId: string;
@@ -45,6 +49,23 @@ export function LogViewer({ connectionId, item, onClose, createSocket }: LogView
   const pausedRef = useRef<string[]>([]);
   const [pausedCount, setPausedCount] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
+  /**
+   * A sudo password typed after "sudo needs a password": handed to the next ticket request (a
+   * POST body, never the WebSocket URL) and cleared as soon as that request starts.
+   */
+  const sudoPasswordRef = useRef<string | null>(null);
+  const sudoInput = useRef<HTMLInputElement>(null);
+  // Drop an unused password when the viewer goes away (not on re-runs: a new attempt needs it).
+  useEffect(
+    () => () => {
+      sudoPasswordRef.current = null;
+    },
+    [],
+  );
+  const needsSudo =
+    state.phase === "error" &&
+    state.code !== undefined &&
+    SUDO_PASSWORD_ERROR_CODES.includes(state.code);
 
   useEffect(() => {
     let cancelled = false;
@@ -66,7 +87,13 @@ export function LogViewer({ connectionId, item, onClose, createSocket }: LogView
       void (async () => {
         try {
           setState({ phase: "connecting" });
-          const ticket = await apiClient.createServiceLogTicket(connectionId, item.id);
+          const sudoPassword = sudoPasswordRef.current ?? undefined;
+          sudoPasswordRef.current = null;
+          const ticket = await apiClient.createServiceLogTicket(
+            connectionId,
+            item.id,
+            sudoPassword,
+          );
           if (cancelled) return;
           const url = new URL(apiClient.wsUrl(API_ROUTES.logsTunnel, platform.getPageOrigin()));
           url.searchParams.set("token", ticket.token);
@@ -88,7 +115,7 @@ export function LogViewer({ connectionId, item, onClose, createSocket }: LogView
                     },
               );
             } else if (message.type === "error")
-              setState({ phase: "error", message: message.message });
+              setState({ phase: "error", message: message.message, code: message.code });
             else
               setState((s) =>
                 s.phase === "error" ? s : { phase: "ended", reason: message.reason },
@@ -119,6 +146,15 @@ export function LogViewer({ connectionId, item, onClose, createSocket }: LogView
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [lines, following]);
+
+  const submitSudo = () => {
+    const field = sudoInput.current;
+    if (!field || field.value === "") return;
+    sudoPasswordRef.current = field.value;
+    field.value = "";
+    setState({ phase: "starting" });
+    setAttempt((a) => a + 1);
+  };
 
   const resume = () => {
     const held = pausedRef.current;
@@ -244,6 +280,27 @@ export function LogViewer({ connectionId, item, onClose, createSocket }: LogView
         <p role="alert" className="px-3 pb-2 text-xs text-rose-600 dark:text-rose-400">
           {state.message}
         </p>
+      ) : null}
+      {needsSudo ? (
+        <div className="flex flex-wrap items-center gap-2 px-3 pb-2 text-xs">
+          <input
+            ref={sudoInput}
+            type="password"
+            name="sudo-password"
+            autoComplete="off"
+            spellCheck={false}
+            aria-label="sudo password for logs"
+            placeholder="sudo password"
+            className="w-56 rounded border border-slate-300 bg-white px-2 py-0.5 dark:border-slate-700 dark:bg-slate-950"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") submitSudo();
+            }}
+          />
+          <Button className="!px-2 !py-0.5 text-xs" variant="primary" onClick={submitSudo}>
+            Show logs
+          </Button>
+          <span className="text-slate-500">Used once for journalctl, not saved.</span>
+        </div>
       ) : null}
       <div
         ref={scrollRef}

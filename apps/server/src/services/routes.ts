@@ -1,6 +1,11 @@
 import type { FastifyPluginCallback } from "fastify";
 import { z } from "zod";
-import { API_ROUTES, IdSchema, ServiceActionRequestSchema } from "@pitikaconsole/shared";
+import {
+  API_ROUTES,
+  IdSchema,
+  ServiceActionRequestSchema,
+  ServiceLogTicketRequestSchema,
+} from "@pitikaconsole/shared";
 import type {
   ServiceActionResponse,
   ServiceDetails,
@@ -61,8 +66,9 @@ export const serviceRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, {
     operator,
     async (request): Promise<ServiceActionResponse> => {
       const { connectionId, name } = parse(ItemParamsSchema, request.params);
-      const { action } = parse(ServiceActionRequestSchema, request.body);
-      return services.action(actorOf(request), connectionId, name, action);
+      // sudoPassword (optional) goes straight to the manager: it is never logged or audited.
+      const { action, sudoPassword } = parse(ServiceActionRequestSchema, request.body);
+      return services.action(actorOf(request), connectionId, name, action, sudoPassword);
     },
   );
 
@@ -71,7 +77,8 @@ export const serviceRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, {
     operator,
     (request, reply): ServiceLogTicketResponse => {
       const { connectionId, name } = parse(ItemParamsSchema, request.params);
-      const ticket = services.createLogTicket(actorOf(request), connectionId, name);
+      const { sudoPassword } = parse(ServiceLogTicketRequestSchema, request.body ?? {});
+      const ticket = services.createLogTicket(actorOf(request), connectionId, name, sudoPassword);
       void reply.code(201);
       return { token: ticket.token, expiresAt: nowIso(ticket.expiresAt) };
     },

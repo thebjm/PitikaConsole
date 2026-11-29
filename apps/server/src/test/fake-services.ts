@@ -28,8 +28,15 @@ export const SYSTEMD_FILES_OUTPUT = [
 
 export interface FakeSystemState {
   units: Record<string, { active: string; sub: string; description: string }>;
-  /** When true, `sudo -n …` fails as if a password were needed. */
+  /**
+   * When true, sudo needs a password: `sudo -n …` fails, and `sudo -S -p <prompt> …` prints the
+   * prompt and reads a line from stdin, accepting `sudoPassword` (a wrong one gets one retry
+   * prompt, like real sudo; stdin closed then fails with "incorrect password attempt").
+   */
   sudoNeedsPassword: boolean;
+  sudoPassword: string;
+  /** Every line sudo -S read from stdin, in order (tests check what the server sent). */
+  sudoStdin: string[];
   /** When false, systemctl start/stop/restart without sudo is refused like polkit does. */
   allowWithoutSudo: boolean;
   windows: { Name: string; DisplayName: string; Status: string; StartType: string }[];
@@ -52,6 +59,8 @@ export function fakeSystemState(): FakeSystemState {
       },
     },
     sudoNeedsPassword: false,
+    sudoPassword: "sudo-pass-456",
+    sudoStdin: [],
     allowWithoutSudo: true,
     windows: [
       { Name: "Spooler", DisplayName: "Print Spooler", Status: "Running", StartType: "Automatic" },
@@ -92,10 +101,95 @@ export function decodePowershell(command: string): string | null {
   return match?.[1] ? Buffer.from(match[1], "base64").toString("utf16le") : null;
 }
 
+/** Read one line from the channel's stdin; null when it ends first. */
+function readLine(channel: ServerChannel, done: (line: string | null) => void): void {
+  let buffer = "";
+  let settled = false;
+  const finishWith = (line: string | null) => {
+    if (settled) return;
+    settled = true;
+    channel.removeListener("data", onData);
+    channel.removeListener("end", onEnd);
+    done(line);
+  };
+  const onData = (data: Buffer) => {
+    buffer += data.toString("utf8");
+    const index = buffer.indexOf("\n");
+    if (index !== -1) finishWith(buffer.slice(0, index));
+  };
+  const onEnd = () => {
+    finishWith(null);
+  };
+  channel.on("data", onData);
+  channel.on("end", onEnd);
+}
+
+/**
+ * `sudo -S -p '<prompt>'`: prompt (stderr, or the pty when there is one), read the password from
+ * stdin, one retry, then give up. Calls `run` once sudo lets the command through.
+ */
+function fakeSudoStdin(
+  state: FakeSystemState,
+  command: string,
+  channel: ServerChannel,
+  pty: boolean,
+  run: () => void,
+): void {
+  if (!state.sudoNeedsPassword) {
+    run();
+    return;
+  }
+  const prompt = /sudo -S -p '([^']*)'/.exec(command)?.[1] ?? "Password:";
+  const say = (text: string) => {
+    if (pty) channel.write(text);
+    else channel.stderr.write(text);
+  };
+  const attempt = (tries: number) => {
+    say(prompt);
+    readLine(channel, (line) => {
+      // The client closed the channel while sudo waited (it gave up after a rejected try).
+      if (line === null && (channel.writableEnded || channel.destroyed)) return;
+      if (line !== null) state.sudoStdin.push(line);
+      say("\n");
+      if (line === state.sudoPassword) {
+        run();
+        return;
+      }
+      if (line !== null && tries < 2) {
+        say("Sorry, try again.\n");
+        attempt(tries + 1);
+        return;
+      }
+      const count = line === null ? tries - 1 : tries;
+      finish(
+        channel,
+        1,
+        "",
+        count > 0
+          ? `sudo: ${String(count)} incorrect password attempt${count > 1 ? "s" : ""}\n`
+          : "sudo: no password was provided\n",
+      );
+    });
+  };
+  attempt(1);
+}
+
 export function fakeExec(state: FakeSystemState) {
-  return (command: string, channel: ServerChannel): void => {
-    const usesSudo = command.includes("sudo -n ");
-    if (usesSudo && state.sudoNeedsPassword) {
+  return (command: string, channel: ServerChannel, info?: { pty: boolean }): void => {
+    if (command.includes("sudo -S ")) {
+      fakeSudoStdin(state, command, channel, info?.pty ?? false, () => {
+        fakeCommand(state, command, channel);
+      });
+      return;
+    }
+    fakeCommand(state, command, channel);
+  };
+}
+
+function fakeCommand(state: FakeSystemState, command: string, channel: ServerChannel): void {
+  {
+    const usesSudo = command.includes("sudo -n ") || command.includes("sudo -S ");
+    if (command.includes("sudo -n ") && state.sudoNeedsPassword) {
       finish(channel, 1, "", "sudo: a password is required\n");
       return;
     }
@@ -201,7 +295,7 @@ export function fakeExec(state: FakeSystemState) {
       }
     }
     finish(channel, 127, "", "sh: 1: unknown: not found\n");
-  };
+  }
 }
 
 // ───────────────────────────── Docker ─────────────────────────────

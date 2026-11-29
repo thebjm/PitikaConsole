@@ -2,6 +2,7 @@
 // (systemd / PowerShell) or Docker Engine API calls, audits actions, and streams live logs over
 // single-use WebSocket tickets. Secrets are decrypted here and never leave the server.
 import type { Duplex } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import type { ClientChannel } from "ssh2";
 import type { WebSocket } from "ws";
 import {
@@ -48,6 +49,8 @@ import {
   windowsListScript,
   windowsLogsScript,
 } from "./commands.js";
+import { OneTimeSudoPassword, SUDO_REJECTED_RE, SudoPromptWatcher } from "./sudo.js";
+import type { SudoMode } from "./sudo.js";
 import {
   DockerFrameDecoder,
   ParseError,
@@ -86,7 +89,10 @@ const STATUS_FOR: Record<ServiceErrorCode, number> = {
   timeout: 504,
   vault_locked: 423,
   config_invalid: 400,
-  sudo_password_required: 502,
+  // 4xx (not 401/403, which mean "signed out" / "not allowed" to the web app): the UI asks for
+  // the sudo password and lets the user try again.
+  sudo_password_required: 428,
+  sudo_password_incorrect: 422,
   permission_denied: 502,
   not_found: 404,
   docker_unavailable: 502,
@@ -130,6 +136,8 @@ type Source =
       connection: Connection;
       sshConnection: Connection;
       sudo: boolean;
+      /** Give sudo the SSH credential's password (password credentials only). */
+      sudoUseCredential: boolean;
     }
   | {
       kind: "docker";
@@ -152,6 +160,27 @@ interface LogRequest {
   actor: SessionActor;
   connectionId: string;
   name: string;
+  /** Typed sudo password for journalctl: held only until the ticket is used (≤30 s). */
+  sudoPassword: OneTimeSudoPassword | null;
+}
+
+/** The sudo plan for one command: the mode, and the password to answer the prompt with. */
+interface SudoPlan {
+  mode: SudoMode;
+  password: OneTimeSudoPassword | null;
+}
+
+export const SUDO_REQUIRED_MESSAGE =
+  'sudo needs a password on this device. Type it to continue (used once, never saved), or tick "Use the SSH credential\'s password for sudo" on the SSH connection.';
+export const SUDO_INCORRECT_MESSAGE = "sudo did not accept that password. Try again.";
+export const SUDO_CREDENTIAL_REJECTED_MESSAGE =
+  "sudo did not accept the SSH credential's password. Type the sudo password to continue.";
+
+/** Map a rejected sudo password onto the right error for where it came from. */
+function sudoRejected(plan: SudoPlan): ServiceError {
+  return plan.password?.source === "credential"
+    ? new ServiceError("sudo_password_required", SUDO_CREDENTIAL_REJECTED_MESSAGE)
+    : new ServiceError("sudo_password_incorrect", SUDO_INCORRECT_MESSAGE);
 }
 
 interface LogStream {
@@ -177,11 +206,14 @@ export function classifyRemoteFailure(
   result: Pick<ExecResult, "code" | "stderr" | "stdout">,
 ): ServiceError {
   const text = `${result.stderr}\n${result.stdout}`;
-  if (/sudo: (a password is required|a terminal is required|no tty present)/i.test(text)) {
+  if (/you must have a tty to run sudo/i.test(text)) {
     return new ServiceError(
-      "sudo_password_required",
-      'sudo asked for a password. Allow these commands without a password in sudoers (see docs/PHASE_5.md), or turn off "Use sudo" on the SSH connection.',
+      "permission_denied",
+      "sudoers requires a terminal (requiretty) for this login. Remove requiretty for it (Defaults:<user> !requiretty) to use sudo from the Services panel.",
     );
+  }
+  if (/sudo: (a password is required|a terminal is required|no tty present)/i.test(text)) {
+    return new ServiceError("sudo_password_required", SUDO_REQUIRED_MESSAGE);
   }
   if (/is not in the sudoers file|is not allowed to (run|execute)|may not run sudo/i.test(text)) {
     return new ServiceError("permission_denied", "This login may not run that command with sudo.");
@@ -310,6 +342,8 @@ export class ServiceManager {
         connection,
         sshConnection: connection,
         sudo: kind === "systemd" && options.success && options.data.sudo === true,
+        sudoUseCredential:
+          kind === "systemd" && options.success && options.data.sudoUseCredential === true,
       };
     }
     if (connection.protocol === "docker") {
@@ -469,11 +503,16 @@ export class ServiceManager {
     }
   }
 
-  private async exec(connection: SshConnection, command: string): Promise<ExecResult> {
+  private async exec(
+    connection: SshConnection,
+    command: string,
+    sudoPassword: OneTimeSudoPassword | null = null,
+  ): Promise<ExecResult> {
     try {
       return await execCollect(connection.client, command, {
         timeoutMs: this.options.commandTimeoutMs,
         maxBytes: MAX_OUTPUT_BYTES,
+        sudoPassword,
       });
     } catch (error) {
       if (error instanceof ExecTimeoutError)
@@ -483,6 +522,54 @@ export class ServiceManager {
         `Could not run the command: ${(error as Error).message}`,
       );
     }
+  }
+
+  // ───────────── sudo ─────────────
+
+  /**
+   * How one systemd command uses sudo: a typed password wins; otherwise the SSH credential's
+   * password when the connection allows it; otherwise `sudo -n` (passwordless sudoers rules).
+   */
+  private sudoPlan(source: Source, typed: OneTimeSudoPassword | null): SudoPlan {
+    if (source.kind !== "systemd" || !source.sudo) {
+      typed?.wipe();
+      return { mode: "off", password: null };
+    }
+    if (typed !== null) return { mode: "stdin", password: typed };
+    if (source.sudoUseCredential) {
+      const password = this.credentialSudoPassword(source.sshConnection);
+      if (password !== null) return { mode: "stdin", password };
+    }
+    return { mode: "nopass", password: null };
+  }
+
+  /** The SSH credential's password for sudo; null for key credentials (the UI then prompts). */
+  private credentialSudoPassword(connection: Connection): OneTimeSudoPassword | null {
+    if (connection.credentialId === null) return null;
+    let secretType: string;
+    try {
+      secretType = this.options.inventory.getCredential(connection.credentialId).secretType;
+    } catch {
+      return null;
+    }
+    if (secretType !== "password") return null;
+    if (this.options.isVaultLocked())
+      throw new ServiceError("vault_locked", "The vault is locked. An admin must unlock it first.");
+    let secret: string;
+    try {
+      secret = this.options.readSecret(connection.credentialId).secret;
+    } catch (error) {
+      if (error instanceof VaultLockedError) {
+        throw new ServiceError(
+          "vault_locked",
+          "The vault is locked. An admin must unlock it first.",
+        );
+      }
+      throw error;
+    }
+    // A multi-line secret cannot be typed into a prompt; fall back to asking.
+    if (secret === "" || /[\r\n\0]/.test(secret)) return null;
+    return new OneTimeSudoPassword(secret, "credential");
   }
 
   // ───────────── Docker plumbing ─────────────
@@ -697,8 +784,18 @@ export class ServiceManager {
     connectionId: string,
     name: string,
     action: ServiceAction,
+    sudoPassword?: string,
   ): Promise<ServiceActionResponse> {
-    const source = this.resolve(connectionId);
+    // Wrapped at once so the plain string is not passed further; wiped in every outcome.
+    let typed: OneTimeSudoPassword | null =
+      sudoPassword === undefined ? null : new OneTimeSudoPassword(sudoPassword, "typed");
+    let source: Source;
+    try {
+      source = this.resolve(connectionId);
+    } catch (error) {
+      typed?.wipe();
+      throw error;
+    }
     const audit = (result: "success" | "failure", detail: Record<string, unknown> = {}) => {
       this.options.audit({
         action: `service.${action}`,
@@ -713,6 +810,7 @@ export class ServiceManager {
       });
     };
     if (!isValidServiceName(source.kind, name)) {
+      typed?.wipe();
       audit("failure", { error: "invalid_name" });
       throw new ServiceError(
         "config_invalid",
@@ -737,13 +835,28 @@ export class ServiceManager {
           return data === null ? null : parseDockerInspect(data).item;
         });
       } else {
+        const plan = this.sudoPlan(source, typed);
+        typed = null;
         item = await this.withSsh(source, async (connection) => {
           const command =
             source.kind === "systemd"
-              ? systemdActionCommand(name, action, source.sudo)
+              ? systemdActionCommand(name, action, plan.mode)
               : powershellCommand(windowsActionScript(name, action));
-          const result = await this.exec(connection, command);
-          if (result.code !== 0) throw classifyRemoteFailure(result);
+          let result: ExecResult;
+          try {
+            result = await this.exec(connection, command, plan.password);
+          } finally {
+            plan.password?.wipe();
+          }
+          if (result.code !== 0) {
+            if (
+              plan.password !== null &&
+              (result.sudoPrompts > 1 || SUDO_REJECTED_RE.test(result.stderr))
+            ) {
+              throw sudoRejected(plan);
+            }
+            throw classifyRemoteFailure(result);
+          }
           try {
             const after = await this.exec(
               connection,
@@ -759,9 +872,11 @@ export class ServiceManager {
           }
         });
       }
+      typed?.wipe();
       audit("success", item === null ? {} : { state: item.state });
       return { ok: true, action, item: item?.id ? item : null };
     } catch (error) {
+      typed?.wipe();
       const code =
         error instanceof ServiceError
           ? error.serviceCode
@@ -780,9 +895,12 @@ export class ServiceManager {
     actor: SessionActor,
     connectionId: string,
     name: string,
+    sudoPassword?: string,
   ): { token: string; expiresAt: number } {
     const source = this.resolve(connectionId);
     this.assertName(source.kind, name);
+    // Only journalctl through sudo can use it; anything else drops it right here.
+    const usesSudo = source.kind === "systemd" && source.sudo;
     if (
       this.options.isVaultLocked() &&
       (source.kind !== "docker" || source.mode === "ssh" || source.connection.credentialId !== null)
@@ -809,7 +927,15 @@ export class ServiceManager {
       detail: { kind: source.kind, connectionId },
       clientIp: actor.clientIp,
     });
-    return this.tokens.issue({ actor, connectionId, name });
+    return this.tokens.issue({
+      actor,
+      connectionId,
+      name,
+      sudoPassword:
+        usesSudo && sudoPassword !== undefined
+          ? new OneTimeSudoPassword(sudoPassword, "typed")
+          : null,
+    });
   }
 
   consumeToken(token: string): LogRequest | null {
@@ -938,6 +1064,11 @@ export class ServiceManager {
   }
 
   private async runLogs(request: LogRequest, stream: LogStream): Promise<void> {
+    const typed = request.sudoPassword;
+    request.sudoPassword = null;
+    stream.cleanup.push(() => {
+      typed?.wipe();
+    });
     const source = this.resolve(request.connectionId);
     this.assertName(source.kind, request.name);
     const lines = this.options.logTailLines;
@@ -952,6 +1083,10 @@ export class ServiceManager {
       return;
     }
 
+    const plan = this.sudoPlan(source, typed);
+    stream.cleanup.push(() => {
+      plan.password?.wipe();
+    });
     const connection = await this.connectSsh(source);
     if (stream.closed) {
       connection.close();
@@ -977,18 +1112,50 @@ export class ServiceManager {
       open.close();
     });
     let sudoProblem = false;
+    let sudoFailed = false;
+    /** Right after the prompt is answered, sudo prints a bare newline: skip that one line. */
+    let answered = false;
     const sink = this.lineSink(stream, (line) => {
       if (line.trim() === WINDOWS_HEARTBEAT) return false;
       if (/^sudo: (a password is required|a terminal is required)/.test(line)) sudoProblem = true;
+      if (answered) {
+        answered = false;
+        if (line.trim() === "") return false;
+      }
+      if (plan.mode === "stdin" && /^Sorry, try again\.?$/.test(line.trim())) return false;
       return true;
     });
+    let channelRef: ClientChannel | null = null;
+    // journalctl runs in a pty, so sudo's prompt arrives in the output. It is answered once,
+    // after sudo has switched echo off; a second prompt means the password was not accepted.
+    const prompts = new SudoPromptWatcher((count) => {
+      const live = channelRef;
+      if (count === 1 && live !== null) {
+        const line = plan.password?.take() ?? null;
+        if (line !== null) {
+          answered = true;
+          live.write(line, () => {
+            line.fill(0);
+          });
+          return;
+        }
+      }
+      sudoFailed = true;
+      const failure =
+        plan.password === null
+          ? new ServiceError("sudo_password_required", SUDO_REQUIRED_MESSAGE)
+          : sudoRejected(plan);
+      this.send(stream, { type: "error", code: failure.serviceCode, message: failure.message });
+      this.endStream(stream, "sudo did not accept the password");
+    });
+    const decoder = new StringDecoder("utf8");
     let started: ClientChannel;
     try {
       started =
         source.kind === "systemd"
           ? await execStream(
               connection.client,
-              systemdLogsCommand(request.name, source.sudo, lines),
+              systemdLogsCommand(request.name, plan.mode, lines),
               true,
             )
           : await execStream(
@@ -1009,27 +1176,46 @@ export class ServiceManager {
       return;
     }
     channel = started;
+    channelRef = started;
     this.send(stream, { type: "status", state: "streaming" });
     let stderr = "";
     started.on("data", (data: Buffer) => {
-      sink.write(data.toString("utf8"));
+      const text = prompts.feed(decoder.write(data));
+      if (!sudoFailed) sink.write(text);
     });
     started.stderr.on("data", (data: Buffer) => {
       if (stderr.length < 4000) stderr += data.toString("utf8");
     });
-    started.on("exit", (code: number | null) => {
+    // A command that fails at once (e.g. `sudo -n` wanting a password) can exit before these
+    // listeners exist, so the "exit" event may be missed: report from "close" as well, once.
+    let exitCode: number | null = null;
+    let reported = false;
+    const report = () => {
+      if (reported || sudoFailed) return;
+      reported = true;
+      sink.write(prompts.flush());
       sink.end();
-      if (sudoProblem || (code !== 0 && code !== null && stderr !== "")) {
-        const failure = classifyRemoteFailure({
-          code,
-          stderr: sudoProblem ? "sudo: a password is required" : stderr,
-          stdout: "",
-        });
+      if (sudoProblem || /^sudo: (a password is required|a terminal is required)/m.test(stderr)) {
+        const failure = new ServiceError("sudo_password_required", SUDO_REQUIRED_MESSAGE);
+        this.send(stream, { type: "error", code: failure.serviceCode, message: failure.message });
+        return;
+      }
+      if (plan.password !== null && SUDO_REJECTED_RE.test(stderr)) {
+        const failure = sudoRejected(plan);
+        this.send(stream, { type: "error", code: failure.serviceCode, message: failure.message });
+        return;
+      }
+      if (exitCode !== 0 && exitCode !== null && stderr !== "") {
+        const failure = classifyRemoteFailure({ code: exitCode, stderr, stdout: "" });
         this.send(stream, { type: "error", code: failure.serviceCode, message: failure.message });
       }
+    };
+    started.on("exit", (code: number | null) => {
+      exitCode = code;
+      report();
     });
     started.on("close", () => {
-      sink.end();
+      report();
       this.endStream(stream, "the log command ended");
     });
   }

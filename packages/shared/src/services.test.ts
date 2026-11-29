@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  SUDO_PASSWORD_ERROR_CODES,
   ServiceActionRequestSchema,
+  ServiceLogTicketRequestSchema,
   isValidServiceName,
   parseServiceLogMessage,
   serviceSources,
@@ -56,6 +58,27 @@ describe("service sources", () => {
       serviceSources({ osType: "linux", connections: [conn("ssh", { credentialId: null })] })[0]
         ?.disabledReason,
     ).toContain("No credential");
+  });
+
+  it("accepts a one-line sudo password with actions and log tickets, nothing else", () => {
+    const ok = { action: "start", confirm: true, sudoPassword: "pa ss'w\"ord$" };
+    expect(ServiceActionRequestSchema.safeParse(ok).success).toBe(true);
+    for (const bad of ["", "two\nlines", "cr\r", "nul\0", "x".repeat(1025)]) {
+      expect(
+        ServiceActionRequestSchema.safeParse({ action: "start", confirm: true, sudoPassword: bad })
+          .success,
+        JSON.stringify(bad),
+      ).toBe(false);
+    }
+    expect(ServiceLogTicketRequestSchema.safeParse({}).success).toBe(true);
+    expect(ServiceLogTicketRequestSchema.safeParse({ sudoPassword: "x" }).success).toBe(true);
+    expect(
+      ConnectionOptionsSchemas.ssh.safeParse({ sudo: true, sudoUseCredential: true }).success,
+    ).toBe(true);
+    expect(SUDO_PASSWORD_ERROR_CODES).toEqual([
+      "sudo_password_required",
+      "sudo_password_incorrect",
+    ]);
   });
 
   it("validates the new connection options", () => {

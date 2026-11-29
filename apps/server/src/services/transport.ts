@@ -4,7 +4,10 @@ import { request as httpRequest } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Duplex } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import type { Client, ClientChannel } from "ssh2";
+import { SudoPromptWatcher } from "./sudo.js";
+import type { OneTimeSudoPassword } from "./sudo.js";
 
 export interface ExecResult {
   code: number | null;
@@ -12,17 +15,23 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   truncated: boolean;
+  /** How many times sudo prompted (0 = it did not ask; 2+ = the password was rejected). */
+  sudoPrompts: number;
 }
 
 export class ExecTimeoutError extends Error {
   override readonly name = "ExecTimeoutError";
 }
 
-/** Run `command` (no pty) and collect its output, killing the channel on timeout. */
+/**
+ * Run `command` (no pty) and collect its output, killing the channel on timeout. With
+ * `sudoPassword`, sudo's marker prompt (see sudo.ts) is answered once from stdin and stdin is
+ * then closed, so a wrong password ends the command instead of waiting for another try.
+ */
 export function execCollect(
   client: Client,
   command: string,
-  options: { timeoutMs: number; maxBytes: number },
+  options: { timeoutMs: number; maxBytes: number; sudoPassword?: OneTimeSudoPassword | null },
 ): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
     client.exec(command, (error, stream) => {
@@ -54,8 +63,33 @@ export function execCollect(
         stream.close();
         reject(new ExecTimeoutError("The command did not finish in time."));
       }, options.timeoutMs);
-      stream.on("data", take(out));
-      stream.stderr.on("data", take(err));
+      // sudo -S prompts on stderr; watch both streams (each holds its own partial marker).
+      let prompts = 0;
+      const onPrompt = () => {
+        prompts += 1;
+        if (prompts > 1) return; // rejected: stdin is already closed, sudo gives up by itself
+        const line = options.sudoPassword?.take() ?? null;
+        if (line === null) {
+          stream.end();
+          return;
+        }
+        stream.write(line, () => {
+          line.fill(0);
+        });
+        stream.end();
+      };
+      const outWatcher = new SudoPromptWatcher(onPrompt);
+      const errWatcher = new SudoPromptWatcher(onPrompt);
+      const outText = new StringDecoder("utf8");
+      const errText = new StringDecoder("utf8");
+      const takeOut = take(out);
+      const takeErr = take(err);
+      stream.on("data", (data: Buffer) => {
+        takeOut(Buffer.from(outWatcher.feed(outText.write(data)), "utf8"));
+      });
+      stream.stderr.on("data", (data: Buffer) => {
+        takeErr(Buffer.from(errWatcher.feed(errText.write(data)), "utf8"));
+      });
       stream.on("exit", (exitCode: number | null, exitSignal?: string) => {
         code = exitCode;
         signal = exitSignal ?? null;
@@ -67,9 +101,10 @@ export function execCollect(
         resolve({
           code,
           signal,
-          stdout: Buffer.concat(out).toString("utf8"),
-          stderr: Buffer.concat(err).toString("utf8"),
+          stdout: Buffer.concat(out).toString("utf8") + outWatcher.flush(),
+          stderr: Buffer.concat(err).toString("utf8") + errWatcher.flush(),
           truncated,
+          sudoPrompts: prompts,
         });
       });
       stream.on("error", (streamError: Error) => {

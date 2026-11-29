@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { SUDO_PASSWORD_ERROR_CODES } from "@pitikaconsole/shared";
 import type { ServiceAction, ServiceItem, ServiceKind, ServiceStatus } from "@pitikaconsole/shared";
 import { Button, Dialog, ErrorText } from "../../components/ui";
 import { apiClient } from "../../lib/api";
@@ -47,6 +48,11 @@ function hintFor(error: unknown): string | null {
   return null;
 }
 
+/** True when sudo wants a password (none given yet, or the last one was not accepted). */
+function isSudoPasswordError(error: unknown): boolean {
+  return SUDO_PASSWORD_ERROR_CODES.some((code) => isApiError(error, undefined, code));
+}
+
 /** Which actions make sense for a row (stopping a stopped service is just noise). */
 function actionsFor(item: ServiceItem): ServiceAction[] {
   if (item.status === "running") return ["restart", "stop"];
@@ -65,6 +71,13 @@ export function ServicesPanel({ params }: IDockviewPanelProps<ServicesPanelParam
   const [detailsFor, setDetailsFor] = useState<ServiceItem | null>(null);
   const [logsFor, setLogsFor] = useState<ServiceItem | null>(null);
   const listKey = ["services", connectionId] as const;
+  /**
+   * The sudo password field is uncontrolled: its value is read once when the action is sent and
+   * cleared at once, so it is never kept in React or TanStack Query state (mutation variables
+   * only hold the service and the action).
+   */
+  const sudoInput = useRef<HTMLInputElement>(null);
+  const [askSudo, setAskSudo] = useState(false);
 
   const list = useQuery({
     queryKey: listKey,
@@ -81,10 +94,21 @@ export function ServicesPanel({ params }: IDockviewPanelProps<ServicesPanelParam
   });
 
   const act = useMutation({
-    mutationFn: ({ item, action }: { item: ServiceItem; action: ServiceAction }) =>
-      apiClient.serviceAction(connectionId, item.id, action),
+    mutationFn: ({ item, action }: { item: ServiceItem; action: ServiceAction }) => {
+      const field = sudoInput.current;
+      const sudoPassword = field && field.value !== "" ? field.value : undefined;
+      if (field) field.value = "";
+      return apiClient.serviceAction(connectionId, item.id, action, sudoPassword);
+    },
+    onError: (error) => {
+      if (isSudoPasswordError(error)) {
+        setAskSudo(true);
+        setTimeout(() => sudoInput.current?.focus(), 0);
+      }
+    },
     onSuccess: (result, { item, action }) => {
       setPending(null);
+      setAskSudo(false);
       setNotice(
         `${ACTION_LABEL[action]} ${item.name}: done${result.item ? ` (now ${result.item.state})` : ""}.`,
       );
@@ -239,6 +263,7 @@ export function ServicesPanel({ params }: IDockviewPanelProps<ServicesPanelParam
                             type="button"
                             onClick={() => {
                               act.reset();
+                              setAskSudo(false);
                               setPending({ item, action });
                             }}
                             className={`ml-1 rounded px-2 py-0.5 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 ${
@@ -361,6 +386,27 @@ export function ServicesPanel({ params }: IDockviewPanelProps<ServicesPanelParam
                   {errorMessage(act.error)}
                 </p>
               </div>
+            ) : null}
+            {askSudo ? (
+              <label className="block text-sm">
+                <span className="font-medium">sudo password</span>
+                <input
+                  ref={sudoInput}
+                  type="password"
+                  name="sudo-password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="sudo password"
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
+                  disabled={act.isPending}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !act.isPending) act.mutate(pending);
+                  }}
+                />
+                <span className="mt-1 block text-xs text-slate-500">
+                  Sent once with this action and passed straight to sudo. Not saved or logged.
+                </span>
+              </label>
             ) : null}
             <div className="flex justify-end gap-2">
               <Button

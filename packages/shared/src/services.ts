@@ -155,10 +155,24 @@ export const ServiceDetailsSchema = z.object({
 });
 export type ServiceDetails = z.infer<typeof ServiceDetailsSchema>;
 
+/**
+ * A sudo password typed in the confirm dialog. Sent once with the request (JSON body over the
+ * normal CSRF-protected session, HTTPS in production), piped to `sudo -S` for that one command
+ * and dropped: never stored, logged or audited. One line only, so it cannot smuggle input.
+ */
+export const SudoPasswordSchema = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine((value) => !/[\r\n\0]/.test(value), {
+    error: "The sudo password cannot contain line breaks",
+  });
+
 /** Every action must say confirm: true; the UI asks in its own dialog first. */
 export const ServiceActionRequestSchema = z.object({
   action: ServiceActionSchema,
   confirm: z.literal(true, { error: "Service actions need confirm: true" }),
+  sudoPassword: SudoPasswordSchema.optional(),
 });
 export type ServiceActionRequest = z.infer<typeof ServiceActionRequestSchema>;
 
@@ -169,6 +183,12 @@ export const ServiceActionResponseSchema = z.object({
   item: ServiceItemSchema.nullable(),
 });
 export type ServiceActionResponse = z.infer<typeof ServiceActionResponseSchema>;
+
+/** Body of `POST …/logs` (optional): the sudo password for journalctl, never in the WS URL. */
+export const ServiceLogTicketRequestSchema = z.object({
+  sudoPassword: SudoPasswordSchema.optional(),
+});
+export type ServiceLogTicketRequest = z.infer<typeof ServiceLogTicketRequestSchema>;
 
 export const ServiceLogTicketResponseSchema = z.object({
   /** Single-use, short-lived token for `WS /tunnels/logs?token=`. */
@@ -186,6 +206,7 @@ export const ServiceErrorCodeSchema = z.enum([
   "vault_locked",
   "config_invalid",
   "sudo_password_required",
+  "sudo_password_incorrect",
   "permission_denied",
   "not_found",
   "docker_unavailable",
@@ -195,6 +216,12 @@ export const ServiceErrorCodeSchema = z.enum([
   "internal_error",
 ]);
 export type ServiceErrorCode = z.infer<typeof ServiceErrorCodeSchema>;
+
+/** Error codes after which the UI asks for the sudo password and lets the user try again. */
+export const SUDO_PASSWORD_ERROR_CODES: readonly ServiceErrorCode[] = [
+  "sudo_password_required",
+  "sudo_password_incorrect",
+];
 
 /** Upper bounds the server applies to one log line and to lines per second. */
 export const SERVICE_LOG_MAX_LINE_CHARS = 4000;

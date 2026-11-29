@@ -436,6 +436,9 @@ export function DeviceForm({
               <ProtocolOptionsFields
                 protocol={draft.protocol}
                 optionsJson={draft.optionsJson}
+                credentialType={
+                  credentials.find((c) => c.id === draft.credentialId)?.secretType ?? null
+                }
                 onChange={(optionsJson) => {
                   patchConnection(draft.key, { optionsJson });
                 }}

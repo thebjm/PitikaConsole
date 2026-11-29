@@ -17,6 +17,7 @@ export const REDACT_PATHS = [
     "secret",
     "token",
     "masterPassword",
+    "sudoPassword",
     "privateKey",
     "totpSecret",
     "apiKey",

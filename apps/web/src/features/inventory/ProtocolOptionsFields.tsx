@@ -8,13 +8,20 @@ interface Props {
   protocol: Protocol;
   optionsJson: string;
   onChange: (optionsJson: string) => void;
+  /** Secret type of the connection's credential (SSH: decides if it can feed sudo). */
+  credentialType?: "password" | "key" | "token" | null;
 }
 
 /**
  * Friendly fields for the RDP / VNC / Telnet options. They edit the same JSON as the advanced
  * box, so anything set there stays; unset fields fall back to the server defaults.
  */
-export function ProtocolOptionsFields({ protocol, optionsJson, onChange }: Props) {
+export function ProtocolOptionsFields({
+  protocol,
+  optionsJson,
+  onChange,
+  credentialType = null,
+}: Props) {
   const options = parseOptionsText(optionsJson);
   if (!hasStructuredOptions(protocol)) return null;
   if (options === null) {
@@ -82,13 +89,36 @@ export function ProtocolOptionsFields({ protocol, optionsJson, onChange }: Props
           <option value="windows">Windows services (OpenSSH)</option>
           <option value="off">Off</option>
         </SelectField>
-        <div className="sm:col-span-2">
+        <div className="space-y-2 sm:col-span-2">
           {check(
             "sudo",
             "Use sudo for service actions and logs",
             false,
-            "Runs systemctl start/stop/restart and journalctl through sudo -n. sudoers must allow them without a password (see docs/PHASE_5.md).",
+            "Runs systemctl start/stop/restart and journalctl through sudo. If sudo asks for a password, PitikaConsole asks you for it (used once, never saved).",
           )}
+          {bool("sudo", false) ? (
+            <label className="ml-6 flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                disabled={credentialType !== "password" && !bool("sudoUseCredential", false)}
+                checked={bool("sudoUseCredential", false)}
+                onChange={(e) => {
+                  set("sudoUseCredential", e.target.checked ? true : undefined);
+                }}
+              />
+              <span>
+                Use the SSH credential&apos;s password for sudo
+                <span className="block text-xs text-slate-500">
+                  {credentialType === "password"
+                    ? "The server gives sudo the saved login password, so you are not asked each time. It never reaches the browser."
+                    : credentialType === "key"
+                      ? "Not available with a key credential: you will be asked for the sudo password instead."
+                      : "Pick a password credential for this connection to use this."}
+                </span>
+              </span>
+            </label>
+          ) : null}
         </div>
       </fieldset>
     );

@@ -85,10 +85,12 @@ function renderPanel(session: MeResponse = adminSession) {
 
 let actions: unknown[];
 let tickets: number;
+let ticketBodies: unknown[];
 
 beforeEach(() => {
   actions = [];
   tickets = 0;
+  ticketBodies = [];
   FakeSocket.all = [];
   vi.stubGlobal("WebSocket", FakeSocket);
   mockApi({
@@ -103,13 +105,35 @@ beforeEach(() => {
       actions.push(body);
       return { body: { ok: true, action: "restart", item: LIST.items[0] } };
     },
-    [`POST /api/v1/services/${CONN}/items/cron.service/actions`]: () => ({
-      status: 502,
-      body: {
-        error: { code: "sudo_password_required", message: "sudo needs a password on this device" },
-      },
-    }),
-    [`POST /api/v1/services/${CONN}/items/nginx.service/logs`]: () => {
+    [`POST /api/v1/services/${CONN}/items/cron.service/actions`]: (body: unknown) => {
+      actions.push(body);
+      const typed = (body as { sudoPassword?: string }).sudoPassword;
+      if (typed === undefined) {
+        return {
+          status: 428,
+          body: {
+            error: {
+              code: "sudo_password_required",
+              message: "sudo needs a password on this device",
+            },
+          },
+        };
+      }
+      if (typed !== "right-pw") {
+        return {
+          status: 422,
+          body: {
+            error: {
+              code: "sudo_password_incorrect",
+              message: "sudo did not accept that password",
+            },
+          },
+        };
+      }
+      return { body: { ok: true, action: "start", item: LIST.items[1] } };
+    },
+    [`POST /api/v1/services/${CONN}/items/nginx.service/logs`]: (body: unknown) => {
+      ticketBodies.push(body);
       tickets += 1;
       return {
         status: 201,
@@ -168,6 +192,62 @@ describe("Services panel", () => {
     const dialog = screen.getByRole("dialog", { name: "Start cron.service?" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Start" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("sudo needs a password");
+  });
+
+  it("asks for the sudo password in the dialog, lets the user retry, and clears the field", async () => {
+    renderPanel();
+    const row = (await screen.findByText("cron.service")).closest("tr") as HTMLElement;
+    await userEvent.click(within(row).getByRole("button", { name: "Start" }));
+    const dialog = screen.getByRole("dialog", { name: "Start cron.service?" });
+    expect(within(dialog).queryByLabelText("sudo password")).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Start" }));
+    const field = await within(dialog).findByLabelText("sudo password");
+    expect(field).toHaveAttribute("type", "password");
+    expect(field).toHaveAttribute("autocomplete", "off");
+
+    await userEvent.type(field, "wrong-pw");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Start" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("did not accept");
+    expect(within(dialog).getByLabelText("sudo password")).toHaveValue("");
+
+    await userEvent.type(within(dialog).getByLabelText("sudo password"), "right-pw{Enter}");
+    expect(await screen.findByRole("status")).toHaveTextContent("Start cron.service: done");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(actions).toEqual([
+      { action: "start", confirm: true },
+      { action: "start", confirm: true, sudoPassword: "wrong-pw" },
+      { action: "start", confirm: true, sudoPassword: "right-pw" },
+    ]);
+
+    // A new dialog starts without the field (and without the old password).
+    await userEvent.click(within(row).getByRole("button", { name: "Start" }));
+    const again = screen.getByRole("dialog", { name: "Start cron.service?" });
+    expect(within(again).queryByLabelText("sudo password")).not.toBeInTheDocument();
+  });
+
+  it("asks for the sudo password for logs and sends it in the ticket request only", async () => {
+    renderPanel();
+    const row = (await screen.findByText("nginx.service")).closest("tr") as HTMLElement;
+    await userEvent.click(within(row).getByRole("button", { name: "Logs" }));
+    await waitFor(() => {
+      expect(FakeSocket.all).toHaveLength(1);
+    });
+    act(() => {
+      (FakeSocket.all[0] as FakeSocket).emit({
+        type: "error",
+        code: "sudo_password_required",
+        message: "sudo needs a password on this device",
+      });
+    });
+    const field = await screen.findByLabelText("sudo password for logs");
+    await userEvent.type(field, "log-pw");
+    await userEvent.click(screen.getByRole("button", { name: "Show logs" }));
+    await waitFor(() => {
+      expect(FakeSocket.all).toHaveLength(2);
+    });
+    expect(ticketBodies).toEqual([{}, { sudoPassword: "log-pw" }]);
+    expect((FakeSocket.all[1] as FakeSocket).url).not.toContain("log-pw");
+    expect(screen.queryByLabelText("sudo password for logs")).not.toBeInTheDocument();
   });
 
   it("opens the details drawer", async () => {

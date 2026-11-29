@@ -3,18 +3,18 @@
 How each connection type is carried. Built so far: the control channel (Phase 0/1), SSH and
 SFTP (Phase 2), RDP/VNC/Telnet (Phase 3) and web UIs (Phase 4).
 
-| Protocol         | Browser side                                      | Server side                                                                            | Engine          | Phase |
-| ---------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------- | --------------- | ----- |
-| Control channel  | native `WebSocket`                                | `/api/v1/ws` (`@fastify/websocket`)                                                    | server          | **0** |
-| SSH              | xterm.js + fit, search, web-links                 | `/api/v1/tunnels/ssh` ↔ `ssh2` shell channel                                           | server (`ssh2`) | **2** |
-| SFTP             | file browser panel                                | SFTP subsystem on the same SSH connection; uploads/downloads stream through the server | server (`ssh2`) | **2** |
-| RDP              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `rdp`                                                   | guacd           | **3** |
-| VNC              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `vnc`                                                   | guacd           | **3** |
-| Telnet           | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `telnet`                                                | guacd           | **3** |
-| Web UI           | `<iframe>` with address bar, back/forward, reload | `/proxy/<connectionId>/…` reverse proxy                                                | server          | **4** |
-| systemd          | Services panel                                    | `systemctl` / `journalctl -f` over SSH (optional `sudo -n`)                            | server (`ssh2`) | **5** |
-| Windows services | Services panel                                    | PowerShell over OpenSSH (`-EncodedCommand`); WinRM deferred                            | server (`ssh2`) | **5** |
-| Docker           | Services panel                                    | Engine API over SSH-forwarded `/var/run/docker.sock`, or TCP+TLS (2376)                | server          | **5** |
+| Protocol         | Browser side                                      | Server side                                                                                   | Engine          | Phase |
+| ---------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------- | ----- |
+| Control channel  | native `WebSocket`                                | `/api/v1/ws` (`@fastify/websocket`)                                                           | server          | **0** |
+| SSH              | xterm.js + fit, search, web-links                 | `/api/v1/tunnels/ssh` ↔ `ssh2` shell channel                                                  | server (`ssh2`) | **2** |
+| SFTP             | file browser panel                                | SFTP subsystem on the same SSH connection; uploads/downloads stream through the server        | server (`ssh2`) | **2** |
+| RDP              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `rdp`                                                          | guacd           | **3** |
+| VNC              | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `vnc`                                                          | guacd           | **3** |
+| Telnet           | `guacamole-common-js`                             | `/api/v1/tunnels/guac` ↔ guacd `telnet`                                                       | guacd           | **3** |
+| Web UI           | `<iframe>` with address bar, back/forward, reload | `/proxy/<connectionId>/…` reverse proxy                                                       | server          | **4** |
+| systemd          | Services panel                                    | `systemctl` / `journalctl -f` over SSH (optional sudo: `-n`, or a one-time password via `-S`) | server (`ssh2`) | **5** |
+| Windows services | Services panel                                    | PowerShell over OpenSSH (`-EncodedCommand`); WinRM deferred                                   | server (`ssh2`) | **5** |
+| Docker           | Services panel                                    | Engine API over SSH-forwarded `/var/run/docker.sock`, or TCP+TLS (2376)                       | server          | **5** |
 
 ## Control channel messages (Phase 0)
 
