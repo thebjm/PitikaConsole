@@ -201,3 +201,45 @@ export const userPreferences = sqliteTable("user_preferences", {
   data: text("data", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+/** Server-wide settings edited by admins (recording mode, retention, discovery). Never secrets. */
+export const appSettings = sqliteTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+  updatedAt: text("updated_at").notNull(),
+  updatedBy: text("updated_by"),
+});
+
+/**
+ * Session recordings (metadata; the files live in the recordings folder). Like the audit log,
+ * user/device/connection ids are not foreign keys so a recording survives the device it shows.
+ */
+export const sessionRecordings = sqliteTable(
+  "session_recordings",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id").notNull(),
+    protocol: text("protocol", { enum: ["ssh", "rdp", "vnc", "telnet"] }).notNull(),
+    format: text("format", { enum: ["asciicast", "guac"] }).notNull(),
+    userId: text("user_id").notNull(),
+    username: text("username").notNull(),
+    deviceId: text("device_id"),
+    deviceName: text("device_name").notNull(),
+    connectionId: text("connection_id"),
+    host: text("host").notNull(),
+    fileName: text("file_name").notNull(),
+    startedAt: text("started_at").notNull(),
+    endedAt: text("ended_at"),
+    sizeBytes: integer("size_bytes").notNull().default(0),
+    status: text("status", {
+      enum: ["recording", "complete", "truncated", "missing", "failed"],
+    }).notNull(),
+  },
+  (table) => [
+    index("recordings_started").on(table.startedAt),
+    index("recordings_user").on(table.userId),
+    index("recordings_session").on(table.sessionId),
+  ],
+);
+
+export type SessionRecordingRow = typeof sessionRecordings.$inferSelect;

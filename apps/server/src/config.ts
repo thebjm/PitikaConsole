@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { join } from "node:path";
 import { z } from "zod";
 
 const LOG_LEVELS = ["fatal", "error", "warn", "info", "debug", "trace", "silent"] as const;
@@ -138,6 +139,34 @@ const EnvSchema = z.object({
     .min(1)
     .max(24 * 60)
     .default(120),
+  /** Session recordings folder (this server). Default: <PITIKA_DATA_DIR>/recordings. */
+  PITIKA_RECORDING_DIR: optionalString,
+  /** One SSH recording stops growing past this (the session goes on, unrecorded). */
+  PITIKA_RECORDING_MAX_MB: z.coerce.number().min(1).max(10_240).default(100),
+  /** All recordings together; the oldest are removed by the cleanup job past this. */
+  PITIKA_RECORDING_MAX_TOTAL_MB: z.coerce
+    .number()
+    .min(10)
+    .max(1024 * 1024)
+    .default(10_240),
+  /** RDP/VNC/Telnet recordings: the shared folder as seen inside the guacd container. */
+  PITIKA_GUACD_RECORDING_DIR: z
+    .string()
+    .trim()
+    .optional()
+    .refine(
+      (value) =>
+        value === undefined ||
+        value === "" ||
+        (value.startsWith("/") && !value.split("/").some((part) => part === ".." || part === ".")),
+      { error: "PITIKA_GUACD_RECORDING_DIR must be an absolute path without '.' or '..'" },
+    ),
+  /** The same shared folder as seen by this server. Both must be set for guacd recordings. */
+  PITIKA_RECORDING_LOCAL_DIR: optionalString,
+  PITIKA_DISCOVERY_MAX_HOSTS: z.coerce.number().int().min(1).max(1024).default(1024),
+  PITIKA_DISCOVERY_CONCURRENCY: z.coerce.number().int().min(1).max(256).default(64),
+  PITIKA_DISCOVERY_TIMEOUT_MS: z.coerce.number().int().min(100).max(10_000).default(800),
+  PITIKA_DISCOVERY_RATE_PER_SECOND: z.coerce.number().int().min(10).max(5000).default(400),
 });
 
 export interface ServerConfig {
@@ -197,6 +226,19 @@ export interface ServerConfig {
   servicesLogTailLines: number;
   servicesLogMaxLinesPerSecond: number;
   servicesLogMaxMs: number;
+  /** Session recordings (Phase 6). null = recording unavailable (e.g. in-memory test DB). */
+  recordingDir: string | null;
+  recordingMaxBytes: number;
+  recordingMaxTotalBytes: number;
+  /** guacd-side recordings folder; null = RDP/VNC/Telnet recording unavailable. */
+  guacdRecordingDir: string | null;
+  /** Server-side path of the guacd recordings folder (shared volume). */
+  recordingLocalDir: string | null;
+  /** Discovery scan limits. */
+  discoveryMaxHosts: number;
+  discoveryConcurrency: number;
+  discoveryTimeoutMs: number;
+  discoveryRatePerSecond: number;
 }
 
 export class ConfigError extends Error {
@@ -281,5 +323,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     servicesLogTailLines: parsed.PITIKA_SERVICES_LOG_TAIL_LINES,
     servicesLogMaxLinesPerSecond: parsed.PITIKA_SERVICES_LOG_MAX_LINES_PER_SECOND,
     servicesLogMaxMs: Math.round(parsed.PITIKA_SERVICES_LOG_MAX_MINUTES * 60_000),
+    recordingDir:
+      parsed.PITIKA_RECORDING_DIR ??
+      (parsed.PITIKA_DATA_DIR === ":memory:" ? null : join(parsed.PITIKA_DATA_DIR, "recordings")),
+    recordingMaxBytes: Math.round(parsed.PITIKA_RECORDING_MAX_MB * 1024 * 1024),
+    recordingMaxTotalBytes: Math.round(parsed.PITIKA_RECORDING_MAX_TOTAL_MB * 1024 * 1024),
+    guacdRecordingDir:
+      parsed.PITIKA_GUACD_RECORDING_DIR === undefined || parsed.PITIKA_GUACD_RECORDING_DIR === ""
+        ? null
+        : parsed.PITIKA_GUACD_RECORDING_DIR.replace(/\/+$/, "") || "/",
+    recordingLocalDir: parsed.PITIKA_RECORDING_LOCAL_DIR ?? null,
+    discoveryMaxHosts: parsed.PITIKA_DISCOVERY_MAX_HOSTS,
+    discoveryConcurrency: parsed.PITIKA_DISCOVERY_CONCURRENCY,
+    discoveryTimeoutMs: parsed.PITIKA_DISCOVERY_TIMEOUT_MS,
+    discoveryRatePerSecond: parsed.PITIKA_DISCOVERY_RATE_PER_SECOND,
   };
 }

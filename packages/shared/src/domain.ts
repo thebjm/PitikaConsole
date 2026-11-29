@@ -505,6 +505,12 @@ export const ConnectionOptionsSchemas = {
      * the server only; key credentials cannot provide it and fall back to the prompt.
      */
     sudoUseCredential: z.boolean().optional(),
+    /**
+     * Record this connection's sessions (Phase 6). Only admins may change it, and it only takes
+     * effect when the global recording mode is "per-connection" (or "all", which records every
+     * session anyway). SSH records terminal output only, never keystrokes.
+     */
+    record: z.boolean().optional(),
   }),
   rdp: z.strictObject({
     domain: z.string().trim().max(128).optional(),
@@ -529,6 +535,12 @@ export const ConnectionOptionsSchemas = {
     audio: z.boolean().default(true),
     /** Connect to the administrative console session (mstsc /admin). */
     console: z.boolean().default(false),
+    /**
+     * Record this connection's sessions (Phase 6). Only admins may change it, and it only takes
+     * effect when the global recording mode is "per-connection" (or "all", which records every
+     * session anyway). SSH records terminal output only, never keystrokes.
+     */
+    record: z.boolean().optional(),
   }),
   vnc: z.strictObject({
     colorDepth: ColorDepthSchema.default(24),
@@ -536,6 +548,12 @@ export const ConnectionOptionsSchemas = {
     readOnly: z.boolean().default(false),
     /** "local" draws the mouse pointer in the browser (smoother); "remote" lets the server draw it. */
     cursor: z.enum(["local", "remote"]).default("local"),
+    /**
+     * Record this connection's sessions (Phase 6). Only admins may change it, and it only takes
+     * effect when the global recording mode is "per-connection" (or "all", which records every
+     * session anyway). SSH records terminal output only, never keystrokes.
+     */
+    record: z.boolean().optional(),
   }),
   telnet: z.strictObject({
     terminalType: z
@@ -549,6 +567,12 @@ export const ConnectionOptionsSchemas = {
     colorScheme: z.enum(TERMINAL_COLOR_SCHEMES).default("gray-black"),
     scrollback: z.number().int().min(0).max(10_000).default(1000),
     clipboard: z.boolean().default(true),
+    /**
+     * Record this connection's sessions (Phase 6). Only admins may change it, and it only takes
+     * effect when the global recording mode is "per-connection" (or "all", which records every
+     * session anyway). SSH records terminal output only, never keystrokes.
+     */
+    record: z.boolean().optional(),
   }),
   web: z.strictObject({
     /** http or https. The tab is locked to scheme://host:port (port = the connection's port). */

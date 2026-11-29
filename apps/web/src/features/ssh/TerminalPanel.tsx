@@ -14,6 +14,7 @@ import { useTerminalsStore } from "../../stores/terminals";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { SessionFloatingBar, SessionViewButtons } from "../session-view/SessionView";
 import { isViewShortcut, useSessionView } from "../session-view/useSessionView";
+import { RecBadge } from "../recordings/RecBadge";
 import { bridgeInlineStyles } from "./cspStyleBridge";
 import { SshTunnel, initialTunnelState, isUnexpectedDrop } from "./tunnel";
 import type { TunnelState } from "./tunnel";
@@ -327,6 +328,7 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
         >
           {PHASE_LABEL[state.phase]}
         </span>
+        {state.recording && !closed ? <RecBadge /> : null}
         <span className="truncate text-slate-500">{label}</span>
         <div className="ml-auto flex flex-wrap gap-1">
           {closed ? (
@@ -454,6 +456,7 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
         <span className={ready ? "text-emerald-400" : closed ? "text-rose-400" : "text-amber-400"}>
           {PHASE_LABEL[state.phase]}
         </span>
+        {state.recording && !closed ? <RecBadge /> : null}
         {closed ? (
           <Button className="!px-2 !py-0.5 text-xs" onClick={reconnect}>
             Reconnect

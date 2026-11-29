@@ -159,3 +159,34 @@ Open a private security advisory on the GitHub repository rather than a public i
 - **Installing needs a secure context**: HTTPS (Caddy) or `http://localhost`. A LAN IP over plain
   HTTP can use the app but can't install it or register the worker — keep it that way rather
   than weakening TLS.
+
+## Phase 6 discovery, importers, recording (part B)
+
+- **Discovery** (admins and operators): IPv4 TCP connect checks only, no ICMP, raw sockets or
+  root. At most 1024 addresses per scan. Private ranges only (10/8, 172.16/12, 192.168/16,
+  100.64/10, 169.254/16, 127/8) unless an admin enables public ranges (audited
+  `settings.update`). Concurrency, timeout and connects-per-second are capped. Each user runs one
+  scan at a time and the server two; starting scans is rate-limited. Banner and title reads never
+  follow redirects, read at most 64 KiB and time out after 2 s. TLS certificates are not checked
+  for the title hint only; nothing is sent besides a plain `GET /`. Start and finish are
+  audited.
+- **Importers**: parsing happens on the server. Files are at most 4 MB of text, 500 devices per
+  commit. The XML reader rejects `DOCTYPE` and `ENTITY` declarations (no XXE or entity
+  expansion). **No password is ever imported**: password fields are only counted, and imports
+  never create credentials. An existing credential is attached only when the user picks it, or
+  when exactly one credential has the file's username. The `record` option and connection-id
+  references are stripped from imported options. CSV export escapes cells that start with
+  `= + - @` (formula injection).
+- **Recording** is off unless an admin enables it (global mode or a per-connection option that
+  only admins may set; others get 403 and an `access.denied` audit). Users see a REC badge while
+  recording.
+  - SSH recordings hold terminal output only. **Keystrokes are never written**, because they
+    include passwords typed at prompts. guacd is never sent `recording-include-keys`.
+  - Files are named `<uuid>.cast` or `<uuid>.guac` by the server; no path comes from a request.
+    SSH files are written 0600.
+  - Listing and playback: admins see everything, operators their own, viewers nothing. Another
+    user's recording answers 404 to operators. Each file download is audited (`recording.view`).
+    Delete is admin-only and audited.
+  - Retention (default 30 days) and per-file and total size caps limit what is kept.
+  - Recordings are not encrypted at rest. Protect `PITIKA_RECORDING_DIR` and the guacd shared
+    folder like the database.

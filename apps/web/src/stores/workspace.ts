@@ -16,7 +16,11 @@ export type PanelKind =
   | "sftp"
   | "sessions"
   | "services"
-  | "settings";
+  | "settings"
+  | "discovery"
+  | "import"
+  | "recordings"
+  | "recording";
 
 export interface OpenPanelRequest {
   id: string;

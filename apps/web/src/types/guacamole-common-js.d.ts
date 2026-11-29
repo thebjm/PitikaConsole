@@ -157,6 +157,29 @@ declare module "guacamole-common-js" {
       onfile: ((stream: InputStream, mimetype: string, filename: string) => void) | null;
       onrequired: ((parameters: string[]) => void) | null;
     }
+
+    /** Plays a recording made by guacd (recording-path), from a Blob, in the browser. */
+    class SessionRecording {
+      constructor(source: Blob | Tunnel, refreshInterval?: number);
+      onload: (() => void) | null;
+      onerror: ((message: string) => void) | null;
+      onabort: (() => void) | null;
+      onprogress: ((duration: number, parsedSize: number) => void) | null;
+      onplay: (() => void) | null;
+      onpause: (() => void) | null;
+      onseek: ((position: number, current: number, total: number) => void) | null;
+      connect(data?: string): void;
+      disconnect(): void;
+      abort(): void;
+      getDisplay(): Display;
+      isPlaying(): boolean;
+      getPosition(): number;
+      getDuration(): number;
+      play(): void;
+      seek(position: number, callback?: () => void): void;
+      cancel(): void;
+      pause(): void;
+    }
   }
 
   export default Guacamole;

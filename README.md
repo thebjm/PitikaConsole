@@ -64,9 +64,18 @@ reload or sign-in; connections return as "Reconnect" placeholders and never conn
 Settings page: light/dark/system, accent presets including "Pitika neon" from the logo, SSH
 terminal colours and font size, saved on the server per user. Phone layout: device drawer,
 one tab strip, touch-sized menus, scrolling tables. Installable PWA with an app-shell-only
-service worker and a "New version, Reload" prompt (HTTPS or localhost only). Part B (network
-discovery, importers, session recording playback) is next. Details:
+service worker and a "New version, Reload" prompt (HTTPS or localhost only). Details:
 [docs/PHASE_6.md](docs/PHASE_6.md).
+
+**Phase 6 (part B): discovery, importers, recording.** Network discovery from the server (TCP
+connect checks only, private ranges only by default, at most a /22), with reverse DNS, SSH
+banners and web page titles, and "add as devices" with suggested connections. Importers for
+CSV, OpenSSH config, mRemoteNG, Remmina, PuTTY (.reg export) and Guacamole user-mapping.xml,
+with a preview, dedupe and dry run; passwords are never imported. CSV export of the inventory.
+Session recording, off unless an admin turns it on (globally or per connection), with a REC
+badge in the tab. SSH sessions are recorded as asciicast (output only, never keystrokes) and
+RDP/VNC/Telnet by guacd into a shared folder. In-app playback, role-checked and audited, with
+retention and size caps. Details: [docs/PHASE_6.md](docs/PHASE_6.md#phase-6-part-b-discovery-importers-session-recording).
 
 Phase 0 still applies:
 single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
@@ -80,8 +89,8 @@ single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 | 3     | guacd: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | done        |
 | 4     | Web tabs through the built-in reverse proxy                       | done        |
 | 5     | Services: systemd, Windows services, Docker, audit log viewer     | done        |
-| 6A    | Command palette, tab restore, themes, mobile layout, PWA          | done (PR)   |
-| 6B    | Discovery scan, importers, session recording playback             | planned     |
+| 6A    | Command palette, tab restore, themes, mobile layout, PWA          | done        |
+| 6B    | Discovery scan, importers, session recording playback             | done (PR)   |
 | 7     | Native apps (Tauri v2): only when explicitly requested            | not started |
 
 ## Requirements
@@ -172,30 +181,35 @@ export them. Defaults keep everything on loopback.
 
 ## Configuration
 
-| Variable                             | Default              | Meaning                                                            |
-| ------------------------------------ | -------------------- | ------------------------------------------------------------------ |
-| `PITIKA_HOST`                        | `127.0.0.1`          | Server bind address                                                |
-| `PITIKA_PORT`                        | `8080`               | Server port                                                        |
-| `PITIKA_ALLOW_NON_LOOPBACK`          | `false`              | Required to bind anything other than loopback                      |
-| `PITIKA_LOG_LEVEL`                   | `info`               | `fatal`…`trace`, `silent`                                          |
-| `PITIKA_ALLOWED_ORIGINS`             | (empty)              | Extra origins allowed to open WebSockets, comma-separated          |
-| `PITIKA_TRUST_PROXY`                 | `false`              | Trust `X-Forwarded-*` (set by Compose because Caddy is in front)   |
-| `PITIKA_WEB_DIST_DIR`                | (empty)              | Built web app to serve; empty = API only                           |
-| `PITIKA_DATA_DIR`                    | `./data`             | SQLite database and `auth.key` (relative to the server's folder)   |
-| `PITIKA_COOKIE_SECURE`               | `auto`               | `auto` = Secure cookies when `NODE_ENV=production`; `true/false`   |
-| `PITIKA_SESSION_TTL_HOURS`           | `12`                 | Absolute session lifetime                                          |
-| `PITIKA_SESSION_IDLE_MINUTES`        | `120`                | Sign out after this long without requests                          |
-| `PITIKA_VAULT_IDLE_MINUTES`          | `15`                 | Lock the vault after this long unused; `0` = never                 |
-| `PITIKA_REQUIRE_MFA_FOR_ALL`         | `false`              | Require 2FA for every user (forced on for non-loopback binds)      |
-| `PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE` | `10`                 | Per-IP limit on setup/login/2FA/unlock requests                    |
-| `PITIKA_STATUS_INTERVAL_SECONDS`     | `30`                 | Device reachability check interval; `0` = off                      |
-| `PITIKA_STATUS_TIMEOUT_MS`           | `3000`               | TCP connect timeout for the reachability check                     |
-| `PITIKA_DATABASE_URL`                | (empty)              | Reserved for PostgreSQL (planned); setting it is rejected today    |
-| `PITIKA_GUACD_HOST` / `_PORT`        | `127.0.0.1` / `4822` | guacd address (Compose: `guacd`); see docs/PHASE_3.md for the rest |
-| `PITIKA_WEB_MAX_SESSIONS_PER_USER`   | `10`                 | Open web tabs per user; see docs/PHASE_4.md for the other limits   |
-| `PITIKA_HTTPS_PORT`                  | `8443`               | Compose: host port for Caddy                                       |
-| `PITIKA_BIND_ADDRESS`                | `127.0.0.1`          | Compose: host interface for Caddy                                  |
-| `PITIKA_SITE_ADDRESS`                | `localhost`          | Compose: hostname Caddy serves                                     |
+| Variable                                | Default              | Meaning                                                                         |
+| --------------------------------------- | -------------------- | ------------------------------------------------------------------------------- |
+| `PITIKA_HOST`                           | `127.0.0.1`          | Server bind address                                                             |
+| `PITIKA_PORT`                           | `8080`               | Server port                                                                     |
+| `PITIKA_ALLOW_NON_LOOPBACK`             | `false`              | Required to bind anything other than loopback                                   |
+| `PITIKA_LOG_LEVEL`                      | `info`               | `fatal`…`trace`, `silent`                                                       |
+| `PITIKA_ALLOWED_ORIGINS`                | (empty)              | Extra origins allowed to open WebSockets, comma-separated                       |
+| `PITIKA_TRUST_PROXY`                    | `false`              | Trust `X-Forwarded-*` (set by Compose because Caddy is in front)                |
+| `PITIKA_WEB_DIST_DIR`                   | (empty)              | Built web app to serve; empty = API only                                        |
+| `PITIKA_DATA_DIR`                       | `./data`             | SQLite database and `auth.key` (relative to the server's folder)                |
+| `PITIKA_COOKIE_SECURE`                  | `auto`               | `auto` = Secure cookies when `NODE_ENV=production`; `true/false`                |
+| `PITIKA_SESSION_TTL_HOURS`              | `12`                 | Absolute session lifetime                                                       |
+| `PITIKA_SESSION_IDLE_MINUTES`           | `120`                | Sign out after this long without requests                                       |
+| `PITIKA_VAULT_IDLE_MINUTES`             | `15`                 | Lock the vault after this long unused; `0` = never                              |
+| `PITIKA_REQUIRE_MFA_FOR_ALL`            | `false`              | Require 2FA for every user (forced on for non-loopback binds)                   |
+| `PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE`    | `10`                 | Per-IP limit on setup/login/2FA/unlock requests                                 |
+| `PITIKA_STATUS_INTERVAL_SECONDS`        | `30`                 | Device reachability check interval; `0` = off                                   |
+| `PITIKA_STATUS_TIMEOUT_MS`              | `3000`               | TCP connect timeout for the reachability check                                  |
+| `PITIKA_DATABASE_URL`                   | (empty)              | Reserved for PostgreSQL (planned); setting it is rejected today                 |
+| `PITIKA_GUACD_HOST` / `_PORT`           | `127.0.0.1` / `4822` | guacd address (Compose: `guacd`); see docs/PHASE_3.md for the rest              |
+| `PITIKA_WEB_MAX_SESSIONS_PER_USER`      | `10`                 | Open web tabs per user; see docs/PHASE_4.md for the other limits                |
+| `PITIKA_RECORDING_DIR`                  | `<data>/recordings`  | SSH session recordings (asciicast files)                                        |
+| `PITIKA_RECORDING_MAX_MB` / `_TOTAL_MB` | `100` / `10240`      | Size cap per recording / for all recordings                                     |
+| `PITIKA_GUACD_RECORDING_DIR`            | (empty)              | RDP/VNC/Telnet recordings: folder as guacd sees it (shared volume)              |
+| `PITIKA_RECORDING_LOCAL_DIR`            | (empty)              | The same folder as the server sees it; both needed for guacd                    |
+| `PITIKA_DISCOVERY_MAX_HOSTS`            | `1024`               | Largest scan; also `_CONCURRENCY` 64, `_TIMEOUT_MS` 800, `_RATE_PER_SECOND` 400 |
+| `PITIKA_HTTPS_PORT`                     | `8443`               | Compose: host port for Caddy                                                    |
+| `PITIKA_BIND_ADDRESS`                   | `127.0.0.1`          | Compose: host interface for Caddy                                               |
+| `PITIKA_SITE_ADDRESS`                   | `localhost`          | Compose: hostname Caddy serves                                                  |
 
 ## Documentation
 
@@ -208,6 +222,8 @@ export them. Defaults keep everything on loopback.
 - [Phase 2 report](docs/PHASE_2.md)
 - [Phase 3 report](docs/PHASE_3.md)
 - [Phase 4 report](docs/PHASE_4.md)
+- [Phase 5 report](docs/PHASE_5.md)
+- [Phase 6 report (parts A and B)](docs/PHASE_6.md)
 
 ## Authorized use
 

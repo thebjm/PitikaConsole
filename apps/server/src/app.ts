@@ -45,6 +45,15 @@ import { Vault, VaultLockedError } from "./vault/vault.js";
 import { vaultRoutes } from "./vault/routes.js";
 import { SERVER_VERSION } from "./version.js";
 import { preferenceRoutes } from "./auth/preference-routes.js";
+import { DiscoveryManager } from "./discovery/manager.js";
+import { discoveryRoutes } from "./discovery/routes.js";
+import type { HintProbes } from "./discovery/hints.js";
+import type { TcpProbe } from "./discovery/scanner.js";
+import { importRoutes } from "./import/routes.js";
+import { RecordingService } from "./recordings/service.js";
+import { recordingRoutes } from "./recordings/routes.js";
+import { SettingsStore } from "./settings/store.js";
+import { settingsRoutes } from "./settings/routes.js";
 
 export interface BuildAppOptions {
   config: ServerConfig;
@@ -56,6 +65,9 @@ export interface BuildAppOptions {
   passwordHashParams?: PasswordHashParams;
   now?: () => number;
   probe?: Probe;
+  /** Test hooks for discovery: a fake TCP probe and fake banner / DNS probes. */
+  discoveryProbe?: TcpProbe;
+  discoveryHints?: HintProbes;
 }
 
 declare module "fastify" {
@@ -167,6 +179,33 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     ...(options.probe ? { probe: options.probe } : {}),
   });
   const hostKeys = new HostKeyStore(database.db, now);
+  const settings = new SettingsStore(database.db, now);
+  const recordings = new RecordingService({
+    db: database.db,
+    settings: () => settings.get(),
+    recordingDir: config.recordingDir,
+    guacdDir: config.guacdRecordingDir,
+    localDir: config.recordingLocalDir,
+    maxBytes: config.recordingMaxBytes,
+    maxTotalBytes: config.recordingMaxTotalBytes,
+    audit: (event) => {
+      audit.record(event);
+    },
+    now,
+  });
+  const discovery = new DiscoveryManager({
+    audit: (event) => {
+      audit.record(event);
+    },
+    findDevices: (hosts) => inventory.devicesByHost(hosts),
+    maxHosts: config.discoveryMaxHosts,
+    concurrency: config.discoveryConcurrency,
+    timeoutMs: config.discoveryTimeoutMs,
+    ratePerSecond: config.discoveryRatePerSecond,
+    ...(options.discoveryProbe === undefined ? {} : { probe: options.discoveryProbe }),
+    ...(options.discoveryHints === undefined ? {} : { hints: options.discoveryHints }),
+    now,
+  });
   const ssh = new SshSessionManager({
     inventory,
     readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
@@ -182,6 +221,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     maxSessionsPerUser: config.sshMaxSessionsPerUser,
     connectTimeoutMs: config.sshConnectTimeoutMs,
     hostKeyPromptMs: config.sshHostKeyPromptMs,
+    recordings,
     now,
   });
   hub.link((predicate) => {
@@ -205,6 +245,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     driveRoot: config.guacdDriveRoot,
     maxUploadBytes: config.guacMaxUploadBytes,
     maxDownloadBytes: config.guacMaxDownloadBytes,
+    recordings,
     ...(guacDriveLocalDir !== undefined && config.guacdDriveRoot !== null
       ? {
           cleanupDrive: (drivePath: string) => {
@@ -270,6 +311,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     guac,
     web,
     services,
+    settings,
+    recordings,
+    discovery,
     cookieName: sessionCookieName(config.cookieSecure),
   };
   app.decorate("ctx", ctx);
@@ -286,6 +330,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     guac.start();
     web.start();
     services.start();
+    recordings.start();
+    discovery.start();
     if (config.requireMfaForAll) {
       app.log.info("MFA is required for every account on this server");
     }
@@ -298,6 +344,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     guac.stop();
     web.stop();
     services.stop();
+    recordings.stop();
+    discovery.stop();
     vault.stop();
     hub.closeAll();
     database.close();
@@ -382,6 +430,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(webProxyRoutes, { ctx });
   await app.register(serviceRoutes, { ctx });
   await app.register(preferenceRoutes, { ctx, now });
+  await app.register(settingsRoutes, { ctx });
+  await app.register(discoveryRoutes, { ctx });
+  await app.register(importRoutes, { ctx });
+  await app.register(recordingRoutes, { ctx });
 
   const webRoot = config.webDistDir === undefined ? undefined : resolve(config.webDistDir);
   if (webRoot !== undefined) {

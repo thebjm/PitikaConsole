@@ -22,6 +22,10 @@ import { SettingsPanel } from "../settings/SettingsPanel";
 import { SftpPanel } from "../ssh/SftpPanel";
 import { TerminalPanel } from "../ssh/TerminalPanel";
 import { WebPanel } from "../web/WebPanel";
+import { DiscoveryPanel } from "../discovery/DiscoveryPanel";
+import { ImportPanel } from "../import/ImportPanel";
+import { RecordingPanel } from "../recordings/RecordingPanel";
+import { RecordingsPanel } from "../recordings/RecordingsPanel";
 import { ServerPanel, WelcomePanel } from "./panels";
 import { RestorePanel } from "./RestorePanel";
 
@@ -45,6 +49,10 @@ const components: Record<
   sessions: SessionsPanel,
   settings: SettingsPanel,
   services: ServicesPanel,
+  discovery: DiscoveryPanel,
+  import: ImportPanel,
+  recordings: RecordingsPanel,
+  recording: RecordingPanel,
 };
 
 const LAYOUT_SAVE_DELAY_MS = 500;

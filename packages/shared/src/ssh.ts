@@ -32,6 +32,8 @@ export const TunnelSessionSchema = z.object({
   readyAt: TimestampSchema.nullable(),
   jumpHost: z.string().nullable(),
   sftpOpen: z.boolean(),
+  /** True when this session is being recorded (the tab shows a REC badge). */
+  recording: z.boolean().optional(),
 });
 export type TunnelSession = z.infer<typeof TunnelSessionSchema>;
 
@@ -124,6 +126,8 @@ export const SshServerMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("status"),
     state: z.enum(["connecting", "authenticating", "ready"]),
     message: z.string().optional(),
+    /** With "ready": whether this session is actually being recorded. */
+    recording: z.boolean().optional(),
   }),
   SshHostKeyPromptSchema,
   z.object({

@@ -10,8 +10,10 @@ import type { SecretReader, SshInventoryView } from "../ssh/params.js";
 // Builds the guacd connection parameters for RDP, VNC and Telnet. Only names on the per-protocol
 // allowlist below can ever reach guacd, and every value comes from validated inventory options,
 // the vault, or server configuration — never straight from the browser. Parameters that would let
-// a user write files where they choose (recording-path, typescript-path, drive-path, sftp-*,
-// printer, remote-app, gateway, wol-*) are deliberately absent.
+// a user write files where they choose (typescript-path, sftp-*, printer, remote-app, gateway,
+// wol-*) are deliberately absent. drive-path and recording-path/recording-name ARE allowed, but
+// their values only ever come from server configuration plus a server-chosen uuid (never from the
+// browser or the inventory), and recording is only requested when an admin turned it on.
 
 /** A problem with the saved connection itself; reported to the user as-is (no secrets in it). */
 export class GuacConfigError extends Error {
@@ -43,6 +45,9 @@ export const GUAC_ALLOWED_PARAMS: Record<GuacProtocol, ReadonlySet<string>> = {
     "console",
     "client-name",
     "timezone",
+    "recording-path",
+    "recording-name",
+    "create-recording-path",
   ]),
   vnc: new Set([
     "hostname",
@@ -54,6 +59,9 @@ export const GUAC_ALLOWED_PARAMS: Record<GuacProtocol, ReadonlySet<string>> = {
     "cursor",
     "disable-copy",
     "disable-paste",
+    "recording-path",
+    "recording-name",
+    "create-recording-path",
   ]),
   telnet: new Set([
     "hostname",
@@ -68,6 +76,9 @@ export const GUAC_ALLOWED_PARAMS: Record<GuacProtocol, ReadonlySet<string>> = {
     "scrollback",
     "disable-copy",
     "disable-paste",
+    "recording-path",
+    "recording-name",
+    "create-recording-path",
   ]),
 };
 
@@ -214,6 +225,11 @@ export interface GuacBuildContext {
   password: string | null;
   /** guacd-side folder for this session's drive (null when drive redirection is off). */
   drivePath: string | null;
+  /**
+   * Session recording: guacd writes `<path>/<name>` (paths as guacd sees them). Keystrokes are
+   * not recorded (recording-include-keys stays unset), only what the screen shows.
+   */
+  recording?: { path: string; name: string } | null;
 }
 
 /**
@@ -280,6 +296,12 @@ export function buildGuacParams(plan: GuacPlanRef, context: GuacBuildContext): M
       set("scrollback", options.scrollback);
       break;
     }
+  }
+
+  if (context.recording) {
+    set("recording-path", context.recording.path);
+    set("recording-name", context.recording.name);
+    set("create-recording-path", true);
   }
 
   const allowed = GUAC_ALLOWED_PARAMS[plan.protocol];

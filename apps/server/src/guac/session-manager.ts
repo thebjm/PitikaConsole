@@ -11,6 +11,7 @@ import type { SecretReader, SshInventoryView } from "../ssh/params.js";
 import type { SessionActor } from "../ssh/session-manager.js";
 import { TunnelTokenStore } from "../ssh/tunnel-tokens.js";
 import { VaultLockedError } from "../vault/vault.js";
+import type { RecordingService } from "../recordings/service.js";
 import {
   GuacConfigError,
   buildGuacParams,
@@ -50,6 +51,8 @@ export interface GuacSessionManagerOptions {
   maxDownloadBytes: number;
   /** Called when a session ends so a shared drive folder can be removed (optional). */
   cleanupDrive?: (drivePath: string) => void;
+  /** Session recording (Phase 6); absent = never record. */
+  recordings?: Pick<RecordingService, "wants" | "startGuac" | "finishGuac">;
   tokenTtlMs?: number;
   now?: () => number;
 }
@@ -96,6 +99,7 @@ interface SessionRecord {
   blockedStreams: Set<string>;
   downloads: Map<string, Download>;
   drivePath: string | null;
+  recordingId: string | null;
   lastTouch: number;
   bytesIn: number;
   bytesOut: number;
@@ -214,6 +218,7 @@ export class GuacSessionManager {
       readyAt: null,
       jumpHost: null,
       sftpOpen: false,
+      recording: this.options.recordings?.wants(plan.protocol, connection.options) ?? false,
     };
     const record: SessionRecord = {
       info,
@@ -230,6 +235,7 @@ export class GuacSessionManager {
       blockedStreams: new Set(),
       downloads: new Map(),
       drivePath: null,
+      recordingId: null,
       lastTouch: 0,
       bytesIn: 0,
       bytesOut: 0,
@@ -499,10 +505,28 @@ export class GuacSessionManager {
         record.plan.drive && this.options.driveRoot !== null
           ? sessionDrivePath(this.options.driveRoot, record.info.id)
           : null;
+      let recording: { path: string; name: string } | null = null;
+      if (record.info.recording === true) {
+        const target =
+          this.options.recordings?.startGuac({
+            sessionId: record.info.id,
+            protocol: record.plan.protocol,
+            userId: record.actor.userId,
+            username: record.actor.username,
+            deviceId: record.info.deviceId,
+            deviceName: record.info.deviceName,
+            connectionId: record.info.connectionId,
+            host: record.info.host,
+          }) ?? null;
+        record.recordingId = target?.id ?? null;
+        record.info.recording = target !== null;
+        recording = target === null ? null : { path: target.path, name: target.name };
+      }
       const params = buildGuacParams(record.plan, {
         client: record.client,
         password,
         drivePath,
+        recording,
       });
 
       const deadline = Date.now() + this.options.connectTimeoutMs;
@@ -556,6 +580,7 @@ export class GuacSessionManager {
           remoteUser: record.plan.username,
           guacdVersion: version,
           drive: drivePath !== null,
+          ...(record.recordingId !== null ? { recording: record.recordingId } : {}),
         },
       });
       this.relayFromGuacd(record, socket, parser, decoder, rest);
@@ -890,6 +915,7 @@ export class GuacSessionManager {
     }
     record.clientStreams.clear();
     this.sessions.delete(record.info.id);
+    if (record.recordingId !== null) this.options.recordings?.finishGuac(record.recordingId);
     if (record.drivePath !== null && this.options.cleanupDrive !== undefined) {
       try {
         this.options.cleanupDrive(record.drivePath);
@@ -907,6 +933,7 @@ export class GuacSessionManager {
           session: record.info.id,
           reason: how.reason.slice(0, 200),
           durationSeconds: Math.max(0, Math.round((this.now() - opened) / 1000)),
+          ...(record.recordingId !== null ? { recording: record.recordingId } : {}),
           ...(how.terminatedBy ? { terminatedBy: how.terminatedBy.username } : {}),
         },
       });

@@ -5,3 +5,6 @@ export * from "./ssh.js";
 export * from "./guac.js";
 export * from "./services.js";
 export * from "./preferences.js";
+export * from "./discovery.js";
+export * from "./importing.js";
+export * from "./recordings.js";

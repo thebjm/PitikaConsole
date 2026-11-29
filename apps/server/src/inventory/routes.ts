@@ -15,8 +15,10 @@ import {
 import type { InventoryExport } from "@pitikaconsole/shared";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { auditFor, parse, requireRole } from "../context.js";
+import { auditFor, authOf, parse, requireRole } from "../context.js";
+import { forbidden } from "../lib/errors.js";
 import { nowIso } from "../lib/ids.js";
+import { inventoryCsv } from "../import/export.js";
 
 const IdParams = z.object({ id: IdSchema });
 
@@ -35,6 +37,26 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
     });
   };
   const id = (request: FastifyRequest): string => parse(IdParams, request.params).id;
+
+  /**
+   * "Record sessions" is an admin decision: operators may edit connections but not turn
+   * recording on or off (the option must come back unchanged).
+   */
+  const recordFlag = (options: Record<string, unknown> | undefined): boolean =>
+    options?.record === true;
+  const assertRecordAllowed = (request: FastifyRequest, changing: boolean): void => {
+    if (!changing || authOf(request).user.role === "admin") return;
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "access.denied",
+      result: "denied",
+      target: `${request.method} ${request.routeOptions.url ?? ""}`,
+      detail: { option: "record", required: "admin" },
+    });
+    throw forbidden("Only admins can change session recording", "admin_only_option");
+  };
 
   // ───────────── Groups ─────────────
 
@@ -99,6 +121,10 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   app.post(API_ROUTES.devices, operator, (request, reply) => {
     const { connections, ...fields } = parse(CreateDeviceRequestSchema, request.body);
+    assertRecordAllowed(
+      request,
+      connections.some((c) => recordFlag(c.options)),
+    );
     const device = repo.createDevice(fields, connections);
     auditFor(
       ctx,
@@ -161,6 +187,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
   app.post(`${API_ROUTES.devices}/:id/connections`, operator, (request, reply) => {
     const deviceId = id(request);
     const input = parse(ConnectionInputSchema, request.body);
+    assertRecordAllowed(request, recordFlag(input.options));
     const connection = repo.createConnection(deviceId, input);
     auditFor(
       ctx,
@@ -180,6 +207,15 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
   app.patch(`${API_ROUTES.connections}/:id`, operator, (request) => {
     const connectionId = id(request);
     const body = parse(UpdateConnectionRequestSchema, request.body);
+    const current = repo.getConnection(connectionId);
+    const protocolChanged = body.protocol !== undefined && body.protocol !== current.protocol;
+    const nextRecord =
+      body.options !== undefined
+        ? recordFlag(body.options)
+        : protocolChanged
+          ? false
+          : recordFlag(current.options);
+    assertRecordAllowed(request, nextRecord !== recordFlag(current.options));
     const connection = repo.updateConnection(connectionId, body);
     auditFor(
       ctx,
@@ -272,7 +308,21 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
   app.get(
     API_ROUTES.export,
     { preHandler: requireRole(ctx, "admin") },
-    (request, reply): InventoryExport => {
+    (request, reply): InventoryExport | string => {
+      const format = (request.query as { format?: unknown } | undefined)?.format;
+      if (format === "csv") {
+        auditFor(
+          ctx,
+          request,
+        )({ action: "inventory.export", result: "success", detail: { format } });
+        void reply
+          .header(
+            "content-disposition",
+            `attachment; filename="pitikaconsole-inventory-${new Date().toISOString().slice(0, 10)}.csv"`,
+          )
+          .type("text/csv; charset=utf-8");
+        return inventoryCsv(repo.listGroups(), repo.listDevices(), repo.listCredentials());
+      }
       auditFor(ctx, request)({ action: "inventory.export", result: "success" });
       void reply.header(
         "content-disposition",

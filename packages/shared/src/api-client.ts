@@ -84,6 +84,22 @@ import type {
 import type { GuacInfo } from "./guac.js";
 import { UserPreferencesSchema } from "./preferences.js";
 import type { UpdatePreferencesRequest, UserPreferences } from "./preferences.js";
+import { ScanListSchema, ScanSchema } from "./discovery.js";
+import type { Scan, ScanSummary, StartScanRequest } from "./discovery.js";
+import { ImportCommitResponseSchema, ImportPreviewResponseSchema } from "./importing.js";
+import type {
+  ImportCommitRequest,
+  ImportCommitResponse,
+  ImportPreviewRequest,
+  ImportPreviewResponse,
+} from "./importing.js";
+import { AppSettingsResponseSchema, RecordingListSchema, RecordingSchema } from "./recordings.js";
+import type {
+  AppSettingsResponse,
+  Recording,
+  RecordingListQuery,
+  UpdateAppSettingsRequest,
+} from "./recordings.js";
 
 export class ApiError extends Error {
   override readonly name = "ApiError";
@@ -206,6 +222,25 @@ export interface ApiClient {
   /** The signed-in user's UI preferences (theme, terminal, saved tabs). */
   getPreferences(signal?: AbortSignal): Promise<UserPreferences>;
   updatePreferences(body: UpdatePreferencesRequest): Promise<UserPreferences>;
+
+  getSettings(signal?: AbortSignal): Promise<AppSettingsResponse>;
+  updateSettings(body: UpdateAppSettingsRequest): Promise<AppSettingsResponse>;
+
+  startScan(body: StartScanRequest): Promise<Scan>;
+  listScans(signal?: AbortSignal): Promise<ScanSummary[]>;
+  getScan(id: string, signal?: AbortSignal): Promise<Scan>;
+  cancelScan(id: string): Promise<Scan>;
+
+  importPreview(body: ImportPreviewRequest): Promise<ImportPreviewResponse>;
+  importCommit(body: ImportCommitRequest): Promise<ImportCommitResponse>;
+  /** Inventory as CSV (admins; no secrets). */
+  inventoryCsvUrl(): string;
+
+  listRecordings(query?: RecordingListQuery, signal?: AbortSignal): Promise<Recording[]>;
+  getRecording(id: string, signal?: AbortSignal): Promise<Recording>;
+  deleteRecording(id: string): Promise<void>;
+  /** The recording file (asciicast text or Guacamole protocol dump); fetch with the session cookie. */
+  recordingFileUrl(id: string): string;
 }
 
 export function normalizeBaseUrl(baseUrl: string): string {
@@ -459,5 +494,32 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
     getPreferences: (signal) => get(API_ROUTES.preferences, UserPreferencesSchema, signal),
     updatePreferences: (body) => send("PUT", API_ROUTES.preferences, UserPreferencesSchema, body),
+
+    getSettings: (signal) => get(API_ROUTES.settings, AppSettingsResponseSchema, signal),
+    updateSettings: (body) => send("PUT", API_ROUTES.settings, AppSettingsResponseSchema, body),
+
+    startScan: (body) => send("POST", API_ROUTES.discoveryScans, ScanSchema, body),
+    listScans: async (signal) =>
+      (await get(API_ROUTES.discoveryScans, ScanListSchema, signal)).items,
+    getScan: (id, signal) => get(`${API_ROUTES.discoveryScans}/${enc(id)}`, ScanSchema, signal),
+    cancelScan: (id) => send("POST", `${API_ROUTES.discoveryScans}/${enc(id)}/cancel`, ScanSchema),
+
+    importPreview: (body) =>
+      send("POST", API_ROUTES.importPreview, ImportPreviewResponseSchema, body),
+    importCommit: (body) => send("POST", API_ROUTES.importCommit, ImportCommitResponseSchema, body),
+    inventoryCsvUrl: () => `${baseUrl}${API_ROUTES.export}?format=csv`,
+
+    listRecordings: async (query, signal) =>
+      (
+        await get(
+          `${API_ROUTES.recordings}${toQueryString(query as Record<string, string | number | undefined>)}`,
+          RecordingListSchema,
+          signal,
+        )
+      ).items,
+    getRecording: (id, signal) =>
+      get(`${API_ROUTES.recordings}/${enc(id)}`, RecordingSchema, signal),
+    deleteRecording: (id) => remove(`${API_ROUTES.recordings}/${enc(id)}`),
+    recordingFileUrl: (id) => `${baseUrl}${API_ROUTES.recordings}/${enc(id)}/file`,
   };
 }

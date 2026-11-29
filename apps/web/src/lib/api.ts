@@ -17,4 +17,10 @@ export const queryKeys = {
   credentials: ["credentials"] as const,
   users: ["users"] as const,
   audit: (filter: Record<string, string>) => ["audit", filter] as const,
+  settings: ["app-settings"] as const,
+  scans: ["discovery-scans"] as const,
+  scan: (id: string) => ["discovery-scan", id] as const,
+  recordings: (filter: Record<string, string> = {}) => ["recordings", filter] as const,
+  allRecordings: ["recordings"] as const,
+  recording: (id: string) => ["recording", id] as const,
 };
