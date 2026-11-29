@@ -9,8 +9,11 @@ export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;
 export const TunnelSessionStateSchema = z.enum(["pending", "connecting", "ready", "closed"]);
 export type TunnelSessionState = z.infer<typeof TunnelSessionStateSchema>;
 
-/** Protocols that open a session sub-tab: SSH directly, RDP/VNC/Telnet through guacd. */
-export const SessionProtocolSchema = z.enum(["ssh", "rdp", "vnc", "telnet"]);
+/**
+ * Protocols that open a session sub-tab: SSH directly, RDP/VNC/Telnet through guacd, and web
+ * UIs through the built-in reverse proxy.
+ */
+export const SessionProtocolSchema = z.enum(["ssh", "rdp", "vnc", "telnet", "web"]);
 export type SessionProtocol = z.infer<typeof SessionProtocolSchema>;
 
 /** An open (or about to open) remote session. Never contains credentials. */
@@ -32,8 +35,22 @@ export const TunnelSessionSchema = z.object({
 });
 export type TunnelSession = z.infer<typeof TunnelSessionSchema>;
 
+/**
+ * Web tabs: where the proxied site lives. `proxyBase` ("/proxy/<connectionId>/<token>") is a
+ * per-tab capability; the frame loads `proxyBase + startPath`.
+ */
+export const WebSessionInfoSchema = z.object({
+  proxyBase: z.string().startsWith("/proxy/"),
+  startPath: z.string().startsWith("/"),
+  /** The device origin the tab is locked to, e.g. "https://192.168.1.1". */
+  targetOrigin: z.string(),
+});
+export type WebSessionInfo = z.infer<typeof WebSessionInfoSchema>;
+
 export const CreateSessionResponseSchema = z.object({
   session: TunnelSessionSchema,
+  /** Present for web sessions only. */
+  web: WebSessionInfoSchema.optional(),
   /** Single-use, short-lived token for `WS /tunnels/ssh?token=` or `WS /tunnels/guac?token=`. */
   token: z.string().min(32),
   expiresAt: TimestampSchema,

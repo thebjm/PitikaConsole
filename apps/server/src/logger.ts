@@ -32,7 +32,11 @@ export function loggerOptions(
     serializers: {
       req(request: { method: string; url: string; id: string; ip?: string }) {
         // Strip query strings: single-use WebSocket tokens will travel there from Phase 2.
-        const path = request.url.split("?")[0] ?? request.url;
+        let path = request.url.split("?")[0] ?? request.url;
+        // Web tabs carry a per-tab capability token in the path: /proxy/<connection>/<token>/...
+        // Keep the connection id, drop the token and the device path (it can hold secrets too).
+        const proxy = /^\/proxy\/([^/]+)/.exec(path);
+        if (proxy) path = `/proxy/${proxy[1] ?? ""}/***`;
         return { id: request.id, method: request.method, url: path, ip: request.ip };
       },
     },

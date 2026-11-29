@@ -24,5 +24,5 @@ export function patchOptionsText(text: string, key: string, value: unknown): str
 }
 
 export function hasStructuredOptions(protocol: Protocol): boolean {
-  return protocol === "rdp" || protocol === "vnc" || protocol === "telnet";
+  return protocol === "rdp" || protocol === "vnc" || protocol === "telnet" || protocol === "web";
 }

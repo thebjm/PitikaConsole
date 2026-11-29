@@ -110,6 +110,20 @@ const EnvSchema = z.object({
     .min(1)
     .max(100 * 1024)
     .default(2048),
+  PITIKA_WEB_MAX_SESSIONS_PER_USER: z.coerce.number().int().min(1).max(200).default(10),
+  PITIKA_WEB_IDLE_MINUTES: z.coerce
+    .number()
+    .min(1)
+    .max(24 * 60)
+    .default(120),
+  PITIKA_WEB_CONNECT_TIMEOUT_SECONDS: z.coerce.number().int().min(2).max(300).default(10),
+  PITIKA_WEB_RESPONSE_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(3600).default(60),
+  PITIKA_WEB_MAX_REWRITE_MB: z.coerce.number().min(1).max(256).default(8),
+  PITIKA_WEB_MAX_UPLOAD_MB: z.coerce
+    .number()
+    .min(1)
+    .max(100 * 1024)
+    .default(256),
 });
 
 export interface ServerConfig {
@@ -155,6 +169,14 @@ export interface ServerConfig {
   guacdDriveLocalDir: string | undefined;
   guacMaxUploadBytes: number;
   guacMaxDownloadBytes: number;
+  /** Web tabs (built-in reverse proxy). */
+  webMaxSessionsPerUser: number;
+  webIdleMs: number;
+  webConnectTimeoutMs: number;
+  webResponseTimeoutMs: number;
+  /** HTML/CSS larger than this is passed through without URL rewriting. */
+  webMaxRewriteBytes: number;
+  webMaxUploadBytes: number;
 }
 
 export class ConfigError extends Error {
@@ -228,5 +250,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     guacdDriveLocalDir: parsed.PITIKA_GUACD_DRIVE_LOCAL_DIR,
     guacMaxUploadBytes: Math.round(parsed.PITIKA_GUAC_MAX_UPLOAD_MB * 1024 * 1024),
     guacMaxDownloadBytes: Math.round(parsed.PITIKA_GUAC_MAX_DOWNLOAD_MB * 1024 * 1024),
+    webMaxSessionsPerUser: parsed.PITIKA_WEB_MAX_SESSIONS_PER_USER,
+    webIdleMs: parsed.PITIKA_WEB_IDLE_MINUTES * 60_000,
+    webConnectTimeoutMs: parsed.PITIKA_WEB_CONNECT_TIMEOUT_SECONDS * 1000,
+    webResponseTimeoutMs: parsed.PITIKA_WEB_RESPONSE_TIMEOUT_SECONDS * 1000,
+    webMaxRewriteBytes: Math.round(parsed.PITIKA_WEB_MAX_REWRITE_MB * 1024 * 1024),
+    webMaxUploadBytes: Math.round(parsed.PITIKA_WEB_MAX_UPLOAD_MB * 1024 * 1024),
   };
 }

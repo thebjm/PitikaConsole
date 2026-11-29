@@ -26,7 +26,7 @@ export const PROTOCOL_PHASE: Record<Protocol, number> = {
   docker: 5,
 };
 
-export const BUILT_PHASE = 3;
+export const BUILT_PHASE = 4;
 
 export function isProtocolAvailable(protocol: Protocol): boolean {
   return PROTOCOL_PHASE[protocol] <= BUILT_PHASE;
@@ -56,6 +56,16 @@ export function remotePanelRequest(device: Device, connection: Connection): Open
   };
 }
 
+/** Panel request for a new web sub-tab (device web UI through the reverse proxy). */
+export function webPanelRequest(device: Device, connection: Connection): OpenPanelRequest {
+  return {
+    id: `web:${connection.id}:${String(Date.now())}`,
+    component: "web",
+    title: `Web: ${device.name}`,
+    params: { connectionId: connection.id, label: connectionLabel(device, connection) },
+  };
+}
+
 /** The sub-tab that opens a session on this connection, or null when none exists yet. */
 export function connectPanelRequest(
   device: Device,
@@ -64,6 +74,7 @@ export function connectPanelRequest(
   if (!isProtocolAvailable(connection.protocol)) return null;
   if (connection.protocol === "ssh") return sshPanelRequest(device, connection);
   if (isGuacProtocol(connection.protocol)) return remotePanelRequest(device, connection);
+  if (connection.protocol === "web") return webPanelRequest(device, connection);
   return null;
 }
 

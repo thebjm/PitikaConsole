@@ -15,6 +15,7 @@ import { RemotePanel } from "../remote/RemotePanel";
 import { SessionsPanel } from "../ssh/SessionsPanel";
 import { SftpPanel } from "../ssh/SftpPanel";
 import { TerminalPanel } from "../ssh/TerminalPanel";
+import { WebPanel } from "../web/WebPanel";
 import { ServerPanel, WelcomePanel } from "./panels";
 
 const components: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
@@ -28,6 +29,7 @@ const components: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
   security: SecurityPanel,
   terminal: TerminalPanel,
   remote: RemotePanel,
+  web: WebPanel,
   sftp: SftpPanel,
   sessions: SessionsPanel,
 };

@@ -251,6 +251,9 @@ importers:
       ssh2:
         specifier: 1.17.0
         version: 1.17.0
+      ws:
+        specifier: 8.23.0
+        version: 8.23.0
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -285,9 +288,6 @@ importers:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.7)(jsdom@31.0.1)(vite@8.4.0(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
-      ws:
-        specifier: 8.23.0
-        version: 8.23.0
 
   apps/web:
     dependencies:

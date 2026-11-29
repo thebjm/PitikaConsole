@@ -378,8 +378,18 @@ export const ConnectionOptionsSchemas = {
     clipboard: z.boolean().default(true),
   }),
   web: z.strictObject({
+    /** Start page. The tab is locked to this URL's origin (scheme, host and port). */
     url: HttpUrlSchema,
+    /** Accept a self-signed or otherwise untrusted HTTPS certificate on this device. */
     ignoreCert: z.boolean().default(false),
+    /** Host header to send instead of the URL's host (devices behind name-based virtual hosts). */
+    hostHeader: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9.-]{1,253}(?::\d{1,5})?$/, {
+        error: "Enter a host name, optionally :port",
+      })
+      .optional(),
   }),
   winrm: z.strictObject({
     useHttps: z.boolean().default(true),
