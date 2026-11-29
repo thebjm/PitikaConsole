@@ -1,7 +1,10 @@
-# PitikaConsole: server + guacd + Caddy.
+# PitikaConsole: server + guacd + Caddy (+ a one-shot `init` that fixes volume ownership).
 #
+#   cp deploy/.env.example deploy/.env        # optional; defaults = localhost-only
 #   docker compose -f deploy/docker-compose.yml up -d --build
-#   open https://localhost:8443
+#   open https://localhost:8443               # step-by-step guide: docs/DEPLOY.md
+#
+# Settings come from deploy/.env (Compose reads the .env next to this file).
 #
 # Network layout:
 #   edge    : caddy <-> server. Caddy is the ONLY service with a published port, and it is
@@ -12,6 +15,37 @@
 name: pitikaconsole
 
 services:
+  # One-shot helper: guacd and the server both run as uid 1000, but a fresh named volume is owned
+  # by root. This makes the shared recordings volume, the data volume and (if Docker had to create
+  # it) the archive folder writable for uid 1000, then exits. It reuses the server image, so there
+  # is nothing extra to pull (Compose builds it for `server` first; never pulled from a registry).
+  # Runs on every `up`; it never touches files inside the folders.
+  init:
+    image: pitikaconsole/server:0.1.0
+    pull_policy: never
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    read_only: true
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        chown 1000:1000 /recordings /data
+        chmod 770 /recordings
+        chmod 700 /data
+        if [ "$$(stat -c %u /archive)" = "0" ]; then chown 1000:1000 /archive; fi
+    volumes:
+      - pitika-data:/data
+      - pitika-recordings:/recordings
+      - ${PITIKA_ARCHIVE_DIR:-./archive}:/archive
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+
   server:
     build:
       context: ..
@@ -40,28 +74,42 @@ services:
       PITIKA_GUACD_DRIVE_ROOT: ${PITIKA_GUACD_DRIVE_ROOT:-/tmp}
       PITIKA_GUAC_MAX_UPLOAD_MB: ${PITIKA_GUAC_MAX_UPLOAD_MB:-200}
       PITIKA_GUAC_MAX_DOWNLOAD_MB: ${PITIKA_GUAC_MAX_DOWNLOAD_MB:-2048}
-      # Session recordings (Phase 6B). SSH recordings go to /app/data/recordings by default.
-      # RDP/VNC/Telnet recordings need a folder shared with guacd; to enable them, uncomment
-      # these two lines, the pitika-recordings volume lines below (server and guacd) and the
-      # volume at the bottom. guacd writes as its own non-root user (check with
-      # `docker compose exec guacd id`), so the volume must be writable by that uid and
-      # readable by the server's user.
-      # PITIKA_GUACD_RECORDING_DIR: /recordings
-      # PITIKA_RECORDING_LOCAL_DIR: /app/recordings
+      # Session recordings. SSH recordings are staged in /app/data/recordings. RDP/VNC/Telnet
+      # recordings are written by guacd to /recordings, which is the same pitika-recordings
+      # volume the server sees as /app/recordings (both run as uid 1000; `init` sets ownership).
+      # Finished recordings then move to the storage chosen on the Recordings page: built-in,
+      # "Folder on this server" (use /archive/... — the PITIKA_ARCHIVE_DIR bind mount), SFTP or
+      # SMB (smbclient is in the image).
+      PITIKA_GUACD_RECORDING_DIR: /recordings
+      PITIKA_RECORDING_LOCAL_DIR: /app/recordings
     expose:
       - "8080"
     networks:
       - edge
       - backend
+    # Lets device entries reach services on the Docker host itself as host.docker.internal.
+    # Inside a container 127.0.0.1 is the container, not nmsserver: use the host's LAN IP or this.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
+      init:
+        condition: service_completed_successfully
       guacd:
         condition: service_started
     read_only: true
     tmpfs:
       - /tmp
+      # smbclient's lock/cache/state folders (the root FS is read-only).
+      - /var/cache/samba:uid=1000,gid=1000,mode=0700
+      - /var/lib/samba:uid=1000,gid=1000,mode=0700
+      - /var/lib/samba/private:uid=1000,gid=1000,mode=0700
+      - /run/samba:uid=1000,gid=1000,mode=0700
     volumes:
       - pitika-data:/app/data
-      # - pitika-recordings:/app/recordings
+      - pitika-recordings:/app/recordings
+      # "Folder on this server" recording storage. Create the host folder first (owned by your
+      # user, uid 1000); a NAS share mounted on the host can live here too.
+      - ${PITIKA_ARCHIVE_DIR:-./archive}:/archive
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -87,13 +135,19 @@ services:
       - "4822"
     networks:
       - backend
+    depends_on:
+      init:
+        condition: service_completed_successfully
     # RDP drive folders (/tmp/pitika-<session>) stay in memory, capped, and vanish on restart.
     tmpfs:
       - /tmp:size=${PITIKA_GUACD_DRIVE_TMPFS_SIZE:-1g},mode=1777
-    # volumes:
-    #   - pitika-recordings:/recordings
+    # Session recordings (guacd 1.6.0 runs as user guacd, uid 1000 — same as the server).
+    volumes:
+      - pitika-recordings:/recordings
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
 
   caddy:
     image: caddy:2.11.9-alpine
@@ -101,7 +155,11 @@ services:
     ports:
       - "${PITIKA_BIND_ADDRESS:-127.0.0.1}:${PITIKA_HTTPS_PORT:-8443}:443"
     environment:
+      # One or more addresses, comma-separated, e.g. "localhost, 192.168.77.129".
       PITIKA_SITE_ADDRESS: ${PITIKA_SITE_ADDRESS:-localhost}
+      # Certificate name used when a browser connects by IP address (no SNI). Set it to the IP
+      # people type, e.g. 192.168.77.129. Leave as localhost for SSH-tunnel-only use.
+      PITIKA_DEFAULT_SNI: ${PITIKA_DEFAULT_SNI:-localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -122,4 +180,4 @@ volumes:
   pitika-data: {}
   caddy-data: {}
   caddy-config: {}
-  # pitika-recordings: {}
+  pitika-recordings: {}

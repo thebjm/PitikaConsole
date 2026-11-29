@@ -14,3 +14,14 @@ recordings
 deploy/data
 docs
 *.log
+# Runtime data and secrets anywhere in the tree (e.g. a dev apps/server/data with
+# pitikaconsole.db + auth.key) must never enter the image build context.
+**/data
+**/.env
+**/*.key
+**/*.db-wal
+**/*.db-shm
+**/*.cast
+deploy/archive
+backups
+pitika-root.crt

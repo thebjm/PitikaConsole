@@ -141,6 +141,10 @@ Other scripts:
 
 ## Quick start: Docker Compose (server + guacd + Caddy)
 
+**Full step-by-step guide: [docs/DEPLOY.md](docs/DEPLOY.md)** — localhost-only or LAN mode,
+trusting the certificate on Windows/Android, moving data from a dev install, backup/restore,
+updates and troubleshooting. Settings live in `deploy/.env` (copy `deploy/.env.example`).
+
 ### Linux
 
 ```bash
@@ -176,8 +180,8 @@ Install Certificate → Local Machine → Trusted Root Certification Authorities
 
 Stop the stack with `docker compose -f deploy/docker-compose.yml down`.
 
-Settings are environment variables; copy `.env.example` to `.env` next to the compose file or
-export them. Defaults keep everything on loopback.
+Compose settings live in `deploy/.env` (copy `deploy/.env.example`); defaults keep everything on
+loopback. See [docs/DEPLOY.md](docs/DEPLOY.md) for LAN access.
 
 ## Configuration
 

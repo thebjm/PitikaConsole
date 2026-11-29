@@ -23,7 +23,7 @@ export function WelcomePanel() {
     <div className="h-full overflow-y-auto p-6 text-slate-700 dark:text-slate-300">
       <div className="flex items-center gap-3">
         <img
-          src="/brand/icon-192.png"
+          src="/brand/home-icon.png"
           alt=""
           width={56}
           height={56}
