@@ -25,7 +25,7 @@ export function Button({
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-sky-500 disabled:cursor-not-allowed ${BUTTON_STYLES[variant]} ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium pointer-coarse:min-h-10 focus-visible:outline-2 focus-visible:outline-sky-500 disabled:cursor-not-allowed ${BUTTON_STYLES[variant]} ${className}`}
       {...props}
     />
   );
@@ -165,7 +165,7 @@ export function Dialog({
       aria-label={title}
       onClose={onClose}
       onCancel={onClose}
-      className="m-auto w-full max-w-sm rounded-xl border border-slate-200 bg-white p-5 text-slate-900 backdrop:bg-slate-950/50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+      className="m-auto w-[calc(100vw-2rem)] max-w-sm rounded-xl border border-slate-200 bg-white p-5 text-slate-900 backdrop:bg-slate-950/50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
     >
       <h2 className="mb-3 text-base font-semibold">{title}</h2>
       {open ? children : null}

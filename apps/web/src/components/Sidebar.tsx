@@ -11,8 +11,11 @@ import { editPanelRequest, connectPanelRequest } from "../lib/connect";
 import { ConnectChooser } from "../features/inventory/ConnectChooser";
 
 interface SidebarProps {
+  /** Phone/narrow screens: the device list is a drawer shown over the tabs. */
   open: boolean;
   onClose: () => void;
+  /** Wide screens: the user hid the sidebar to give the tabs more room. */
+  collapsed?: boolean;
 }
 
 const DOT: Record<DeviceStatusValue, string> = {
@@ -307,7 +310,7 @@ const CHIP = "rounded-full border px-2 py-0.5 text-xs";
 const CHIP_OFF = "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300";
 
 /** Device tree: nested groups, tag and favorite filters, search, and live online/offline dots. */
-export function Sidebar({ open, onClose }: SidebarProps) {
+export function Sidebar({ open, onClose, collapsed = false }: SidebarProps) {
   const canEdit = useHasRole("operator");
   const openPanel = useWorkspaceStore((s) => s.openPanel);
   const [query, setQuery] = useState("");
@@ -354,7 +357,7 @@ export function Sidebar({ open, onClose }: SidebarProps) {
   return (
     <aside
       aria-label="Devices"
-      className={`${open ? "flex" : "hidden"} absolute inset-y-0 left-0 z-20 w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white md:static md:flex md:w-64 dark:border-slate-800 dark:bg-slate-900`}
+      className={`${open ? "flex" : "hidden"} absolute inset-y-0 left-0 z-20 w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-xl md:static md:w-64 md:shadow-none ${collapsed ? "md:hidden" : "md:flex"} dark:border-slate-800 dark:bg-slate-900`}
     >
       <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
         <h2 className="text-xs font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">

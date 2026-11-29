@@ -27,3 +27,102 @@ body {
 .pc-focus-mode .dv-tabs-and-actions-container {
   display: none !important;
 }
+/* ── Accent presets (Phase 6): remap Tailwind's sky palette, used for every accent. ── */
+html[data-accent="emerald"] {
+  --color-sky-50: oklch(97.9% 0.021 166.113);
+  --color-sky-100: oklch(95% 0.052 163.051);
+  --color-sky-200: oklch(90.5% 0.093 164.15);
+  --color-sky-300: oklch(84.5% 0.143 164.978);
+  --color-sky-400: oklch(76.5% 0.177 163.223);
+  --color-sky-500: oklch(69.6% 0.17 162.48);
+  --color-sky-600: oklch(59.6% 0.145 163.225);
+  --color-sky-700: oklch(50.8% 0.118 165.612);
+  --color-sky-800: oklch(43.2% 0.095 166.913);
+  --color-sky-900: oklch(37.8% 0.077 168.94);
+  --color-sky-950: oklch(26.2% 0.051 172.552);
+}
+html[data-accent="violet"] {
+  --color-sky-50: oklch(96.9% 0.016 293.756);
+  --color-sky-100: oklch(94.3% 0.029 294.588);
+  --color-sky-200: oklch(89.4% 0.057 293.283);
+  --color-sky-300: oklch(81.1% 0.111 293.571);
+  --color-sky-400: oklch(70.2% 0.183 293.541);
+  --color-sky-500: oklch(60.6% 0.25 292.717);
+  --color-sky-600: oklch(54.1% 0.281 293.009);
+  --color-sky-700: oklch(49.1% 0.27 292.581);
+  --color-sky-800: oklch(43.2% 0.232 292.759);
+  --color-sky-900: oklch(38% 0.189 293.745);
+  --color-sky-950: oklch(28.3% 0.141 291.089);
+}
+html[data-accent="amber"] {
+  --color-sky-50: oklch(98.7% 0.022 95.277);
+  --color-sky-100: oklch(96.2% 0.059 95.617);
+  --color-sky-200: oklch(92.4% 0.12 95.746);
+  --color-sky-300: oklch(87.9% 0.169 91.605);
+  --color-sky-400: oklch(82.8% 0.189 84.429);
+  --color-sky-500: oklch(76.9% 0.188 70.08);
+  --color-sky-600: oklch(66.6% 0.179 58.318);
+  --color-sky-700: oklch(55.5% 0.163 48.998);
+  --color-sky-800: oklch(47.3% 0.137 46.201);
+  --color-sky-900: oklch(41.4% 0.112 45.904);
+  --color-sky-950: oklch(27.9% 0.077 45.635);
+}
+html[data-accent="teal"] {
+  --color-sky-50: oklch(98.4% 0.014 180.72);
+  --color-sky-100: oklch(95.3% 0.051 180.801);
+  --color-sky-200: oklch(91% 0.096 180.426);
+  --color-sky-300: oklch(85.5% 0.138 181.071);
+  --color-sky-400: oklch(77.7% 0.152 181.912);
+  --color-sky-500: oklch(70.4% 0.14 182.503);
+  --color-sky-600: oklch(60% 0.118 184.704);
+  --color-sky-700: oklch(51.1% 0.096 186.391);
+  --color-sky-800: oklch(43.7% 0.078 188.216);
+  --color-sky-900: oklch(38.6% 0.063 188.416);
+  --color-sky-950: oklch(27.7% 0.046 192.524);
+}
+html[data-accent="pitika"] {
+  --color-sky-50: oklch(98.4% 0.019 200.873);
+  --color-sky-100: oklch(95.6% 0.045 203.388);
+  --color-sky-200: oklch(91.7% 0.08 205.041);
+  --color-sky-300: oklch(86.5% 0.127 207.078);
+  --color-sky-400: oklch(78.9% 0.154 211.53);
+  --color-sky-500: oklch(71.5% 0.143 215.221);
+  --color-sky-600: oklch(60.9% 0.126 221.723);
+  --color-sky-700: oklch(52% 0.105 223.128);
+  --color-sky-800: oklch(45% 0.085 224.283);
+  --color-sky-900: oklch(39.8% 0.07 227.392);
+  --color-sky-950: oklch(30.2% 0.056 229.695);
+}
+
+/* "Pitika" preset: the logo's navy surfaces in dark mode and a pitika-yellow active tab. */
+html.dark[data-accent="pitika"] {
+  --color-slate-950: #050a14;
+  --color-slate-900: #0b1220;
+  --color-slate-800: #16223b;
+  --color-slate-700: #22324f;
+}
+html.dark[data-accent="pitika"] .dv-dockview {
+  --dv-group-view-background-color: #0b1220;
+  --dv-tabs-and-actions-container-background-color: #050a14;
+  --dv-activegroup-visiblepanel-tab-background-color: #0b1220;
+  --dv-inactivegroup-visiblepanel-tab-background-color: #0b1220;
+  --dv-activegroup-hiddenpanel-tab-background-color: #050a14;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: #050a14;
+}
+html[data-accent="pitika"] .dv-tab.dv-active-tab {
+  box-shadow: inset 0 -2px 0 #facc15;
+}
+
+/* Touch screens: taller sub-tabs and their close buttons are easier to hit. */
+@media (pointer: coarse) {
+  .dv-dockview {
+    --dv-tabs-and-actions-container-height: 40px;
+    --dv-tab-close-icon-size: 18px;
+  }
+}
+
+/* Phone layout: one sub-tab area, tab strip scrolls sideways. */
+[data-layout="phone"] .dv-tabs-container {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}

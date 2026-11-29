@@ -51,57 +51,59 @@ export function SessionsPanel() {
         ) : sessions.data.length === 0 ? (
           <p className="text-slate-500">No active sessions.</p>
         ) : (
-          <table className="w-full text-left text-xs">
-            <thead className="text-slate-500">
-              <tr>
-                <th className="py-1 font-medium">Device</th>
-                <th className="py-1 font-medium">User</th>
-                <th className="py-1 font-medium">State</th>
-                <th className="py-1 font-medium">Since</th>
-                <th className="py-1">
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.data.map((s) => (
-                <tr key={s.id} className="border-t border-slate-100 dark:border-slate-800">
-                  <td className="py-1">
-                    <span className="mr-1 rounded bg-slate-100 px-1 text-[10px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      {s.protocol}
-                    </span>
-                    {s.deviceName}{" "}
-                    <span className="text-slate-500">
-                      ({s.host}:{s.port}
-                      {s.jumpHost ? ` via ${s.jumpHost}` : ""})
-                    </span>
-                    {s.sftpOpen ? <span className="ml-1 text-slate-500">· files</span> : null}
-                  </td>
-                  <td className="py-1">
-                    {s.username}
-                    {s.userId === session.user.id ? " (you)" : ""}
-                  </td>
-                  <td className="py-1">{s.state}</td>
-                  <td className="py-1 whitespace-nowrap">
-                    {new Date(s.readyAt ?? s.createdAt).toLocaleString()}
-                  </td>
-                  <td className="py-1 text-right">
-                    <Button
-                      variant="ghost"
-                      className="!px-2 !py-0.5 text-xs"
-                      disabled={terminate.isPending}
-                      onClick={() => {
-                        if (window.confirm(`End the session on ${s.deviceName}?`))
-                          terminate.mutate(s.id);
-                      }}
-                    >
-                      End
-                    </Button>
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[36rem] text-left text-xs">
+              <thead className="text-slate-500">
+                <tr>
+                  <th className="py-1 font-medium">Device</th>
+                  <th className="py-1 font-medium">User</th>
+                  <th className="py-1 font-medium">State</th>
+                  <th className="py-1 font-medium">Since</th>
+                  <th className="py-1">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {sessions.data.map((s) => (
+                  <tr key={s.id} className="border-t border-slate-100 dark:border-slate-800">
+                    <td className="py-1">
+                      <span className="mr-1 rounded bg-slate-100 px-1 text-[10px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {s.protocol}
+                      </span>
+                      {s.deviceName}{" "}
+                      <span className="text-slate-500">
+                        ({s.host}:{s.port}
+                        {s.jumpHost ? ` via ${s.jumpHost}` : ""})
+                      </span>
+                      {s.sftpOpen ? <span className="ml-1 text-slate-500">· files</span> : null}
+                    </td>
+                    <td className="py-1">
+                      {s.username}
+                      {s.userId === session.user.id ? " (you)" : ""}
+                    </td>
+                    <td className="py-1">{s.state}</td>
+                    <td className="py-1 whitespace-nowrap">
+                      {new Date(s.readyAt ?? s.createdAt).toLocaleString()}
+                    </td>
+                    <td className="py-1 text-right">
+                      <Button
+                        variant="ghost"
+                        className="!px-2 !py-0.5 text-xs"
+                        disabled={terminate.isPending}
+                        onClick={() => {
+                          if (window.confirm(`End the session on ${s.deviceName}?`))
+                            terminate.mutate(s.id);
+                        }}
+                      >
+                        End
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {terminate.error ? <ErrorText error={terminate.error} /> : null}
       </section>
@@ -122,52 +124,54 @@ export function SessionsPanel() {
         ) : hostKeys.data.length === 0 ? (
           <p className="text-slate-500">No host keys yet.</p>
         ) : (
-          <table className="w-full text-left text-xs">
-            <thead className="text-slate-500">
-              <tr>
-                <th className="py-1 font-medium">Host</th>
-                <th className="py-1 font-medium">Key</th>
-                <th className="py-1 font-medium">Last seen</th>
-                <th className="py-1">
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {hostKeys.data.map((k) => (
-                <tr key={k.id} className="border-t border-slate-100 dark:border-slate-800">
-                  <td className="py-1 whitespace-nowrap">
-                    {k.host}:{k.port}
-                  </td>
-                  <td className="py-1 font-mono break-all">
-                    <span className="text-slate-500">{k.algorithm}</span> {k.fingerprint}
-                  </td>
-                  <td className="py-1 whitespace-nowrap">
-                    {new Date(k.lastSeenAt).toLocaleString()}
-                  </td>
-                  <td className="py-1 text-right">
-                    {isAdmin ? (
-                      <Button
-                        variant="ghost"
-                        className="!px-2 !py-0.5 text-xs"
-                        disabled={forget.isPending}
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              `Forget the key of ${k.host}:${String(k.port)}? The next connection will ask you to trust whatever key it presents.`,
-                            )
-                          )
-                            forget.mutate(k.id);
-                        }}
-                      >
-                        Forget
-                      </Button>
-                    ) : null}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[36rem] text-left text-xs">
+              <thead className="text-slate-500">
+                <tr>
+                  <th className="py-1 font-medium">Host</th>
+                  <th className="py-1 font-medium">Key</th>
+                  <th className="py-1 font-medium">Last seen</th>
+                  <th className="py-1">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {hostKeys.data.map((k) => (
+                  <tr key={k.id} className="border-t border-slate-100 dark:border-slate-800">
+                    <td className="py-1 whitespace-nowrap">
+                      {k.host}:{k.port}
+                    </td>
+                    <td className="py-1 font-mono break-all">
+                      <span className="text-slate-500">{k.algorithm}</span> {k.fingerprint}
+                    </td>
+                    <td className="py-1 whitespace-nowrap">
+                      {new Date(k.lastSeenAt).toLocaleString()}
+                    </td>
+                    <td className="py-1 text-right">
+                      {isAdmin ? (
+                        <Button
+                          variant="ghost"
+                          className="!px-2 !py-0.5 text-xs"
+                          disabled={forget.isPending}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Forget the key of ${k.host}:${String(k.port)}? The next connection will ask you to trust whatever key it presents.`,
+                              )
+                            )
+                              forget.mutate(k.id);
+                          }}
+                        >
+                          Forget
+                        </Button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {forget.error ? <ErrorText error={forget.error} /> : null}
       </section>

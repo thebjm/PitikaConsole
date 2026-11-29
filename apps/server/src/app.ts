@@ -44,6 +44,7 @@ import type { KdfParams } from "./vault/crypto.js";
 import { Vault, VaultLockedError } from "./vault/vault.js";
 import { vaultRoutes } from "./vault/routes.js";
 import { SERVER_VERSION } from "./version.js";
+import { preferenceRoutes } from "./auth/preference-routes.js";
 
 export interface BuildAppOptions {
   config: ServerConfig;
@@ -91,6 +92,19 @@ export const CONTENT_SECURITY_POLICY = {
     upgradeInsecureRequests: null,
   },
 };
+
+/**
+ * Cache policy for the built web app. Vite's hashed bundles under /assets/ never change, so they
+ * may be cached for a year; everything else (index.html, sw.js, the manifest, icons) is
+ * revalidated on every load so a new release, and its service worker, are picked up at once.
+ */
+export function staticCacheControl(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  if (/\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$/.test(normalized)) {
+    return "public, max-age=31536000, immutable";
+  }
+  return "no-cache";
+}
 
 const STATUS_CODES: Record<number, string> = {
   400: "bad_request",
@@ -367,20 +381,30 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(guacRoutes, { ctx });
   await app.register(webProxyRoutes, { ctx });
   await app.register(serviceRoutes, { ctx });
+  await app.register(preferenceRoutes, { ctx, now });
 
   const webRoot = config.webDistDir === undefined ? undefined : resolve(config.webDistDir);
   if (webRoot !== undefined) {
     if (!existsSync(resolve(webRoot, "index.html"))) {
       throw new Error(`PITIKA_WEB_DIST_DIR has no index.html: ${webRoot}`);
     }
-    await app.register(fastifyStatic, { root: webRoot, index: ["index.html"], wildcard: false });
+    await app.register(fastifyStatic, {
+      root: webRoot,
+      index: ["index.html"],
+      wildcard: false,
+      // fastify-static's own Cache-Control is replaced by staticCacheControl() below.
+      cacheControl: false,
+      setHeaders: (reply, filePath) => {
+        void reply.header("cache-control", staticCacheControl(filePath));
+      },
+    });
   }
 
   app.setNotFoundHandler((request, reply) => {
     const path = request.url.split("?")[0] ?? "";
     // Single-page app: unknown non-API GETs get index.html so client routes survive a reload.
     if (webRoot !== undefined && request.method === "GET" && !path.startsWith(API_PREFIX)) {
-      return reply.type("text/html").sendFile("index.html");
+      return reply.type("text/html").header("cache-control", "no-cache").sendFile("index.html");
     }
     const body: ApiErrorBody = { error: { code: "not_found", message: "Not found" } };
     return reply.code(404).send(body);

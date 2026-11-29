@@ -13,6 +13,15 @@ import { useSessionViewStore } from "../stores/sessionView";
 import { useDeviceStatusStore } from "../stores/deviceStatus";
 import { SessionContext } from "../lib/session";
 import { adminSession, mockApi } from "../test/fakeApi";
+import { DEFAULT_PREFERENCES } from "@pitikaconsole/shared";
+import { useApplyTheme } from "../lib/applyTheme";
+import { usePreferencesStore } from "../stores/preferences";
+
+/** AppShell as main.tsx mounts it: the theme hook lives at the root. */
+function ThemedShell() {
+  useApplyTheme();
+  return <AppShell />;
+}
 
 function withQuery(ui: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -50,12 +59,15 @@ beforeEach(() => {
       idleTimeoutSeconds: 900,
       autoLockAt: null,
     },
+    "GET /api/v1/me/preferences": DEFAULT_PREFERENCES,
+    "PUT /api/v1/me/preferences": DEFAULT_PREFERENCES,
     "POST /api/v1/ws/ticket": () => ({
       status: 401,
       body: { error: { code: "unauthorized", message: "no" } },
     }),
   });
   useDeviceStatusStore.setState({ byId: {} });
+  usePreferencesStore.getState().reset();
   useThemeStore.getState().setTheme("dark");
   useControlChannelStore.setState({ status: "connecting", latencyMs: null });
 });
@@ -162,12 +174,12 @@ describe("Sidebar", () => {
 
 describe("AppShell", () => {
   it("renders header, device sidebar, workspace and status bar, and applies the theme", async () => {
-    render(withSession(<AppShell />));
+    render(withSession(<ThemedShell />));
     expect(screen.getByText("PitikaConsole", { selector: "span" })).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "Devices" })).toBeInTheDocument();
     expect(await screen.findByText("Vault locked.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /admin/ })).toBeInTheDocument();
-    expect(screen.getByTestId("workspace")).toBeInTheDocument();
+    expect(await screen.findByTestId("workspace")).toBeInTheDocument();
     expect(document.documentElement).toHaveClass("dark");
 
     await userEvent.click(screen.getByRole("button", { name: "Switch to light theme" }));
@@ -175,6 +187,30 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByTestId("server-status")).toHaveTextContent("Server v0.1.0");
     });
+  });
+
+  it("on a phone the device list is a drawer with a backdrop; Ctrl+K opens the palette", async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 390;
+    window.dispatchEvent(new Event("resize"));
+    try {
+      render(withSession(<ThemedShell />));
+      const shell = await screen.findByTestId("workspace");
+      expect(shell).toHaveAttribute("data-layout", "phone");
+      const toggle = screen.getByRole("button", { name: "Toggle device list" });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await userEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await userEvent.click(screen.getByTestId("drawer-backdrop"));
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByTestId("drawer-backdrop")).toBeNull();
+
+      await userEvent.keyboard("{Control>}k{/Control}");
+      expect(await screen.findByRole("combobox")).toHaveFocus();
+    } finally {
+      window.innerWidth = width;
+      window.dispatchEvent(new Event("resize"));
+    }
   });
 
   it("hides the header, sidebar, banner and status bar in Focus mode and brings them back", async () => {
@@ -186,7 +222,7 @@ describe("AppShell", () => {
     expect(screen.queryByText("PitikaConsole", { selector: "span" })).not.toBeVisible();
     expect(screen.queryByRole("complementary", { name: "Devices" })).toBeNull();
     expect(screen.queryByText("Vault locked.")).toBeNull();
-    expect(screen.getByTestId("workspace")).toBeVisible();
+    expect(await screen.findByTestId("workspace")).toBeVisible();
     expect(screen.getByTestId("workspace").parentElement).toHaveClass("pc-focus-mode");
     act(() => {
       useSessionViewStore.getState().releaseFocus("someone-else");

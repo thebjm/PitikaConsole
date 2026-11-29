@@ -30,6 +30,11 @@ export default tseslint.config(
     languageOptions: { globals: globals.node },
   },
   {
+    // The service worker is a plain script run by the browser (see apps/web/sw/sw.js).
+    files: ["apps/web/sw/**/*.js"],
+    languageOptions: { sourceType: "script", globals: globals.serviceworker },
+  },
+  {
     files: ["apps/server/**/*.ts", "packages/**/*.ts", "tests/**/*.ts"],
     languageOptions: { globals: globals.node },
   },

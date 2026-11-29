@@ -210,7 +210,7 @@ export function ServicesPanel({ params }: IDockviewPanelProps<ServicesPanelParam
         </p>
       ) : null}
 
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         <div className="min-h-0 flex-1 overflow-auto px-4 py-2">
           <table className="w-full min-w-[640px] text-left">
             <thead className="sticky top-0 bg-white text-xs text-slate-500 dark:bg-slate-950">
@@ -309,7 +309,7 @@ export function ServicesPanel({ params }: IDockviewPanelProps<ServicesPanelParam
         {detailsFor ? (
           <aside
             aria-label={`Details of ${detailsFor.name}`}
-            className="w-80 shrink-0 overflow-auto border-l border-slate-200 p-3 text-xs dark:border-slate-800"
+            className="absolute inset-y-0 right-0 z-10 w-[min(20rem,100%)] shrink-0 overflow-auto border-l border-slate-200 bg-white p-3 text-xs shadow-xl md:static md:w-80 md:shadow-none dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="mb-2 flex items-center gap-2">
               <h2 className="font-mono text-sm font-semibold break-all">{detailsFor.name}</h2>

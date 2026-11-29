@@ -244,6 +244,17 @@ Live SSH sessions are kept in memory only (they cannot outlive the process).
 
 Append-only: no update or delete routes.
 
+### UserPreferences (Phase 6)
+
+| Field      | Type                   | Notes                                                      |
+| ---------- | ---------------------- | ---------------------------------------------------------- |
+| user_id    | uuid, PK, FK → User    | cascade delete                                             |
+| data       | JSON text (max 64 KiB) | theme, accent, terminal, restoreTabs, recent, saved layout |
+| updated_at | timestamp              |                                                            |
+
+UI state only: no secrets, tokens or session ids (the saved layout keeps tab ids, titles and a
+whitelist of params). Not audited. Migration `0003_user_preferences.sql`.
+
 ## 6. API outline (`/api/v1`)
 
 All bodies are JSON validated by zod schemas in `packages/shared`. "Role" is the minimum role.
@@ -285,6 +296,7 @@ All bodies are JSON validated by zod schemas in `packages/shared`. "Role" is the
 | `POST /services/:connectionId/items/:name/actions` `{action, confirm: true}`                                                                      | operator                             | **5**       | start / stop / restart; confirm flag required; audited `service.<action>`                       |
 | `POST /services/:connectionId/items/:name/logs`                                                                                                   | operator                             | **5**       | Single-use 30 s ticket for the log WebSocket; audited `service.logs`                            |
 | `WS /tunnels/logs?token=`                                                                                                                         | token                                | **5**       | `journalctl -f` / container logs stream                                                         |
+| `GET /me/preferences`, `PUT /me/preferences`                                                                                                      | viewer (own document only)           | **6**       | Per-user UI settings and saved tabs; PUT merges a partial, strict body                          |
 | `POST /discovery/scans`, `GET /discovery/scans/:id`                                                                                               | operator                             | 6           | Sweep / mDNS / nmap                                                                             |
 | `POST /import/{mremoteng,putty,guacamole}`                                                                                                        | admin                                | 6           | Importers (export shipped in Phase 1)                                                           |
 | `GET /recordings`, `GET /recordings/:id`                                                                                                          | admin                                | 6           | guacd session recordings playback                                                               |

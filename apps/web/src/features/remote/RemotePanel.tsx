@@ -767,6 +767,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
           ref={viewportRef}
           tabIndex={0}
           data-testid="remote-viewport"
+          data-session-keys
           aria-label={`Remote screen of ${label}`}
           className={`absolute inset-0 bg-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${fit ? "overflow-hidden" : "overflow-auto"}`}
           onMouseDown={() => viewportRef.current?.focus()}

@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { FunctionComponent } from "react";
 import { DockviewReact, themeDark, themeLight } from "dockview-react";
-import type { DockviewReadyEvent, IDockviewPanelProps } from "dockview-react";
+import type { DockviewApi, DockviewReadyEvent, IDockviewPanelProps } from "dockview-react";
+import { useLayoutMode } from "../../lib/layoutMode";
+import { RESTORE_COMPONENT, sanitizeLayout } from "../../lib/tabRestore";
+import { addWelcome, restoreTabs } from "./restore";
+import { usePreferencesStore } from "../../stores/preferences";
 import { useThemeStore } from "../../stores/theme";
 import { useWorkspaceStore } from "../../stores/workspace";
 import type { PanelKind } from "../../stores/workspace";
@@ -14,12 +18,18 @@ import { DevicesPanel } from "../inventory/DevicesPanel";
 import { RemotePanel } from "../remote/RemotePanel";
 import { ServicesPanel } from "../services/ServicesPanel";
 import { SessionsPanel } from "../ssh/SessionsPanel";
+import { SettingsPanel } from "../settings/SettingsPanel";
 import { SftpPanel } from "../ssh/SftpPanel";
 import { TerminalPanel } from "../ssh/TerminalPanel";
 import { WebPanel } from "../web/WebPanel";
 import { ServerPanel, WelcomePanel } from "./panels";
+import { RestorePanel } from "./RestorePanel";
 
-const components: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
+const components: Record<
+  PanelKind | typeof RESTORE_COMPONENT,
+  FunctionComponent<IDockviewPanelProps>
+> = {
+  [RESTORE_COMPONENT]: RestorePanel as FunctionComponent<IDockviewPanelProps>,
   welcome: WelcomePanel,
   server: ServerPanel,
   device: DevicePanel,
@@ -33,23 +43,33 @@ const components: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
   web: WebPanel,
   sftp: SftpPanel,
   sessions: SessionsPanel,
+  settings: SettingsPanel,
   services: ServicesPanel,
 };
+
+const LAYOUT_SAVE_DELAY_MS = 500;
 
 /** The sub-tab area. Every session (SSH, RDP, VNC, web, services) becomes a dockview panel. */
 export function Workspace() {
   const theme = useThemeStore((state) => state.theme);
   const setApi = useWorkspaceStore((state) => state.setApi);
+  const api = useWorkspaceStore((state) => state.api);
+  const layoutMode = useLayoutMode();
+  const phone = layoutMode === "phone";
   // Keep the dockview API in a ref so a remount (React StrictMode runs effect
   // cleanup and setup twice in development) can publish it again: dockview
   // only fires onReady once per instance.
-  const apiRef = useRef<DockviewReadyEvent["api"] | null>(null);
+  const apiRef = useRef<DockviewApi | null>(null);
+  const phoneRef = useRef(phone);
+  useEffect(() => {
+    phoneRef.current = phone;
+  }, [phone]);
 
   const onReady = useCallback(
     (event: DockviewReadyEvent) => {
       apiRef.current = event.api;
       setApi(event.api);
-      event.api.addPanel({ id: "welcome", component: "welcome", title: "Welcome" });
+      if (!restoreTabs(event.api, phoneRef.current)) addWelcome(event.api);
     },
     [setApi],
   );
@@ -61,12 +81,37 @@ export function Workspace() {
     };
   }, [setApi]);
 
+  // Save the layout (debounced) whenever tabs open, close, move or resize.
+  useEffect(() => {
+    if (!api) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const save = () => {
+      const { prefs, saveLayout } = usePreferencesStore.getState();
+      if (!prefs.restoreTabs) return;
+      saveLayout(sanitizeLayout(api.toJSON(), new Date().toISOString()));
+    };
+    const subscription = api.onDidLayoutChange(() => {
+      clearTimeout(timer);
+      timer = setTimeout(save, LAYOUT_SAVE_DELAY_MS);
+    });
+    return () => {
+      subscription.dispose();
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        save();
+      }
+    };
+  }, [api]);
+
   return (
-    <div className="h-full w-full" data-testid="workspace">
+    <div className="h-full w-full" data-testid="workspace" data-layout={layoutMode}>
       <DockviewReact
         components={components}
         onReady={onReady}
         theme={theme === "dark" ? themeDark : themeLight}
+        // Phone: one tab strip, no drag-to-split (a long-press would start a drag).
+        disableDnd={phone}
+        singleTabMode={phone ? "fullwidth" : "default"}
       />
     </div>
   );

@@ -40,6 +40,26 @@ export function createWebPlatform(): Platform {
     getPageOrigin: () => window.location.origin,
     isStandalone: () => window.matchMedia("(display-mode: standalone)").matches,
     prefersDarkScheme: () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+    onDarkSchemeChange: (listener) => {
+      const query = window.matchMedia("(prefers-color-scheme: dark)");
+      const onChange = (event: MediaQueryListEvent) => {
+        listener(event.matches);
+      };
+      query.addEventListener("change", onChange);
+      return () => {
+        query.removeEventListener("change", onChange);
+      };
+    },
+    onViewportResize: (listener) => {
+      const onResize = () => {
+        listener(window.innerWidth);
+      };
+      window.addEventListener("resize", onResize);
+      return () => {
+        window.removeEventListener("resize", onResize);
+      };
+    },
+    viewportWidth: () => window.innerWidth,
     storage: browserStorage(),
     clipboard: {
       readText: async () => {

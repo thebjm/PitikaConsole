@@ -109,6 +109,23 @@ export function needsCredential(protocol: Protocol): boolean {
   return protocol === "ssh";
 }
 
+/**
+ * Why this connection can't be opened by this user, or null when it can. Shared by the connect
+ * chooser, the command palette and restored tabs, so all three follow the same rules.
+ */
+export function connectionBlockReason(connection: Connection, canConnect: boolean): string | null {
+  const deferred = DEFERRED_PROTOCOLS[connection.protocol];
+  if (deferred !== undefined) return deferred;
+  if (!isProtocolAvailable(connection.protocol)) {
+    return `Coming in Phase ${String(PROTOCOL_PHASE[connection.protocol])}`;
+  }
+  if (!canConnect && !viewerCanOpen(connection.protocol)) return "Viewers can't open sessions";
+  if (connection.credentialId === null && needsCredential(connection.protocol)) {
+    return "No credential: pick one in Edit device";
+  }
+  return null;
+}
+
 /** Panel request for the device settings tab (name, host, connections...). */
 export function editPanelRequest(device: Pick<Device, "id" | "name">): OpenPanelRequest {
   return {

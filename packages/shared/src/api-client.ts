@@ -82,6 +82,8 @@ import type {
   ServiceLogTicketResponse,
 } from "./services.js";
 import type { GuacInfo } from "./guac.js";
+import { UserPreferencesSchema } from "./preferences.js";
+import type { UpdatePreferencesRequest, UserPreferences } from "./preferences.js";
 
 export class ApiError extends Error {
   override readonly name = "ApiError";
@@ -106,7 +108,7 @@ export interface ApiClientOptions {
   fetch?: typeof globalThis.fetch;
 }
 
-type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface ApiClient {
   readonly baseUrl: string;
@@ -200,6 +202,10 @@ export interface ApiClient {
     id: string,
     sudoPassword?: string,
   ): Promise<ServiceLogTicketResponse>;
+
+  /** The signed-in user's UI preferences (theme, terminal, saved tabs). */
+  getPreferences(signal?: AbortSignal): Promise<UserPreferences>;
+  updatePreferences(body: UpdatePreferencesRequest): Promise<UserPreferences>;
 }
 
 export function normalizeBaseUrl(baseUrl: string): string {
@@ -450,5 +456,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         ServiceLogTicketResponseSchema,
         sudoPassword === undefined ? {} : { sudoPassword },
       ),
+
+    getPreferences: (signal) => get(API_ROUTES.preferences, UserPreferencesSchema, signal),
+    updatePreferences: (body) => send("PUT", API_ROUTES.preferences, UserPreferencesSchema, body),
   };
 }

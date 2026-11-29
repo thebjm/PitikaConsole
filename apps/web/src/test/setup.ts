@@ -34,3 +34,8 @@ if (typeof globalThis.ResizeObserver !== "function") {
     }
   };
 }
+
+// The command palette scrolls the selected row into view.
+if (typeof Element.prototype.scrollIntoView !== "function") {
+  Element.prototype.scrollIntoView = () => undefined;
+}
