@@ -149,14 +149,14 @@ describe("RecordingService", () => {
     expect(none.svc.startSsh(input, { cols: 80, rows: 24, term: "xterm" })).toBeNull();
   });
 
-  it("records an SSH session, lists it and deletes it (not while live)", () => {
+  it("records an SSH session, lists it and deletes it (not while live)", async () => {
     const { svc } = service();
     const recorder = svc.startSsh(input, { cols: 80, rows: 24, term: "xterm" });
     expect(recorder).not.toBeNull();
     if (recorder === null) return;
     recorder.output(Buffer.from("hello"));
     expect(svc.get(recorder.id).status).toBe("recording");
-    expect(() => svc.delete(recorder.id)).toThrow(HttpError);
+    await expect(svc.delete(recorder.id)).rejects.toThrow(HttpError);
     recorder.close();
     recorder.close();
     const row = svc.getRow(recorder.id);
@@ -170,7 +170,7 @@ describe("RecordingService", () => {
     expect(readFileSync(path, "utf8")).toContain("hello");
     expect(svc.list({ limit: 10 })).toHaveLength(1);
     expect(svc.list({ userId: "someone-else", limit: 10 })).toHaveLength(0);
-    svc.delete(recorder.id);
+    await svc.delete(recorder.id);
     expect(() => statSync(path)).toThrow();
     expect(svc.list({ limit: 10 })).toHaveLength(0);
   });
@@ -194,7 +194,7 @@ describe("RecordingService", () => {
     expect(service().svc.startGuac(input)).toBeNull();
   });
 
-  it("removes expired recordings and the oldest ones over the size cap, audited", () => {
+  it("removes expired recordings and the oldest ones over the size cap, audited", async () => {
     const { svc, db, audit, clock, set } = service({ maxTotalBytes: 25 });
     const make = (size: number): string => {
       const recorder = svc.startSsh(input, { cols: 80, rows: 24, term: "xterm" });
@@ -207,11 +207,11 @@ describe("RecordingService", () => {
       return recorder?.id ?? "";
     };
     const ids = [make(10), make(10), make(10)];
-    expect(svc.cleanup()).toEqual({ removed: 1 });
+    expect(await svc.cleanup()).toEqual({ removed: 1, failed: 0 });
     expect(svc.list({ limit: 10 }).map((r) => r.id)).toEqual([ids[2], ids[1]]);
     set({ retentionDays: 1 });
     clock.advance(1000);
-    expect(svc.cleanup().removed).toBe(2);
+    expect((await svc.cleanup()).removed).toBe(2);
     expect(audit.map((a) => a.action)).toEqual(["recording.cleanup", "recording.cleanup"]);
   });
 

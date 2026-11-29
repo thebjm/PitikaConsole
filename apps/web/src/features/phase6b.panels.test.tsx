@@ -36,7 +36,13 @@ function renderWith(ui: ReactElement, role: Role = "admin") {
 
 const settingsBody = {
   settings: {
-    recordings: { mode: "per-connection", retentionDays: 30 },
+    recordings: {
+      mode: "per-connection",
+      retentionDays: 30,
+      storage: { type: "staging" },
+      maxRecordingMb: null,
+      maxTotalMb: null,
+    },
     discovery: { allowPublicRanges: false },
   },
   recording: {
@@ -45,6 +51,14 @@ const settingsBody = {
     hint: "Set PITIKA_GUACD_RECORDING_DIR and PITIKA_RECORDING_LOCAL_DIR to record RDP/VNC/Telnet.",
     maxRecordingMb: 100,
     maxTotalMb: 10240,
+    defaultMaxRecordingMb: 100,
+    defaultMaxTotalMb: 10240,
+    stagingDir: "/srv/pitika/data/recordings",
+    guacStagingDir: null,
+    smbAvailable: false,
+    smbHint: "Install once on the server: sudo apt install smbclient",
+    pendingTransfers: 0,
+    failedTransfers: 0,
   },
   discovery: { maxHosts: 1024, defaultPorts: [22, 80, 3389] },
 };
@@ -107,6 +121,10 @@ const recording = (extra: Partial<Recording> = {}): Recording => ({
   endedAt: "2026-11-29T09:01:00.000Z",
   sizeBytes: 2048,
   status: "complete",
+  storageType: "staging",
+  storageLabel: "Built-in folder",
+  transfer: "stored",
+  transferError: null,
   ...extra,
 });
 
@@ -361,6 +379,184 @@ describe("Recordings panel", () => {
     expect(openPanel).toHaveBeenCalledWith(
       expect.objectContaining({ id: `recording:${REC}`, component: "recording" }),
     );
+  });
+
+  it("chooses a folder, creates it, saves it, and retries a failed move", async () => {
+    const bodies: unknown[] = [];
+    const retried: string[] = [];
+    let saved: unknown;
+    mockApi({
+      "GET /api/v1/settings": settingsBody,
+      "GET /api/v1/recordings": {
+        items: [
+          recording({
+            storageType: "smb",
+            storageLabel: "\\\\nas\\rec",
+            transfer: "failed",
+            transferError: "The SMB server refused the login",
+          }),
+        ],
+      },
+      "GET /api/v1/devices": { items: [] },
+      "GET /api/v1/users": { items: [] },
+      "POST /api/v1/recording-storage/browse": (body: unknown) => {
+        bodies.push(body);
+        return {
+          body: {
+            path: "/srv",
+            parent: "/",
+            entries: [{ name: "pitika", path: "/srv/pitika" }],
+            truncated: false,
+          },
+        };
+      },
+      "POST /api/v1/recording-storage/mkdir": (body: unknown) => {
+        bodies.push(body);
+        return {
+          body: {
+            ok: true,
+            exists: true,
+            writable: true,
+            freeBytes: 5 * 1024 ** 3,
+            message: "Ready: the folder exists and PitikaConsole can write to it.",
+            code: null,
+            location: "Folder /srv/pitika",
+            hostKey: null,
+          },
+        };
+      },
+      "PUT /api/v1/settings": (body: unknown) => {
+        saved = body;
+        return { body: settingsBody };
+      },
+      [`POST /api/v1/recordings/${REC}/retry`]: () => {
+        retried.push(REC);
+        return { body: recording({ transfer: "pending" }) };
+      },
+    });
+    renderWith(<RecordingsPanel />, "admin");
+    await screen.findByText("nmsserver");
+    const section = screen.getByRole("region", { name: "Recording storage" });
+    expect(within(section).getByText(/sudo apt install smbclient/)).toBeInTheDocument();
+    expect(screen.getByText(/move failed: The SMB server refused the login/)).toBeInTheDocument();
+    await userEvent.selectOptions(
+      within(section).getByLabelText("Keep finished recordings in"),
+      "local",
+    );
+    await userEvent.click(within(section).getByRole("button", { name: "Browse…" }));
+    await userEvent.click(await screen.findByRole("button", { name: "pitika/" }));
+    await userEvent.click(screen.getByRole("button", { name: "Use this folder" }));
+    expect(within(section).getByLabelText("Folder (full path on the server)")).toHaveValue("/srv");
+    const field = within(section).getByLabelText("Folder (full path on the server)");
+    await userEvent.clear(field);
+    await userEvent.type(field, "/srv/pitika");
+    await userEvent.click(within(section).getByRole("button", { name: "Create folder" }));
+    expect(await within(section).findByRole("status")).toHaveTextContent(/Free space: 5/);
+    expect(bodies).toContainEqual({ target: { type: "local", path: "/srv/pitika" } });
+    await userEvent.click(within(section).getByRole("button", { name: "Save location" }));
+    await waitFor(() => {
+      expect(saved).toEqual({ recordings: { storage: { type: "local", path: "/srv/pitika" } } });
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(retried).toEqual([REC]);
+    });
+  });
+
+  it("shows the SFTP host key and trusts it on request", async () => {
+    const trusted: unknown[] = [];
+    let checks = 0;
+    const CONN = "0190a0a0-0000-7000-8000-000000000401";
+    mockApi({
+      "GET /api/v1/settings": settingsBody,
+      "GET /api/v1/recordings": { items: [] },
+      "GET /api/v1/users": { items: [] },
+      "GET /api/v1/devices": {
+        items: [
+          {
+            id: DEVICE,
+            name: "backup",
+            host: "192.168.77.30",
+            osType: "linux",
+            groupId: null,
+            tags: [],
+            notes: null,
+            favorite: false,
+            createdAt: "2026-11-29T09:00:00.000Z",
+            updatedAt: "2026-11-29T09:00:00.000Z",
+            connections: [
+              {
+                id: CONN,
+                deviceId: DEVICE,
+                protocol: "ssh",
+                port: 22,
+                credentialId: null,
+                options: {},
+                createdAt: "2026-11-29T09:00:00.000Z",
+              },
+            ],
+          },
+        ],
+      },
+      "POST /api/v1/recording-storage/check": () => {
+        checks += 1;
+        return {
+          body:
+            checks === 1
+              ? {
+                  ok: false,
+                  exists: false,
+                  writable: false,
+                  freeBytes: null,
+                  message: "This server's host key isn't trusted yet.",
+                  code: "hostkey_unknown",
+                  location: "SFTP backup:/srv/rec",
+                  hostKey: {
+                    host: "192.168.77.30",
+                    port: 22,
+                    algorithm: "ssh-ed25519",
+                    fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG",
+                  },
+                }
+              : {
+                  ok: true,
+                  exists: true,
+                  writable: true,
+                  freeBytes: null,
+                  message: "Ready.",
+                  code: null,
+                  location: "SFTP backup:/srv/rec",
+                  hostKey: null,
+                },
+        };
+      },
+      "POST /api/v1/recording-storage/trust-host-key": (body: unknown) => {
+        trusted.push(body);
+        return { body: { ok: true } };
+      },
+    });
+    renderWith(<RecordingsPanel />, "admin");
+    const section = await screen.findByRole("region", { name: "Recording storage" });
+    await userEvent.selectOptions(
+      within(section).getByLabelText("Keep finished recordings in"),
+      "sftp",
+    );
+    await userEvent.selectOptions(
+      await within(section).findByLabelText("SSH connection"),
+      await within(section).findByRole("option", { name: /backup/ }),
+    );
+    const folder = within(section).getByLabelText("Folder on that server");
+    await userEvent.clear(folder);
+    await userEvent.type(folder, "/srv/rec");
+    await userEvent.click(within(section).getByRole("button", { name: "Test" }));
+    expect(await within(section).findByText(/SHA256:abcdefghij/)).toBeInTheDocument();
+    await userEvent.click(within(section).getByRole("button", { name: "Trust this key" }));
+    await waitFor(() => {
+      expect(trusted).toEqual([
+        { connectionId: CONN, fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG" },
+      ]);
+    });
+    expect(await within(section).findByRole("status")).toHaveTextContent("Ready.");
   });
 
   it("shows nothing to viewers", () => {

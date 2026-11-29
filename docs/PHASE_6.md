@@ -447,3 +447,157 @@ setting.
    guacd" hint.
 
 For the Compose stack, `deploy/docker-compose.yml` has the matching lines commented out.
+
+# Phase 6, part B follow-up: recording storage (folder, SFTP, SMB)
+
+Requested after testing part B: create the recordings folder from the Recordings page, choose
+the location there, and allow a network drive, both SFTP and SMB.
+
+## What was built
+
+The Recordings page (admins) has a new **Recording storage** section:
+
+- **Built-in folder on this server** (default): as before, `PITIKA_RECORDING_DIR` for SSH and
+  the guacd shared folder for RDP/VNC/Telnet.
+- **Folder on this server**: type a full path or **Browse…** (a folder picker that lists the
+  server's folders, not files). **Create folder** makes it with its parents (mode 0700).
+  **Test** shows whether it exists, whether PitikaConsole can write there (a probe file is
+  written and removed) and the free space. If it can't write, the message names the user the
+  server runs as (for example `nmsadmin`): choose a folder that user owns or fix the
+  permissions yourself; PitikaConsole never uses sudo. **A NAS or Windows share mounted on the
+  server** (for example with `/etc/fstab` or `mount -t cifs`) works through this option too.
+- **SFTP server**: pick an SSH connection from the inventory (add the NAS or backup box as a
+  device with an SSH connection and a saved credential first) and a folder on it (relative
+  paths start in that login's home). **Test** / **Create folder** as above. On the first test
+  the server's host key is shown with its fingerprint; compare it and click **Trust this key**
+  (the same trust-on-first-use rule as SSH tabs). A changed key is refused.
+- **Windows share / NAS (SMB)**: server, share, folder in the share, a saved **password
+  credential** (its username is the share login), optional domain/workgroup, port (445) and
+  **Require SMB3 encryption** (on by default; turn it off only for an old NAS that can't
+  encrypt). It uses Samba's `smbclient` on the server, so install it once:
+
+  ```bash
+  sudo apt install smbclient
+  ```
+
+  Without it the SMB option is disabled and the page shows that command. The server checks
+  again every 30 s, so no restart is needed after installing it.
+
+**How recordings get there:** sessions always record to the built-in folder first. When a
+session ends (for RDP/VNC/Telnet, once guacd has finished writing the file and its size stops
+changing), the server moves the file to the chosen location: a rename or copy for folders, an
+upload for SFTP/SMB, then a size check, then the staging copy is deleted. The list shows
+**Stored in** for every recording, with "waiting to move", "moving…" or "move failed: reason".
+If the location can't be reached, the file stays in the built-in folder (it still plays) and the
+server retries after 30 s, 2, 10, 30 and 60 minutes. After 6 tries it is marked failed and
+admins get a **Retry** button. A locked vault doesn't use up tries. The staging size caps still
+apply.
+
+**Playback, download, delete and retention** work wherever the file is: read from the folder,
+streamed over SFTP, or fetched with smbclient to a temporary file that is streamed and then
+deleted. Changing the location only affects new recordings; each recording remembers where it
+was saved.
+
+**Caps in the page:** "Stop a recording at (MB)" and "Keep all recordings under (MB)" can now be
+set on the Recordings page (with the global mode and retention, which were already there).
+
+### Settings precedence
+
+| Setting                          | Recordings page                 | Environment (default)                                                         |
+| -------------------------------- | ------------------------------- | ----------------------------------------------------------------------------- |
+| Mode, retention days             | page value                      | built-in defaults (per connection, 30 days)                                   |
+| Per-recording / total cap        | page value; empty = environment | `PITIKA_RECORDING_MAX_MB` (100), `PITIKA_RECORDING_MAX_TOTAL_MB` (10240)      |
+| Storage location                 | page value                      | built-in folder                                                               |
+| Staging folder (SSH)             | —                               | `PITIKA_RECORDING_DIR` (`<data dir>/recordings`)                              |
+| guacd shared folder              | —                               | `PITIKA_GUACD_RECORDING_DIR` + `PITIKA_RECORDING_LOCAL_DIR`                   |
+| smbclient path, transfer timeout | —                               | `PITIKA_SMBCLIENT_PATH` (`smbclient`), `PITIKA_STORAGE_TIMEOUT_SECONDS` (600) |
+
+The staging and guacd folders stay in the environment because guacd's container mount is a
+one-time change outside the app; the page shows both paths.
+
+## Decisions
+
+- SMB uses the maintained Samba `smbclient` instead of a JS SMB library (the npm ones were last
+  updated in 2022 and lack SMB3 encryption). The password goes through a 0600 auth file in a
+  private temp folder that is deleted right after, never argv or the environment.
+- SFTP targets are inventory SSH connections, so host keys, credentials and jump-free reuse of
+  the Phase 2 code come for free. A free host/user field was left out.
+- "Move existing recordings" was not built: existing recordings keep their location and keep
+  working.
+- If deleting at the target fails, the recording row is kept (and the failure audited) instead
+  of leaving an orphaned file.
+- Migration 0005 adds the location and transfer state to `session_recordings`; existing rows
+  become "Built-in folder / stored".
+
+## Known gaps
+
+- **SMB was tested only against a fake smbclient** (a script in the test suite that imitates
+  smbclient's commands and output). The build machine has no Samba. It needs checking on
+  nmsserver against a real share.
+- guacd recordings are still tested only against the fake guacd.
+- Moves run one at a time; very large RDP recordings over slow links take a while (the
+  timeout is `PITIKA_STORAGE_TIMEOUT_SECONDS`).
+- SMB free space comes from smbclient's `ls` summary, which some servers report loosely.
+- Recordings are still not encrypted at rest; SMB without encryption also sends them in the
+  clear.
+
+## Tests (storage)
+
+- 497 tests: shared 74, server 248, web 165, end-to-end 10.
+- Path rules for folders, SFTP paths, SMB host/share/folder and smbclient quoting.
+- Local folder: missing → Create folder (0700) → writable probe and free space; a file in the
+  way; a permission error naming the server's user; the folder browser lists folders only.
+- SFTP: against the in-process SSH test server: unknown host key → wrong fingerprint refused →
+  trust → create, store, play back, delete; admin-only (403 for operators); audit entries.
+- SMB: against a **fake smbclient** script: no password in arguments, auth file 0600 in a 0700
+  folder and removed afterwards, `-m SMB3` and the encryption flag (or `-e` on old Samba), wrong
+  password, missing encryption support, missing smbclient, line breaks refused; store, play
+  back and delete through the API.
+- Queue: target unreachable → stays in staging and still plays → backoff → failed after 6 tries
+  (audited) → Retry; a locked vault doesn't use up tries; a changed target only affects new
+  recordings.
+- Web: picking a folder with Browse…, Create folder, Save, Retry on a failed move, the SFTP
+  fingerprint and Trust this key, the smbclient hint, StrictMode double mount.
+- Dev smoke: the server started on an empty data folder and applied migration 0005; vite served
+  the new modules.
+- The end-to-end `.gitignore` test now expects the anchored `/recordings/` rule (it still
+  expected the bare rule that part B replaced, so it failed on the part B commit).
+
+## Test on nmsserver (storage)
+
+```bash
+cd ~/projects/PitikaConsole
+git pull
+pnpm build:shared
+# restart the API (Ctrl+C first); migration 0005 runs on start. Keep the two guacd
+# variables if you use RDP recording:
+PITIKA_GUACD_RECORDING_DIR=/recordings PITIKA_RECORDING_LOCAL_DIR=$HOME/pitika-recordings \
+  pnpm --filter @pitikaconsole/server dev
+# second terminal
+cd apps/web && pnpm exec vite --port 5174 --force
+```
+
+Open **http://localhost:5174** through the tunnel and unlock the vault, then Recordings:
+
+1. **Local folder**: Keep finished recordings in → Folder on this server → Browse… → pick your
+   home folder → change the path to `/home/nmsadmin/pitika-archive` → **Create folder** (green,
+   with free space) → **Save location**. Open an SSH session with Record sessions on, run a few
+   commands, close it. Refresh: **Stored in** shows `Folder /home/nmsadmin/pitika-archive`;
+   `ls -l ~/pitika-archive` shows the `.cast` file. Play it. Try `/root/x` → Test: a clear
+   permission message, no sudo.
+2. **SFTP**: add a device with an SSH connection (another Linux box, or nmsserver itself at
+   192.168.77.129 with your SSH credential). Storage → SFTP server → pick it → folder
+   `pitika-sftp` → **Test** → compare the fingerprint (`ssh-keygen -lf
+/etc/ssh/ssh_host_ed25519_key.pub` on that box) → **Trust this key** → **Create folder** →
+   Save. Record a session, close it, check Stored in and play it. Delete it and check the file
+   is gone on the server.
+3. **SMB**: `sudo apt install smbclient` (within 30 s the SMB option is enabled). Save the
+   share's user and password as a password credential. Storage → Windows share / NAS → server
+   (for example FOX-PC's IP), share, folder `PitikaConsole`, the credential → **Test** →
+   **Create folder** → Save. Record a session, close it, check the file appears in the share and
+   plays. If an old NAS refuses, untick Require SMB3 encryption and test again.
+4. **Failure and Retry**: point the storage at an SFTP/SMB target, stop that server (or unplug
+   it), record a session: it shows "waiting to move" and still plays. Bring the target back and
+   click **Retry**: it becomes stored.
+5. **RDP** (if the guacd folder is set up): record an RDP session; a few seconds after it ends
+   it moves to the chosen location.

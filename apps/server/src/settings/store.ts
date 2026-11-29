@@ -32,7 +32,8 @@ export class SettingsStore {
     const changed: string[] = [];
     for (const section of ["recordings", "discovery"] as const) {
       for (const [key, value] of Object.entries(next[section])) {
-        if ((current[section] as Record<string, unknown>)[key] !== value) {
+        const before = (current[section] as Record<string, unknown>)[key];
+        if (JSON.stringify(before) !== JSON.stringify(value)) {
           changed.push(`${section}.${key}`);
         }
       }

@@ -7,6 +7,14 @@ import { useHasRole } from "../../lib/session";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { formatBytes, formatClock } from "./castPlayback";
 import { recordingPanelRequest } from "./links";
+import { StorageSettings } from "./StorageSettings";
+
+const TRANSFER_LABELS: Record<Recording["transfer"], string> = {
+  pending: "waiting to move",
+  uploading: "moving…",
+  stored: "",
+  failed: "move failed",
+};
 
 const MODE_LABELS: Record<RecordingMode, string> = {
   off: "Off: never record",
@@ -33,10 +41,26 @@ function RecordingSettings({ data }: { data: AppSettingsResponse }) {
   const [mode, setMode] = useState<RecordingMode>(data.settings.recordings.mode);
   const [days, setDays] = useState(String(data.settings.recordings.retentionDays));
   const [allowPublic, setAllowPublic] = useState(data.settings.discovery.allowPublicRanges);
+  const [maxRecording, setMaxRecording] = useState(
+    data.settings.recordings.maxRecordingMb === null
+      ? ""
+      : String(data.settings.recordings.maxRecordingMb),
+  );
+  const [maxTotal, setMaxTotal] = useState(
+    data.settings.recordings.maxTotalMb === null ? "" : String(data.settings.recordings.maxTotalMb),
+  );
+  const cap = (v: string) => (v.trim() === "" ? null : Number(v));
+  const capValid = (v: string, max: number) =>
+    v.trim() === "" || (/^\d+$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= max);
   const save = useMutation({
     mutationFn: () =>
       apiClient.updateSettings({
-        recordings: { mode, retentionDays: Number(days) },
+        recordings: {
+          mode,
+          retentionDays: Number(days),
+          maxRecordingMb: cap(maxRecording),
+          maxTotalMb: cap(maxTotal),
+        },
         discovery: { allowPublicRanges: allowPublic },
       }),
     onSuccess: (next) => {
@@ -44,7 +68,12 @@ function RecordingSettings({ data }: { data: AppSettingsResponse }) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.allRecordings });
     },
   });
-  const daysValid = /^\d+$/.test(days) && Number(days) >= 1 && Number(days) <= 3650;
+  const daysValid =
+    /^\d+$/.test(days) &&
+    Number(days) >= 1 &&
+    Number(days) <= 3650 &&
+    capValid(maxRecording, 102_400) &&
+    capValid(maxTotal, 10_485_760);
   return (
     <section
       aria-label="Recording settings"
@@ -71,6 +100,27 @@ function RecordingSettings({ data }: { data: AppSettingsResponse }) {
           value={days}
           onChange={(e) => {
             setDays(e.target.value);
+          }}
+        />
+      </div>
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <TextField
+          label="Stop a recording at (MB)"
+          inputMode="numeric"
+          placeholder={`${String(data.recording.defaultMaxRecordingMb)} (server default)`}
+          value={maxRecording}
+          onChange={(e) => {
+            setMaxRecording(e.target.value);
+          }}
+        />
+        <TextField
+          label="Keep all recordings under (MB)"
+          inputMode="numeric"
+          placeholder={`${String(data.recording.defaultMaxTotalMb)} (server default)`}
+          value={maxTotal}
+          hint="Leave empty to use the server's PITIKA_RECORDING_MAX_* setting."
+          onChange={(e) => {
+            setMaxTotal(e.target.value);
           }}
         />
       </div>
@@ -142,9 +192,13 @@ function RecordingsList() {
   const recordings = useQuery({
     queryKey: queryKeys.recordings(filter),
     queryFn: ({ signal }) => apiClient.listRecordings(filter, signal),
-    // Live recordings change state when their session ends.
+    // Live recordings change state when their session ends; moves finish in the background.
     refetchInterval: (query) =>
-      query.state.data?.some((r) => r.status === "recording") === true ? 5000 : false,
+      query.state.data?.some(
+        (r) => r.status === "recording" || r.transfer === "pending" || r.transfer === "uploading",
+      ) === true
+        ? 5000
+        : false,
   });
   const devices = useQuery({
     queryKey: queryKeys.devices(),
@@ -159,6 +213,13 @@ function RecordingsList() {
     mutationFn: (id: string) => apiClient.deleteRecording(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.allRecordings });
+    },
+  });
+  const retry = useMutation({
+    mutationFn: (id: string) => apiClient.retryRecordingTransfer(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.allRecordings });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
     },
   });
   const items = recordings.data ?? [];
@@ -185,7 +246,13 @@ function RecordingsList() {
       ) : null}
       {isAdmin && settings.data ? (
         // Keyed by the saved values so the form starts over when they change elsewhere.
-        <RecordingSettings key={JSON.stringify(settings.data.settings)} data={settings.data} />
+        <>
+          <RecordingSettings key={JSON.stringify(settings.data.settings)} data={settings.data} />
+          <StorageSettings
+            key={`storage:${JSON.stringify(settings.data.settings.recordings.storage)}`}
+            data={settings.data}
+          />
+        </>
       ) : null}
       <ErrorText error={settings.error} />
       <fieldset aria-label="Recording filters" className="mb-3 grid gap-3 sm:grid-cols-3">
@@ -220,9 +287,9 @@ function RecordingsList() {
           </SelectField>
         ) : null}
       </fieldset>
-      <ErrorText error={recordings.error ?? remove.error} />
+      <ErrorText error={recordings.error ?? remove.error ?? retry.error} />
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[760px] text-left">
+        <table className="w-full min-w-[880px] text-left">
           <thead className="text-xs text-slate-500">
             <tr>
               <th className="pb-1">Started</th>
@@ -232,6 +299,7 @@ function RecordingsList() {
               <th>Length</th>
               <th>Size</th>
               <th>Status</th>
+              <th>Stored in</th>
               <th />
             </tr>
           </thead>
@@ -253,6 +321,18 @@ function RecordingsList() {
                 >
                   {STATUS_LABELS[r.status]}
                 </td>
+                <td className="max-w-56 py-1.5 pr-3 text-xs">
+                  <span className="break-all">{r.storageLabel}</span>
+                  {r.transfer !== "stored" ? (
+                    <span
+                      className={`block ${r.transfer === "failed" ? "text-rose-600 dark:text-rose-400" : "text-amber-700 dark:text-amber-300"}`}
+                      title={r.transferError ?? undefined}
+                    >
+                      {TRANSFER_LABELS[r.transfer]}
+                      {r.transferError ? `: ${r.transferError}` : ""}
+                    </span>
+                  ) : null}
+                </td>
                 <td className="py-1.5 text-right whitespace-nowrap">
                   <Button
                     variant="ghost"
@@ -272,11 +352,24 @@ function RecordingsList() {
                   >
                     Download
                   </a>
+                  {isAdmin && (r.transfer === "failed" || r.transfer === "pending") ? (
+                    <Button
+                      variant="ghost"
+                      disabled={retry.isPending}
+                      onClick={() => {
+                        retry.mutate(r.id);
+                      }}
+                    >
+                      Retry
+                    </Button>
+                  ) : null}
                   {isAdmin ? (
                     <Button
                       variant="ghost"
                       className="text-rose-600 dark:text-rose-400"
-                      disabled={r.status === "recording" || remove.isPending}
+                      disabled={
+                        r.status === "recording" || r.transfer === "uploading" || remove.isPending
+                      }
                       onClick={() => {
                         if (window.confirm(`Delete this recording of ${r.deviceName}?`)) {
                           remove.mutate(r.id);

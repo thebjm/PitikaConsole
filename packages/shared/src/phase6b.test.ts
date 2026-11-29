@@ -207,9 +207,25 @@ describe("app settings", () => {
         discovery: { allowPublicRanges: "yes" },
       }),
     ).toEqual({
-      recordings: { mode: "all", retentionDays: 30 },
+      recordings: {
+        mode: "all",
+        retentionDays: 30,
+        storage: { type: "staging" },
+        maxRecordingMb: null,
+        maxTotalMb: null,
+      },
       discovery: { allowPublicRanges: false },
     });
+    // A broken stored location falls back to the built-in folder; a valid one is kept.
+    expect(
+      normalizeAppSettings({
+        recordings: { storage: { type: "local", path: "../etc" }, maxRecordingMb: 50 },
+      }).recordings,
+    ).toMatchObject({ storage: { type: "staging" }, maxRecordingMb: 50 });
+    expect(
+      normalizeAppSettings({ recordings: { storage: { type: "local", path: "/srv/rec" } } })
+        .recordings.storage,
+    ).toEqual({ type: "local", path: "/srv/rec" });
     expect(DEFAULT_APP_SETTINGS.recordings.mode).toBe("per-connection");
     expect(DEFAULT_APP_SETTINGS.discovery.allowPublicRanges).toBe(false);
   });

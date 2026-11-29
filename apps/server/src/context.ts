@@ -24,6 +24,7 @@ import type { StatusMonitor } from "./status/monitor.js";
 import type { Vault } from "./vault/vault.js";
 import type { DiscoveryManager } from "./discovery/manager.js";
 import type { RecordingService } from "./recordings/service.js";
+import type { StorageDeps } from "./recordings/targets.js";
 import type { SettingsStore } from "./settings/store.js";
 
 declare module "fastify" {
@@ -51,6 +52,8 @@ export interface AppContext {
   services: ServiceManager;
   settings: SettingsStore;
   recordings: RecordingService;
+  /** Builds recording storage adapters (folder / SFTP / SMB). */
+  storageDeps: StorageDeps;
   discovery: DiscoveryManager;
   cookieName: string;
 }

@@ -1,11 +1,11 @@
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
 import type { FastifyPluginCallback, FastifyRequest } from "fastify";
 import { API_ROUTES, IdSchema, RecordingListQuerySchema } from "@pitikaconsole/shared";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { auditFor, authOf, parse, requireRole } from "../context.js";
 import { notFound } from "../lib/errors.js";
+import { StorageError } from "./storage.js";
+import { storageHttpError } from "./storage-routes.js";
 
 const IdParams = z.object({ id: IdSchema });
 
@@ -48,10 +48,19 @@ export const recordingRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   app.get(`${API_ROUTES.recordings}/:id/file`, operator, async (request, reply) => {
     const row = visible(request);
-    const path = ctx.recordings.pathOf(row);
-    const info = path === null ? null : await stat(path).catch(() => null);
-    if (path === null || info === null || !info.isFile()) {
-      throw notFound("The recording file is missing (removed, or its folder is not configured)");
+    let file;
+    try {
+      file = await ctx.recordings.openFile(row);
+    } catch (error) {
+      if (
+        error instanceof StorageError &&
+        (error.code === "not_found" || error.code === "config_invalid")
+      ) {
+        throw notFound(
+          `The recording file is missing (removed, or its folder is not configured). ${error.message}`,
+        );
+      }
+      throw storageHttpError(error);
     }
     auditFor(
       ctx,
@@ -62,7 +71,12 @@ export const recordingRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
       deviceId: row.deviceId,
       protocol: row.protocol,
       target: `recording:${row.id}`,
-      detail: { session: row.sessionId, owner: row.username, sizeBytes: info.size },
+      detail: {
+        session: row.sessionId,
+        owner: row.username,
+        sizeBytes: file.size,
+        storage: row.storageLabel,
+      },
     });
     const extension = row.format === "asciicast" ? "cast" : "guac";
     return reply
@@ -72,17 +86,17 @@ export const recordingRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
         "content-disposition",
         `attachment; filename="pitika-${row.protocol}-${row.startedAt.slice(0, 19).replace(/:/g, "")}.${extension}"`,
       )
-      .header("content-length", String(info.size))
+      .header("content-length", String(file.size))
       .type(row.format === "asciicast" ? "application/x-asciicast" : "application/octet-stream")
-      .send(createReadStream(path));
+      .send(file.stream);
   });
 
   app.delete(
     `${API_ROUTES.recordings}/:id`,
     { preHandler: requireRole(ctx, "admin") },
-    (request, reply) => {
+    async (request, reply) => {
       const { id } = parse(IdParams, request.params);
-      const removed = ctx.recordings.delete(id);
+      const removed = await ctx.recordings.delete(id);
       auditFor(
         ctx,
         request,
@@ -97,9 +111,32 @@ export const recordingRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
           owner: removed.username,
           startedAt: removed.startedAt,
           sizeBytes: removed.sizeBytes,
+          storage: removed.storageLabel,
         },
       });
       return reply.code(204).send();
+    },
+  );
+
+  /** Admins: move a recording to its storage target again after a failure. */
+  app.post(
+    `${API_ROUTES.recordings}/:id/retry`,
+    { preHandler: requireRole(ctx, "admin") },
+    (request) => {
+      const { id } = parse(IdParams, request.params);
+      const recording = ctx.recordings.retry(id);
+      auditFor(
+        ctx,
+        request,
+      )({
+        action: "recording.transfer.retry",
+        result: "success",
+        deviceId: recording.deviceId,
+        protocol: recording.protocol,
+        target: `recording:${recording.id}`,
+        detail: { storage: recording.storageLabel },
+      });
+      return recording;
     },
   );
 

@@ -7,15 +7,31 @@ import {
 import type { AppSettingsResponse } from "@pitikaconsole/shared";
 import type { AppContext } from "../context.js";
 import { auditFor, authOf, parse, requireRole } from "../context.js";
+import { validateStorageRefs } from "../recordings/storage-routes.js";
+import { storageLabel } from "../recordings/targets.js";
 
 export function settingsResponse(ctx: AppContext): AppSettingsResponse {
   const availability = ctx.recordings.availability();
+  const settings = ctx.settings.get();
+  const MB = 1024 * 1024;
+  const defaultMaxRecordingMb = Math.round(ctx.config.recordingMaxBytes / MB);
+  const defaultMaxTotalMb = Math.round(ctx.config.recordingMaxTotalBytes / MB);
+  const smb = ctx.storageDeps.smbDetector.get();
+  const transfers = ctx.recordings.transferCounts();
   return {
-    settings: ctx.settings.get(),
+    settings,
     recording: {
       ...availability,
-      maxRecordingMb: Math.round(ctx.config.recordingMaxBytes / (1024 * 1024)),
-      maxTotalMb: Math.round(ctx.config.recordingMaxTotalBytes / (1024 * 1024)),
+      maxRecordingMb: settings.recordings.maxRecordingMb ?? defaultMaxRecordingMb,
+      maxTotalMb: settings.recordings.maxTotalMb ?? defaultMaxTotalMb,
+      defaultMaxRecordingMb,
+      defaultMaxTotalMb,
+      stagingDir: ctx.config.recordingDir,
+      guacStagingDir: ctx.storageDeps.guacStagingDir,
+      smbAvailable: smb.available,
+      smbHint: smb.hint,
+      pendingTransfers: transfers.pending,
+      failedTransfers: transfers.failed,
     },
     discovery: {
       maxHosts: ctx.config.discoveryMaxHosts,
@@ -35,6 +51,8 @@ export const settingsRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, 
 
   app.put(API_ROUTES.settings, { preHandler: requireRole(ctx, "admin") }, (request) => {
     const patch = parse(UpdateAppSettingsRequestSchema, request.body);
+    const storage = patch.recordings?.storage;
+    if (storage !== undefined) validateStorageRefs(ctx, storage);
     const { settings, changed } = ctx.settings.update(patch, authOf(request).user.id);
     auditFor(
       ctx,
@@ -43,9 +61,18 @@ export const settingsRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, 
       action: "settings.update",
       result: "success",
       target: "settings",
-      detail: { changed, recordings: settings.recordings, discovery: settings.discovery },
+      detail: {
+        changed,
+        recordings: {
+          ...settings.recordings,
+          storage: storageLabel(ctx.storageDeps, settings.recordings.storage),
+        },
+        discovery: settings.discovery,
+      },
     });
-    if (changed.includes("recordings.retentionDays")) ctx.recordings.cleanup();
+    if (changed.includes("recordings.retentionDays") || changed.includes("recordings.maxTotalMb")) {
+      void ctx.recordings.cleanup().catch(() => undefined);
+    }
     return settingsResponse(ctx);
   });
 

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { blob, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import type { RecordingStorage } from "@pitikaconsole/shared";
 
 /**
  * SQLite schema (Drizzle). IDs are UUID v7 strings, timestamps ISO 8601 UTC strings, booleans
@@ -234,11 +235,25 @@ export const sessionRecordings = sqliteTable(
     status: text("status", {
       enum: ["recording", "complete", "truncated", "missing", "failed"],
     }).notNull(),
+    /** Storage target chosen when the session started (no secrets: ids and paths only). */
+    storage: text("storage", { mode: "json" })
+      .$type<RecordingStorage>()
+      .notNull()
+      .default({ type: "staging" }),
+    storageLabel: text("storage_label").notNull().default("Built-in recordings folder"),
+    /** Move to the target: pending/uploading (file still in staging), stored, failed. */
+    transfer: text("transfer", { enum: ["pending", "uploading", "stored", "failed"] })
+      .notNull()
+      .default("stored"),
+    transferError: text("transfer_error"),
+    transferAttempts: integer("transfer_attempts").notNull().default(0),
+    nextAttemptAt: text("next_attempt_at"),
   },
   (table) => [
     index("recordings_started").on(table.startedAt),
     index("recordings_user").on(table.userId),
     index("recordings_session").on(table.sessionId),
+    index("recordings_transfer").on(table.transfer),
   ],
 );
 

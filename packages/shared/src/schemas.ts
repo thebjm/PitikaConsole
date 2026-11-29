@@ -40,6 +40,7 @@ export const API_ROUTES = {
   importPreview: `${API_PREFIX}/import/preview`,
   importCommit: `${API_PREFIX}/import/commit`,
   recordings: `${API_PREFIX}/recordings`,
+  recordingStorage: `${API_PREFIX}/recording-storage`,
 } as const;
 
 /** Web tabs: the reverse proxy lives outside the API prefix, at `/proxy/<connectionId>/<token>/`. */

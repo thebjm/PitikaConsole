@@ -93,11 +93,21 @@ import type {
   ImportPreviewRequest,
   ImportPreviewResponse,
 } from "./importing.js";
-import { AppSettingsResponseSchema, RecordingListSchema, RecordingSchema } from "./recordings.js";
+import {
+  TrustOkSchema,
+  AppSettingsResponseSchema,
+  RecordingListSchema,
+  RecordingSchema,
+  StorageBrowseResultSchema,
+  StorageCheckResultSchema,
+} from "./recordings.js";
 import type {
   AppSettingsResponse,
   Recording,
   RecordingListQuery,
+  RecordingStorageInput,
+  StorageBrowseResult,
+  StorageCheckResult,
   UpdateAppSettingsRequest,
 } from "./recordings.js";
 
@@ -241,6 +251,16 @@ export interface ApiClient {
   deleteRecording(id: string): Promise<void>;
   /** The recording file (asciicast text or Guacamole protocol dump); fetch with the session cookie. */
   recordingFileUrl(id: string): string;
+  /** Admins: retry moving a recording to the storage target. */
+  retryRecordingTransfer(id: string): Promise<Recording>;
+  /** Admins: test a storage target (exists, writable, free space). */
+  checkRecordingStorage(target: RecordingStorageInput): Promise<StorageCheckResult>;
+  /** Admins: create the target folder (with parents), then test it. */
+  createRecordingStorageFolder(target: RecordingStorageInput): Promise<StorageCheckResult>;
+  /** Admins: list folders on this server to pick a local storage folder. */
+  browseRecordingStorage(path?: string): Promise<StorageBrowseResult>;
+  /** Admins: trust an SFTP server's host key after comparing the fingerprint. */
+  trustRecordingStorageHostKey(connectionId: string, fingerprint: string): Promise<void>;
 }
 
 export function normalizeBaseUrl(baseUrl: string): string {
@@ -521,5 +541,24 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       get(`${API_ROUTES.recordings}/${enc(id)}`, RecordingSchema, signal),
     deleteRecording: (id) => remove(`${API_ROUTES.recordings}/${enc(id)}`),
     recordingFileUrl: (id) => `${baseUrl}${API_ROUTES.recordings}/${enc(id)}/file`,
+    retryRecordingTransfer: (id) =>
+      send("POST", `${API_ROUTES.recordings}/${enc(id)}/retry`, RecordingSchema),
+    checkRecordingStorage: (target) =>
+      send("POST", `${API_ROUTES.recordingStorage}/check`, StorageCheckResultSchema, { target }),
+    createRecordingStorageFolder: (target) =>
+      send("POST", `${API_ROUTES.recordingStorage}/mkdir`, StorageCheckResultSchema, { target }),
+    browseRecordingStorage: (path) =>
+      send(
+        "POST",
+        `${API_ROUTES.recordingStorage}/browse`,
+        StorageBrowseResultSchema,
+        path === undefined ? {} : { path },
+      ),
+    trustRecordingStorageHostKey: async (connectionId, fingerprint) => {
+      await send("POST", `${API_ROUTES.recordingStorage}/trust-host-key`, TrustOkSchema, {
+        connectionId,
+        fingerprint,
+      });
+    },
   };
 }

@@ -163,6 +163,10 @@ const EnvSchema = z.object({
     ),
   /** The same shared folder as seen by this server. Both must be set for guacd recordings. */
   PITIKA_RECORDING_LOCAL_DIR: optionalString,
+  /** Samba's smbclient, used for SMB (Windows share / NAS) recording storage. */
+  PITIKA_SMBCLIENT_PATH: z.string().trim().min(1).default("smbclient"),
+  /** Time limit for one storage operation (upload, test, delete). */
+  PITIKA_STORAGE_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(3600).default(600),
   PITIKA_DISCOVERY_MAX_HOSTS: z.coerce.number().int().min(1).max(1024).default(1024),
   PITIKA_DISCOVERY_CONCURRENCY: z.coerce.number().int().min(1).max(256).default(64),
   PITIKA_DISCOVERY_TIMEOUT_MS: z.coerce.number().int().min(100).max(10_000).default(800),
@@ -234,6 +238,9 @@ export interface ServerConfig {
   guacdRecordingDir: string | null;
   /** Server-side path of the guacd recordings folder (shared volume). */
   recordingLocalDir: string | null;
+  /** smbclient binary (name on PATH or full path). */
+  smbclientPath: string;
+  storageTimeoutMs: number;
   /** Discovery scan limits. */
   discoveryMaxHosts: number;
   discoveryConcurrency: number;
@@ -333,6 +340,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
         ? null
         : parsed.PITIKA_GUACD_RECORDING_DIR.replace(/\/+$/, "") || "/",
     recordingLocalDir: parsed.PITIKA_RECORDING_LOCAL_DIR ?? null,
+    smbclientPath: parsed.PITIKA_SMBCLIENT_PATH,
+    storageTimeoutMs: parsed.PITIKA_STORAGE_TIMEOUT_SECONDS * 1000,
     discoveryMaxHosts: parsed.PITIKA_DISCOVERY_MAX_HOSTS,
     discoveryConcurrency: parsed.PITIKA_DISCOVERY_CONCURRENCY,
     discoveryTimeoutMs: parsed.PITIKA_DISCOVERY_TIMEOUT_MS,

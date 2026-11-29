@@ -190,3 +190,32 @@ Open a private security advisory on the GitHub repository rather than a public i
   - Retention (default 30 days) and per-file and total size caps limit what is kept.
   - Recordings are not encrypted at rest. Protect `PITIKA_RECORDING_DIR` and the guacd shared
     folder like the database.
+- **Recording storage** (admins only; every route below answers 403 to operators and viewers):
+  - Settings → `recordings.storage` holds only the location: a folder path, an inventory SSH
+    connection id plus a folder, or an SMB host/share/folder plus a **credential id**. No
+    password is stored in the settings or sent to the browser; logins come from the vault when
+    a file is moved, so moves wait (without using up retries) while the vault is locked.
+  - Paths are validated on both sides: local folders must be absolute with no `.`/`..`,
+    control characters, quotes or `;`. SMB host, share and folder use strict character sets.
+    File names are always the server's `<uuid>.cast|.guac`.
+  - **Folder browser** (`POST /recording-storage/browse`) lists folder names only (no files, no
+    dotfiles, at most 500) and is admin-only and read-only. **Create folder** is `mkdir -p` with
+    mode 0700, audited `recording.storage.mkdir`. PitikaConsole never uses sudo; a permission
+    error names the user the server runs as.
+  - **SFTP** reuses the Phase 2/5 host-key rules: an unknown key is shown with its SHA256
+    fingerprint and is trusted only when the admin confirms that exact fingerprint
+    (`hostkey.trust` and `recording.storage.trust` audited). A changed key is refused.
+  - **SMB** runs Samba's `smbclient` (no JS SMB library) with an argument array, never a shell.
+    The username, password and domain go in a temporary auth file (`-A`), mode 0600, inside a
+    private 0700 `mkdtemp` folder that is deleted as soon as smbclient exits, so the password is
+    never in argv, the environment or logs. smbclient gets a minimal environment (PATH,
+    HOME=the temp folder, LANG=C) and a timeout (`PITIKA_STORAGE_TIMEOUT_SECONDS`). Values in
+    smbclient's `-c` commands are quoted, and quotes, `;` and line breaks are refused.
+    **SMB3 with encryption is required by default** (`-m SMB3` plus
+    `--client-protection=encrypt`, or `-e` on older Samba). Turning encryption off for an old
+    NAS is a visible, audited setting; recordings then cross the network unencrypted.
+  - Moves: upload to `<name>.part`, check the size, rename, then delete the staging copy. A
+    failed target keeps the file in staging (it still plays); failures are retried with backoff
+    and audited (`recording.transfer`), and admins can retry (`recording.transfer.retry`).
+  - Deleting a recording (by hand or by retention) also deletes it at the target. If the remote
+    delete fails, the row is kept so nothing is orphaned silently.

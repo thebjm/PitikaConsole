@@ -36,6 +36,13 @@
       "when": 1795943579441,
       "tag": "0004_phase6b_settings_recordings",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1795947700382,
+      "tag": "0005_recording_storage",
+      "breakpoints": true
     }
   ]
 }

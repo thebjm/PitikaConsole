@@ -10,10 +10,172 @@ import { IdSchema, TimestampSchema } from "./domain.js";
 export const RecordingModeSchema = z.enum(["off", "per-connection", "all"]);
 export type RecordingMode = z.infer<typeof RecordingModeSchema>;
 
+// ───────────────────────────── Recording storage ─────────────────────────────
+
+/** Characters never allowed in any storage path: control characters and the double quote. */
+// eslint-disable-next-line no-control-regex
+const UNSAFE_PATH_CHARS = /[\u0000-\u001f\u007f"]/;
+
+/**
+ * An absolute folder on the PitikaConsole server: starts with "/", no "." or ".." parts, no
+ * control characters or quotes. Duplicate and trailing slashes are removed.
+ */
+export function normalizeLocalStoragePath(input: string): string | null {
+  const value = input.trim();
+  if (value.length === 0 || value.length > 1024 || !value.startsWith("/")) return null;
+  if (UNSAFE_PATH_CHARS.test(value) || value.includes(";")) return null;
+  const parts = value.split("/").filter((part) => part !== "");
+  if (parts.some((part) => part === "." || part === "..")) return null;
+  return `/${parts.join("/")}`;
+}
+
+/**
+ * A folder on an SFTP server: absolute ("/srv/recordings") or relative to the login's home
+ * ("recordings/pitika"). No "." or ".." parts, no control characters or quotes.
+ */
+export function normalizeRemoteStoragePath(input: string): string | null {
+  const value = input.trim();
+  if (value.length === 0 || value.length > 1024) return null;
+  if (UNSAFE_PATH_CHARS.test(value) || value.includes(";")) return null;
+  const parts = value.split("/").filter((part) => part !== "");
+  if (parts.some((part) => part === "." || part === "..")) return null;
+  if (parts.length === 0) return value.startsWith("/") ? "/" : null;
+  return `${value.startsWith("/") ? "/" : ""}${parts.join("/")}`;
+}
+
+/** Characters Windows forbids in file names, plus ";" (smbclient's command separator). */
+// eslint-disable-next-line no-control-regex
+const SMB_BAD_SEGMENT = /[\u0000-\u001f\u007f"*:<>?|;\\/]/;
+
+/**
+ * A folder inside an SMB share, written with "/" or "\\" ("Recordings\\Pitika"). Empty means the
+ * share's top folder. Returned with "/" separators.
+ */
+export function normalizeSmbFolder(input: string): string | null {
+  const value = input.trim().replace(/\\/g, "/");
+  if (value.length > 512) return null;
+  const parts = value.split("/").filter((part) => part !== "");
+  for (const part of parts) {
+    if (part === "." || part === ".." || part.length > 255) return null;
+    if (SMB_BAD_SEGMENT.test(part) || part !== part.trim() || part.endsWith(".")) return null;
+  }
+  return parts.join("/");
+}
+
+const LocalStoragePathSchema = z.string().transform((value, ctx) => {
+  const normalized = normalizeLocalStoragePath(value);
+  if (normalized === null) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Use a full folder path starting with / (no .. parts, quotes or ;)",
+    });
+    return z.NEVER;
+  }
+  return normalized;
+});
+
+const RemoteStoragePathSchema = z.string().transform((value, ctx) => {
+  const normalized = normalizeRemoteStoragePath(value);
+  if (normalized === null) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Use a folder like /srv/recordings or recordings (no .. parts, quotes or ;)",
+    });
+    return z.NEVER;
+  }
+  return normalized;
+});
+
+const SmbFolderSchema = z.string().transform((value, ctx) => {
+  const normalized = normalizeSmbFolder(value);
+  if (normalized === null) {
+    ctx.addIssue({
+      code: "custom",
+      message: 'Folder names cannot contain " * : < > ? | ; or control characters, or be . or ..',
+    });
+    return z.NEVER;
+  }
+  return normalized;
+});
+
+/** A host name, IPv4 or IPv6 address (no brackets, ports, slashes or spaces). */
+export const SmbHostSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(253)
+  .regex(
+    /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*|[0-9A-Fa-f:.]+)$/,
+    { error: "Enter a host name or IP address only (no \\\\, / or port)" },
+  );
+
+/** A share name; "$" allowed for admin shares such as D$. */
+export const SmbShareSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[A-Za-z0-9_][A-Za-z0-9 _.$-]*$/, {
+    error: "Share names use letters, digits, space, . _ - and $ only",
+  });
+
+export const SmbDomainSchema = z
+  .string()
+  .trim()
+  .max(64)
+  .regex(/^[A-Za-z0-9._-]*$/, { error: "Domain/workgroup uses letters, digits, . _ - only" });
+
+/**
+ * Where finished recordings are kept.
+ * - staging: the built-in recordings folder(s) where sessions are written first (default).
+ * - local: another folder on this server (a mounted NAS share also works here).
+ * - sftp: a folder on an SSH/SFTP server from the inventory.
+ * - smb: a Windows / NAS share, reached with Samba's smbclient on this server.
+ */
+export const RecordingStorageSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("staging") }),
+  z.object({ type: z.literal("local"), path: LocalStoragePathSchema }),
+  z.object({ type: z.literal("sftp"), connectionId: IdSchema, path: RemoteStoragePathSchema }),
+  z.object({
+    type: z.literal("smb"),
+    host: SmbHostSchema,
+    port: z.number().int().min(1).max(65535).default(445),
+    share: SmbShareSchema,
+    folder: SmbFolderSchema,
+    domain: SmbDomainSchema.default(""),
+    credentialId: IdSchema,
+    /** Require SMB3 encryption (default). Turn off only for old NAS boxes that lack it. */
+    encrypt: z.boolean().default(true),
+  }),
+]);
+export type RecordingStorage = z.output<typeof RecordingStorageSchema>;
+export type RecordingStorageInput = z.input<typeof RecordingStorageSchema>;
+export type RecordingStorageType = RecordingStorage["type"];
+
+/** Short human description of a storage target (no secrets in it). */
+export function describeStorage(storage: RecordingStorage, connectionLabel?: string): string {
+  switch (storage.type) {
+    case "staging":
+      return "Built-in recordings folder";
+    case "local":
+      return `Folder ${storage.path}`;
+    case "sftp":
+      return `SFTP ${connectionLabel ?? "connection"}:${storage.path}`;
+    case "smb":
+      return `\\\\${storage.host}\\${storage.share}${storage.folder === "" ? "" : `\\${storage.folder.replace(/\//g, "\\")}`}`;
+  }
+}
+
 export const AppSettingsSchema = z.object({
   recordings: z.object({
     mode: RecordingModeSchema,
     retentionDays: z.number().int().min(1).max(3650),
+    /** Where finished recordings go. */
+    storage: RecordingStorageSchema,
+    /** Per-recording size cap in MB; null = the server default (PITIKA_RECORDING_MAX_MB). */
+    maxRecordingMb: z.number().int().min(1).max(100_000).nullable(),
+    /** Cap for all recordings together in MB; null = the server default. */
+    maxTotalMb: z.number().int().min(10).max(10_000_000).nullable(),
   }),
   discovery: z.object({
     /** Allow scans of public (internet) IPv4 ranges. Off by default. */
@@ -23,7 +185,13 @@ export const AppSettingsSchema = z.object({
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
-  recordings: { mode: "per-connection", retentionDays: 30 },
+  recordings: {
+    mode: "per-connection",
+    retentionDays: 30,
+    storage: { type: "staging" },
+    maxRecordingMb: null,
+    maxTotalMb: null,
+  },
   discovery: { allowPublicRanges: false },
 };
 
@@ -44,14 +212,20 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
   const value = record(raw);
   const recordings = record(value.recordings);
   const discovery = record(value.discovery);
+  const shape = AppSettingsSchema.shape.recordings.shape;
   const mode = RecordingModeSchema.safeParse(recordings.mode);
-  const days = AppSettingsSchema.shape.recordings.shape.retentionDays.safeParse(
-    recordings.retentionDays,
-  );
+  const days = shape.retentionDays.safeParse(recordings.retentionDays);
+  const storage = RecordingStorageSchema.safeParse(recordings.storage);
+  const maxRecordingMb = shape.maxRecordingMb.safeParse(recordings.maxRecordingMb);
+  const maxTotalMb = shape.maxTotalMb.safeParse(recordings.maxTotalMb);
+  const defaults = DEFAULT_APP_SETTINGS.recordings;
   return {
     recordings: {
-      mode: mode.success ? mode.data : DEFAULT_APP_SETTINGS.recordings.mode,
-      retentionDays: days.success ? days.data : DEFAULT_APP_SETTINGS.recordings.retentionDays,
+      mode: mode.success ? mode.data : defaults.mode,
+      retentionDays: days.success ? days.data : defaults.retentionDays,
+      storage: storage.success ? storage.data : defaults.storage,
+      maxRecordingMb: maxRecordingMb.success ? maxRecordingMb.data : null,
+      maxTotalMb: maxTotalMb.success ? maxTotalMb.data : null,
     },
     discovery: {
       allowPublicRanges:
@@ -71,8 +245,22 @@ export const AppSettingsResponseSchema = z.object({
     guacAvailable: z.boolean(),
     /** Why something is unavailable, for the UI. */
     hint: z.string().nullable(),
+    /** Effective caps (panel value, else the server default). */
     maxRecordingMb: z.number(),
     maxTotalMb: z.number(),
+    /** Server defaults from the environment, shown as placeholders. */
+    defaultMaxRecordingMb: z.number(),
+    defaultMaxTotalMb: z.number(),
+    /** Where sessions are written first (SSH), as this server sees it. */
+    stagingDir: z.string().nullable(),
+    /** Where guacd's recordings land on this server (RDP/VNC/Telnet), if configured. */
+    guacStagingDir: z.string().nullable(),
+    /** Whether Samba's smbclient is installed (needed for SMB storage). */
+    smbAvailable: z.boolean(),
+    smbHint: z.string().nullable(),
+    /** Recordings waiting to be moved to the storage target, and failed moves. */
+    pendingTransfers: z.number().int(),
+    failedTransfers: z.number().int(),
   }),
   discovery: z.object({
     maxHosts: z.number().int(),
@@ -93,6 +281,9 @@ export const RecordingStatusSchema = z.enum([
 ]);
 export type RecordingStatus = z.infer<typeof RecordingStatusSchema>;
 
+export const RecordingTransferSchema = z.enum(["pending", "uploading", "stored", "failed"]);
+export type RecordingTransfer = z.infer<typeof RecordingTransferSchema>;
+
 export const RecordingSchema = z.object({
   id: IdSchema,
   sessionId: IdSchema,
@@ -108,6 +299,12 @@ export const RecordingSchema = z.object({
   endedAt: TimestampSchema.nullable(),
   sizeBytes: z.number().int(),
   status: RecordingStatusSchema,
+  /** Where the file is kept (or will be, once moved). */
+  storageType: z.enum(["staging", "local", "sftp", "smb"]),
+  storageLabel: z.string(),
+  /** pending/uploading: still in the staging folder; failed: kept in staging, see the error. */
+  transfer: RecordingTransferSchema,
+  transferError: z.string().nullable(),
 });
 export type Recording = z.infer<typeof RecordingSchema>;
 
@@ -120,6 +317,65 @@ export const RecordingListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(200),
 });
 export type RecordingListQuery = z.input<typeof RecordingListQuerySchema>;
+
+// ───────────────────────────── Storage checks (admin API) ─────────────────────────────
+
+export const StorageTargetRequestSchema = z.object({ target: RecordingStorageSchema });
+export type StorageTargetRequest = z.input<typeof StorageTargetRequestSchema>;
+
+export const StorageCheckResultSchema = z.object({
+  ok: z.boolean(),
+  /** The folder exists (false: "Create folder" can make it). */
+  exists: z.boolean(),
+  writable: z.boolean(),
+  freeBytes: z.number().nullable(),
+  /** Plain-language result or error. */
+  message: z.string(),
+  /** Machine-readable reason when ok is false. */
+  code: z
+    .enum([
+      "not_found",
+      "not_a_folder",
+      "permission",
+      "unreachable",
+      "auth_failed",
+      "hostkey_unknown",
+      "hostkey_mismatch",
+      "vault_locked",
+      "smb_missing",
+      "encryption",
+      "config_invalid",
+      "failed",
+    ])
+    .nullable(),
+  location: z.string(),
+  /** For hostkey_unknown: the key to show the admin before trusting it. */
+  hostKey: z
+    .object({
+      host: z.string(),
+      port: z.number().int(),
+      algorithm: z.string(),
+      fingerprint: z.string(),
+    })
+    .nullable(),
+});
+export type StorageCheckResult = z.infer<typeof StorageCheckResultSchema>;
+
+export const StorageBrowseRequestSchema = z.object({ path: z.string().max(1024).optional() });
+export const StorageBrowseResultSchema = z.object({
+  path: z.string(),
+  parent: z.string().nullable(),
+  entries: z.array(z.object({ name: z.string(), path: z.string() })),
+  truncated: z.boolean(),
+});
+export type StorageBrowseResult = z.infer<typeof StorageBrowseResultSchema>;
+
+export const TrustOkSchema = z.object({ ok: z.literal(true) });
+
+export const StorageTrustHostKeyRequestSchema = z.object({
+  connectionId: IdSchema,
+  fingerprint: z.string().min(10).max(200),
+});
 
 // ───────────────────────────── asciicast v2 ─────────────────────────────
 

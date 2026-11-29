@@ -51,6 +51,10 @@ import type { HintProbes } from "./discovery/hints.js";
 import type { TcpProbe } from "./discovery/scanner.js";
 import { importRoutes } from "./import/routes.js";
 import { RecordingService } from "./recordings/service.js";
+import { SmbClientDetector } from "./recordings/smb.js";
+import { storageAdapter } from "./recordings/targets.js";
+import type { StorageDeps } from "./recordings/targets.js";
+import { recordingStorageRoutes } from "./recordings/storage-routes.js";
 import { recordingRoutes } from "./recordings/routes.js";
 import { SettingsStore } from "./settings/store.js";
 import { settingsRoutes } from "./settings/routes.js";
@@ -180,17 +184,42 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
   const hostKeys = new HostKeyStore(database.db, now);
   const settings = new SettingsStore(database.db, now);
+  const smbDetector = new SmbClientDetector(config.smbclientPath, now);
+  const storageDeps: StorageDeps = {
+    stagingDir: config.recordingDir,
+    guacStagingDir: config.guacdRecordingDir === null ? null : config.recordingLocalDir,
+    inventory,
+    readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
+    isVaultLocked: () => vault.isLocked(),
+    hostKeys,
+    audit: (event) => {
+      audit.record(event);
+    },
+    connectTimeoutMs: config.sshConnectTimeoutMs,
+    smbDetector,
+    smbclientPath: config.smbclientPath,
+    storageTimeoutMs: config.storageTimeoutMs,
+  };
+  const MB = 1024 * 1024;
   const recordings = new RecordingService({
     db: database.db,
     settings: () => settings.get(),
     recordingDir: config.recordingDir,
     guacdDir: config.guacdRecordingDir,
     localDir: config.recordingLocalDir,
-    maxBytes: config.recordingMaxBytes,
-    maxTotalBytes: config.recordingMaxTotalBytes,
+    // Panel values win; the environment gives the defaults.
+    maxBytes: () => {
+      const mb = settings.get().recordings.maxRecordingMb;
+      return mb === null ? config.recordingMaxBytes : mb * MB;
+    },
+    maxTotalBytes: () => {
+      const mb = settings.get().recordings.maxTotalMb;
+      return mb === null ? config.recordingMaxTotalBytes : mb * MB;
+    },
     audit: (event) => {
       audit.record(event);
     },
+    storageFor: (storage, format) => storageAdapter(storageDeps, storage, { format }),
     now,
   });
   const discovery = new DiscoveryManager({
@@ -313,6 +342,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     services,
     settings,
     recordings,
+    storageDeps,
     discovery,
     cookieName: sessionCookieName(config.cookieSecure),
   };
@@ -434,6 +464,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(discoveryRoutes, { ctx });
   await app.register(importRoutes, { ctx });
   await app.register(recordingRoutes, { ctx });
+  await app.register(recordingStorageRoutes, { ctx });
 
   const webRoot = config.webDistDir === undefined ? undefined : resolve(config.webDistDir);
   if (webRoot !== undefined) {
