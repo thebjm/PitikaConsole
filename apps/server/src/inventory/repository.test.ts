@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ConnectionInputSchema } from "@pitikaconsole/shared";
 import { AuditLog } from "../audit/audit-log.js";
 import { openDatabase } from "../db/index.js";
+import { migrateLegacyWebConnections } from "../db/legacy-web.js";
 import { HttpError } from "../lib/errors.js";
 import { FAST_KDF } from "../test/helpers.js";
 import { Vault, VaultLockedError } from "../vault/vault.js";
@@ -182,6 +183,62 @@ describe("InventoryRepository", () => {
         }),
       ]),
     ).toThrow(HttpError);
+    close();
+  });
+});
+
+describe("web connections", () => {
+  it("status checks probe the web target's own host and port", () => {
+    const { repo, close } = fixture();
+    const device = repo.createDevice({ ...base, name: "dash", host: "10.10.9.175" }, [
+      ConnectionInputSchema.parse({
+        protocol: "web",
+        port: 3001,
+        options: { scheme: "http", startPage: "/login" },
+      }),
+    ]);
+    const other = repo.createDevice({ ...base, name: "nas", host: "10.0.0.5" }, [
+      ConnectionInputSchema.parse({
+        protocol: "web",
+        options: { scheme: "https", host: "nas.lan" },
+      }),
+    ]);
+    const targets = repo.statusTargets();
+    expect(targets.find((t) => t.deviceId === device.id)).toMatchObject({
+      host: "10.10.9.175",
+      port: 3001,
+    });
+    expect(targets.find((t) => t.deviceId === other.id)).toMatchObject({
+      host: "nas.lan",
+      port: 443,
+    });
+    close();
+  });
+
+  it("start-up fix rewrites older single-URL rows to the current format", () => {
+    const { db, repo, close } = fixture();
+    const device = repo.createDevice({ ...base, name: "dash", host: "10.10.9.175" }, [ssh()]);
+    // Simulate a row saved by an older version (bypassing today's normalisation).
+    db.$client
+      .prepare(
+        "INSERT INTO connections (id, device_id, protocol, port, credential_id, options_json, created_at) VALUES (?, ?, 'web', 443, NULL, ?, ?)",
+      )
+      .run(
+        "01900000-0000-7000-8000-000000000001",
+        device.id,
+        JSON.stringify({ url: "http://10.10.9.175:3001/#/home", hostHeader: "dashboard" }),
+        new Date().toISOString(),
+      );
+    expect(migrateLegacyWebConnections(db)).toBe(1);
+    expect(migrateLegacyWebConnections(db)).toBe(0);
+    const fixed = repo.getConnection("01900000-0000-7000-8000-000000000001");
+    expect(fixed.port).toBe(3001);
+    expect(fixed.options).toEqual({
+      hostHeader: "dashboard",
+      scheme: "http",
+      host: "10.10.9.175",
+      startPage: "/#/home",
+    });
     close();
   });
 });

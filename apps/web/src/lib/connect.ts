@@ -1,4 +1,4 @@
-import { isGuacProtocol } from "@pitikaconsole/shared";
+import { isGuacProtocol, resolveWebTarget } from "@pitikaconsole/shared";
 import type { Device, Protocol } from "@pitikaconsole/shared";
 import type { OpenPanelRequest } from "../stores/workspace";
 import { connectionLabel } from "./inventory";
@@ -93,8 +93,9 @@ export function editPanelRequest(device: Pick<Device, "id" | "name">): OpenPanel
   };
 }
 
-/** The web URL saved on a web connection, if any. */
-export function webUrl(connection: Connection): string | null {
-  const url = connection.options.url;
-  return typeof url === "string" ? url : null;
+/** The first page a web connection opens (scheme://host:port/start-page), or null if unset. */
+export function webUrl(connection: Connection, deviceHost: string): string | null {
+  if (connection.protocol !== "web") return null;
+  const resolved = resolveWebTarget(connection, deviceHost);
+  return "error" in resolved ? null : resolved.target.startUrl;
 }

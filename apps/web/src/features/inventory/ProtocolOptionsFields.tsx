@@ -81,16 +81,16 @@ export function ProtocolOptionsFields({ protocol, optionsJson, onChange }: Props
         <TextField
           label="Host header (optional)"
           value={str("hostHeader")}
-          placeholder="e.g. router.lan"
+          placeholder="Usually leave empty"
+          hint="Only for devices that insist on a specific host name (name-based virtual hosts). Leave empty normally."
           onChange={(e) => {
             set("hostHeader", e.target.value.trim() === "" ? undefined : e.target.value.trim());
           }}
           className="sm:col-span-2"
         />
         <p className="text-xs text-slate-500 sm:col-span-3">
-          The tab opens the URL above and stays on its address (scheme, host and port); its path is
-          the start page. A credential, if attached, is sent as HTTP basic auth by the server and
-          never reaches the browser.
+          The tab stays on scheme://host:port above; other sites open outside it. A credential, if
+          attached, is sent as HTTP basic auth by the server and never reaches the browser.
         </p>
       </fieldset>
     );

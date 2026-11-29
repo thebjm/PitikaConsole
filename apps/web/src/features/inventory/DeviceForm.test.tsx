@@ -63,13 +63,14 @@ describe("DeviceForm", () => {
     });
   });
 
-  it("validates host, ports, web URL and JSON options before submitting", async () => {
+  it("validates host, ports, web start page and JSON options before submitting", async () => {
     const onSubmit = vi.fn();
     render(<DeviceForm groups={[]} credentials={[]} onSubmit={onSubmit} />);
     await userEvent.type(screen.getByLabelText("Name"), "router");
     await userEvent.type(screen.getByLabelText("Host"), "not a host!");
     const row = screen.getByTestId("connection-row");
     await userEvent.selectOptions(within(row).getByLabelText("Protocol 1"), "Web UI");
+    await userEvent.type(within(row).getByLabelText("Start page"), "//evil.example");
     await userEvent.click(screen.getByRole("button", { name: "Add connection" }));
     const second = screen.getAllByTestId("connection-row")[1];
     if (!second) throw new Error("no second row");
@@ -78,13 +79,14 @@ describe("DeviceForm", () => {
 
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("Host must be an IP address or a hostname.");
-    expect(alert).toHaveTextContent("Connection 1 (Web UI): URL is required.");
+    expect(alert).toHaveTextContent("Connection 1 (Web UI): start page must be a path");
     expect(alert).toHaveTextContent("Connection 2 (SSH): port must be 1–65535.");
     expect(onSubmit).not.toHaveBeenCalled();
 
     await userEvent.clear(screen.getByLabelText("Host"));
     await userEvent.type(screen.getByLabelText("Host"), "192.168.1.1");
-    await userEvent.type(within(row).getByLabelText("URL"), "https://192.168.1.1/");
+    await userEvent.clear(within(row).getByLabelText("Start page"));
+    await userEvent.type(within(row).getByLabelText("Start page"), "login");
     await userEvent.clear(within(second).getByLabelText("Port"));
     await userEvent.type(within(second).getByLabelText(/Advanced options/), "[[1]");
     await userEvent.click(screen.getByRole("button", { name: "Create device" }));
@@ -95,10 +97,105 @@ describe("DeviceForm", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
       connections: [
-        { protocol: "web", options: { url: "https://192.168.1.1/" } },
+        { protocol: "web", port: 443, options: { scheme: "https", startPage: "/login" } },
         { protocol: "ssh", options: {} },
       ],
     });
+  });
+
+  it("web address: paste a URL to fill scheme, host, port and start page; preview follows", async () => {
+    const onSubmit = vi.fn();
+    render(<DeviceForm groups={[]} credentials={[]} onSubmit={onSubmit} />);
+    await userEvent.type(screen.getByLabelText("Name"), "dash");
+    await userEvent.type(screen.getByLabelText("Host"), "10.10.9.175");
+    const row = screen.getByTestId("connection-row");
+    await userEvent.selectOptions(within(row).getByLabelText("Protocol 1"), "Web UI");
+    // Defaults: https, device host, port placeholder 443.
+    expect(within(row).getByLabelText("Port")).toHaveAttribute("placeholder", "443");
+    expect(within(row).getByTestId("web-start-preview")).toHaveTextContent(
+      "Opens: https://10.10.9.175/",
+    );
+
+    await userEvent.type(
+      within(row).getByLabelText("Or paste a full URL"),
+      "http://10.10.9.175:3001/ui/#/dashboard{Enter}",
+    );
+    expect(within(row).getByLabelText("Scheme")).toHaveValue("http");
+    expect(within(row).getByLabelText("Port")).toHaveValue("3001");
+    // Same host as the device: the override stays empty.
+    expect(within(row).getByLabelText("Host (optional)")).toHaveValue("");
+    expect(within(row).getByLabelText("Start page")).toHaveValue("/ui/#/dashboard");
+    expect(within(row).getByTestId("web-start-preview")).toHaveTextContent(
+      "Opens: http://10.10.9.175:3001/ui/#/dashboard",
+    );
+    // The advanced JSON shows the same values (one source of truth).
+    expect(within(row).getByLabelText(/Advanced options/)).toHaveValue(
+      JSON.stringify({ scheme: "http", startPage: "/ui/#/dashboard" }, null, 2),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Create device" }));
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+      connections: [
+        { protocol: "web", port: 3001, options: { scheme: "http", startPage: "/ui/#/dashboard" } },
+      ],
+    });
+  });
+
+  it("web address: switching scheme moves a default port between 80 and 443 but keeps a chosen one", async () => {
+    render(<DeviceForm groups={[]} credentials={[]} onSubmit={vi.fn()} />);
+    await userEvent.type(screen.getByLabelText("Host"), "router.lan");
+    const row = screen.getByTestId("connection-row");
+    await userEvent.selectOptions(within(row).getByLabelText("Protocol 1"), "Web UI");
+    await userEvent.type(within(row).getByLabelText("Port"), "443");
+    await userEvent.selectOptions(within(row).getByLabelText("Scheme"), "http://");
+    expect(within(row).getByLabelText("Port")).toHaveValue("");
+    expect(within(row).getByLabelText("Port")).toHaveAttribute("placeholder", "80");
+    expect(within(row).getByTestId("web-start-preview")).toHaveTextContent(
+      "Opens: http://router.lan/",
+    );
+    await userEvent.type(within(row).getByLabelText("Port"), "8080");
+    await userEvent.selectOptions(within(row).getByLabelText("Scheme"), "https://");
+    expect(within(row).getByLabelText("Port")).toHaveValue("8080");
+    expect(within(row).getByTestId("web-start-preview")).toHaveTextContent(
+      "Opens: https://router.lan:8080/",
+    );
+    await userEvent.type(within(row).getByLabelText("Or paste a full URL"), "ftp://x/");
+    await userEvent.click(within(row).getByRole("button", { name: "Fill in" }));
+    expect(within(row).getByRole("status")).toHaveTextContent("not an http:// or https://");
+  });
+
+  it("web address: an older single-URL connection opens split into the fields", () => {
+    const device: Device = {
+      id: "0190a0a0-0000-7000-8000-000000000221",
+      name: "dash",
+      host: "10.10.9.175",
+      tags: [],
+      groupId: null,
+      osType: "linux",
+      notes: null,
+      favorite: false,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      connections: [
+        {
+          id: "0190a0a0-0000-7000-8000-000000000222",
+          deviceId: "0190a0a0-0000-7000-8000-000000000221",
+          protocol: "web",
+          port: 443,
+          credentialId: null,
+          options: { url: "http://10.10.9.175:3001/login", hostHeader: "dashboard" },
+          createdAt: "2026-11-01T00:00:00.000Z",
+        },
+      ],
+    };
+    render(<DeviceForm initial={device} groups={[]} credentials={[]} onSubmit={vi.fn()} />);
+    const row = screen.getByTestId("connection-row");
+    expect(within(row).getByLabelText("Port")).toHaveValue("3001");
+    expect(within(row).getByLabelText("Scheme")).toHaveValue("http");
+    expect(within(row).getByLabelText("Start page")).toHaveValue("/login");
+    expect(within(row).getByLabelText<HTMLTextAreaElement>(/Advanced options/).value).not.toContain(
+      '"url"',
+    );
   });
 
   it("keeps connection ids when editing and is read-only for viewers", async () => {

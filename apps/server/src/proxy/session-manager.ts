@@ -1,6 +1,6 @@
 import { Agent as HttpAgent } from "node:http";
 import { Agent as HttpsAgent } from "node:https";
-import { ConnectionOptionsSchemas, PROXY_PREFIX } from "@pitikaconsole/shared";
+import { ConnectionOptionsSchemas, PROXY_PREFIX, resolveWebTarget } from "@pitikaconsole/shared";
 import type { Connection, TunnelSession, WebSessionInfo } from "@pitikaconsole/shared";
 import type { AuditEvent } from "../audit/audit-log.js";
 import { HttpError, badRequest, notFound } from "../lib/errors.js";
@@ -56,29 +56,29 @@ const TOUCH_EVERY_MS = 30_000;
 /** Total size of one tab's localStorage or sessionStorage copy. */
 export const MAX_STORAGE_BYTES = 1024 * 1024;
 
-/** The saved web options of a connection, validated. */
-export function webOptionsOf(connection: Connection): {
+/** Where a saved web connection points (scheme, host, port, start page), validated. */
+export function webOptionsOf(
+  connection: Connection,
+  deviceHost: string,
+): {
   url: URL;
+  startPage: string;
   ignoreCert: boolean;
   hostHeader: string | null;
 } {
   if (connection.protocol !== "web") throw badRequest("Not a web connection", "config_invalid");
   const parsed = ConnectionOptionsSchemas.web.safeParse(connection.options);
   if (!parsed.success) {
-    throw badRequest("This web connection has no valid URL. Edit it first.", "config_invalid");
-  }
-  const url = new URL(parsed.data.url);
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw badRequest("Web connections need an http:// or https:// URL", "config_invalid");
-  }
-  if (url.username !== "" || url.password !== "") {
     throw badRequest(
-      "Remove the user name / password from the URL; attach a credential instead.",
+      "This web connection is not set up correctly. Edit it first.",
       "config_invalid",
     );
   }
+  const resolved = resolveWebTarget(connection, deviceHost);
+  if ("error" in resolved) throw badRequest(`${resolved.error}. Edit it first.`, "config_invalid");
   return {
-    url,
+    url: new URL(resolved.target.origin),
+    startPage: resolved.target.startPage,
     ignoreCert: parsed.data.ignoreCert,
     hostHeader: parsed.data.hostHeader ?? null,
   };
@@ -142,7 +142,8 @@ export class WebSessionManager {
       );
     }
     const connection = this.options.inventory.getConnection(connectionId);
-    const { url, ignoreCert, hostHeader } = webOptionsOf(connection);
+    const device = this.options.inventory.getDevice(connection.deviceId);
+    const { url, startPage, ignoreCert, hostHeader } = webOptionsOf(connection, device.host);
     if (connection.credentialId !== null) {
       const credential = this.options.inventory.getCredential(connection.credentialId);
       if (credential.secretType !== "password" || credential.username === null) {
@@ -159,7 +160,6 @@ export class WebSessionManager {
         );
       }
     }
-    const device = this.options.inventory.getDevice(connection.deviceId);
     const id = uuidv7(this.now());
     const token = randomToken(32);
     const prefix = `${PROXY_PREFIX}/${connection.id}/${token}`;
@@ -198,7 +198,7 @@ export class WebSessionManager {
       actor,
       tokenHash: sha256Hex(token),
       target,
-      startPath: `${url.pathname}${url.search}`,
+      startPath: startPage,
       map: new ProxyUrlMapper(target, prefix),
       ignoreCert,
       hostHeader,

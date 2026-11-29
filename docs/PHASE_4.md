@@ -81,9 +81,16 @@ frame-ancestors 'self'` and the iframe has the same `sandbox` list. Without
 
 **Device form**
 
-- Web connection: **URL** (its path is the start page, e.g. `https://192.168.1.1/admin/`),
-  **Ignore certificate errors**, optional **Host header**, optional **credential** (sent as
-  HTTP basic auth). URLs with `user:pass@` are rejected; use a credential instead.
+- Web connection address, split so the port is typed once (follow-up after nmsserver testing):
+  **Scheme** (http/https), the normal **Port** field (empty = 80/443 for the scheme; switching
+  scheme moves a default port, a chosen one stays), **Host (optional)** (empty = the device's
+  host) and **Start page** (a path on the device with optional `?query` and `#hash`, e.g.
+  `/login` or `/ui/#/dashboard`; default `/`). **Or paste a full URL** fills all four at once.
+  A live **Opens:** line shows the resulting start URL. The values live in the same options
+  JSON as the advanced box (`scheme`, `host`, `startPage`), so the two never disagree.
+- **Ignore certificate errors**, optional **Host header** (only for devices that insist on a
+  specific host name; leave empty normally), optional **credential** (sent as HTTP basic auth).
+  URLs with `user:pass@` are rejected; use a credential instead.
 - **Web** is enabled in the connect chooser and the Devices page. Services (systemd, Windows
   services, Docker) stay "Coming in Phase 5".
 
@@ -105,7 +112,20 @@ README "Logo" section.
   a path token keeps each tab's capability separate. The main session cookie is still checked.
 - **Server-side cookie jar** instead of renaming/path-scoping `Set-Cookie`: device cookies never
   touch the browser, so devices cannot collide with each other or with PitikaConsole.
-- **Start path = the saved URL's path** (no extra field).
+- **Target = scheme://host:port, start page separate.** The connection's port field is
+  authoritative; the start page can never change the origin (`//host`, `http://…`, `\\`,
+  spaces and control characters are refused by the shared schema, server and form). The tab
+  locks to that origin; Home and the first load go to the start page, `#hash` routes included
+  (the hash stays client-side; the address bar shows it).
+- **Older web connections** (one `url` option, often with a port field that did not match —
+  the URL won) are rewritten once at server start (`apps/server/src/db/legacy-web.ts`,
+  idempotent) and also read leniently by the proxy, form and status checks; the API still
+  accepts `url` and converts it. Done in code, not SQL, because splitting a URL needs a real
+  parser. Nobody needs to re-save anything.
+- **Connection PATCH replaces `options` as a whole** when they are sent (was: merged), so a
+  cleared field (Host header, a checkbox back to default) really goes away.
+- Status checks for a device whose first connection is web probe that web target's host and
+  port.
 - No new dependency. `ws` (already used by tests and `@fastify/websocket`) moved from
   devDependencies to dependencies for the WebSocket relay, same pinned version 8.23.0.
 
@@ -133,6 +153,12 @@ between connections, SSRF path tricks, token/connection mismatch, 401 / 403 view
 DELETE and sign-out ending the session, basic auth, Host header, WebSocket relay and the escape
 page.
 
+Follow-up (web address split, dark-mode frame fix): **292 in total** — shared 45 (+12: start
+page, URL split, legacy normalisation, target resolution), server 153 (+6: port field used,
+start page with `?query#hash`, old single-URL record converted, off-device start pages
+rejected, PATCH replaces options, status target and start-up fix), web 84 (+3: paste URL fills
+fields, scheme switch moves the default port, old record opens split), deploy 10.
+
 ## Test on nmsserver
 
 ```bash
@@ -151,9 +177,10 @@ From FOX-PC: `ssh -L 5174:localhost:5174 nmsadmin@192.168.77.129` (or the VM's c
 then open exactly `http://localhost:5174`. No new environment variables are needed.
 
 A test web UI on nmsserver: `docker run -d --name pitika-nginx -p 8081:80 nginx`. In
-PitikaConsole add (or edit) a device, add a **Web** connection with URL
-`http://127.0.0.1:8081/` (the server makes the request itself and is not in a container in
-dev, so loopback works; the LAN IP `http://192.168.77.129:8081/` works too). Click the device,
+PitikaConsole add (or edit) a device, add a **Web** connection: Scheme `http`, Port `8081`, Host empty
+(or `127.0.0.1` — the server makes the request itself and is not in a container in dev, so
+loopback works), or simply paste `http://127.0.0.1:8081/` into **Or paste a full URL**. Try a
+**Start page** such as `/index.html` and check **Home** returns there. Click the device,
 choose **Web**: the nginx welcome page opens in a sub-tab. Then try a router/NAS UI on the LAN
 (tick **Ignore certificate errors** for self-signed HTTPS), log in, click around, use
 Back/Forward/Reload and the address bar, and open two devices side by side.

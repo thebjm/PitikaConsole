@@ -592,3 +592,95 @@ describe("web tabs (reverse proxy)", () => {
     expect(api.body.toString()).not.toContain("escape");
   });
 });
+
+describe("web connection address (scheme / host / port / start page)", () => {
+  async function device2(client: TestClient, connection: Record<string, unknown>) {
+    return client.post("/api/v1/devices", {
+      name: "dash",
+      host: "127.0.0.1",
+      osType: "linux",
+      connections: [{ protocol: "web", ...connection }],
+    });
+  }
+
+  it("connects to the port field and opens the start page, keeping ?query and #hash", async () => {
+    const device = await startDevice();
+    const h = await harness();
+    const created = await device2(h.admin, {
+      port: device.port,
+      options: { scheme: "http", startPage: "/index.html?x=1#/dash" },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const connection = created.json<{ connections: { id: string; port: number }[] }>()
+      .connections[0];
+    expect(connection?.port).toBe(device.port);
+    const tab = await openTab(h.admin, connection?.id ?? "");
+    expect(tab.web.targetOrigin).toBe(device.origin);
+    expect(tab.web.startPath).toBe("/index.html?x=1#/dash");
+    const p = tab.web.proxyBase;
+    const start = await raw(h.base, p);
+    expect(start.status).toBe(302);
+    expect(start.headers.location).toBe(`${p}/index.html?x=1#/dash`);
+    const page = await raw(h.base, `${p}/index.html?x=1`);
+    expect(page.status).toBe(200);
+    expect(device.hits.at(-1)?.url).toBe("/index.html?x=1");
+  });
+
+  it("converts an older single-URL connection: the URL's port wins over a stale port field", async () => {
+    const device = await startDevice();
+    const h = await harness();
+    const created = await device2(h.admin, {
+      port: 443,
+      options: { url: `${device.origin}/index.html`, ignoreCert: true },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const connection = created.json<{
+      connections: { id: string; port: number; options: Record<string, unknown> }[];
+    }>().connections[0];
+    expect(connection?.port).toBe(device.port);
+    expect(connection?.options).toMatchObject({
+      scheme: "http",
+      host: "127.0.0.1",
+      startPage: "/index.html",
+      ignoreCert: true,
+    });
+    expect(connection?.options).not.toHaveProperty("url");
+    const tab = await openTab(h.admin, connection?.id ?? "");
+    expect(tab.web.startPath).toBe("/index.html");
+    expect(tab.web.targetOrigin).toBe(device.origin);
+  });
+
+  it("rejects start pages that point anywhere but the device", async () => {
+    const h = await harness();
+    for (const startPage of ["//evil.example/", "http://evil.example/", "/\\evil", "login"]) {
+      const response = await device2(h.admin, {
+        port: 8080,
+        options: { scheme: "http", startPage },
+      });
+      expect(response.statusCode, startPage).toBe(400);
+    }
+    const ok = await device2(h.admin, { port: 8080, options: { scheme: "http" } });
+    const id = ok.json<{ connections: { id: string }[] }>().connections[0]?.id ?? "";
+    const patched = await h.admin.patch(`/api/v1/connections/${id}`, {
+      options: { scheme: "http", startPage: "//evil.example" },
+    });
+    expect(patched.statusCode).toBe(400);
+  });
+
+  it("replaces options on update, so a cleared field really goes away", async () => {
+    const h = await harness();
+    const created = await device2(h.admin, {
+      port: 8080,
+      options: { scheme: "http", hostHeader: "dashboard", ignoreCert: true },
+    });
+    const id = created.json<{ connections: { id: string }[] }>().connections[0]?.id ?? "";
+    const patched = await h.admin.patch(`/api/v1/connections/${id}`, {
+      port: 3001,
+      options: { scheme: "http", startPage: "/login" },
+    });
+    expect(patched.statusCode, patched.body).toBe(200);
+    const body = patched.json<{ port: number; options: Record<string, unknown> }>();
+    expect(body.port).toBe(3001);
+    expect(body.options).toEqual({ scheme: "http", startPage: "/login", ignoreCert: false });
+  });
+});

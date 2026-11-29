@@ -1,16 +1,21 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
 import {
+  DEFAULT_WEB_SCHEME,
   OsTypeSchema,
   ProtocolSchema,
   defaultPort,
   isValidHost,
+  normalizeStartPage,
+  normalizeWebConnection,
   parseConnectionOptions,
 } from "@pitikaconsole/shared";
 import type { Credential, Device, Group, OsType, Protocol } from "@pitikaconsole/shared";
 import { Button, ErrorText, SelectField, TextArea, TextField } from "../../components/ui";
 import { groupPaths } from "../../lib/inventory";
 import { ProtocolOptionsFields } from "./ProtocolOptionsFields";
+import { parseOptionsText } from "./protocolOptions";
+import { WebTargetFields } from "./WebTargetFields";
 
 export interface ConnectionResult {
   /** Present for connections that already exist on the server. */
@@ -41,7 +46,6 @@ interface ConnectionDraft {
   protocol: Protocol;
   port: string;
   credentialId: string;
-  url: string;
   /** SSH only: id of another SSH connection to use as ProxyJump ("" = none). */
   jumpConnectionId: string;
   optionsJson: string;
@@ -69,8 +73,16 @@ const nextKey = () => {
   return `c${String(draftCounter)}`;
 };
 
-function toDraft(connection: Device["connections"][number]): ConnectionDraft {
-  const { url, ...rest } = connection.options;
+function toDraft(connection: Device["connections"][number], deviceHost: string): ConnectionDraft {
+  let rest: Record<string, unknown> = { ...connection.options };
+  let port: number = connection.port;
+  if (connection.protocol === "web") {
+    // Older web connections kept one URL; show them as scheme / host / port / start page.
+    const normalized = normalizeWebConnection(rest, port);
+    rest = { ...normalized.options };
+    port = normalized.port ?? port;
+    if (rest.host === deviceHost) delete rest.host;
+  }
   let jumpConnectionId = "";
   const jump = rest.jumpHost;
   if (
@@ -86,9 +98,8 @@ function toDraft(connection: Device["connections"][number]): ConnectionDraft {
     key: nextKey(),
     id: connection.id,
     protocol: connection.protocol,
-    port: String(connection.port),
+    port: String(port),
     credentialId: connection.credentialId ?? "",
-    url: typeof url === "string" ? url : "",
     jumpConnectionId,
     optionsJson: Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : "",
   };
@@ -100,7 +111,6 @@ function emptyDraft(protocol: Protocol = "ssh"): ConnectionDraft {
     protocol,
     port: "",
     credentialId: "",
-    url: "",
     jumpConnectionId: "",
     optionsJson: "",
   };
@@ -140,7 +150,7 @@ export function DeviceForm({
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [favorite, setFavorite] = useState(initial?.favorite ?? false);
   const [connections, setConnections] = useState<ConnectionDraft[]>(
-    initial ? initial.connections.map(toDraft) : [emptyDraft()],
+    initial ? initial.connections.map((c) => toDraft(c, initial.host)) : [emptyDraft()],
   );
   const [problems, setProblems] = useState<string[]>([]);
 
@@ -167,12 +177,27 @@ export function DeviceForm({
           return;
         }
       }
+      let webPort: number | undefined;
       if (draft.protocol === "web") {
-        if (draft.url.trim() === "") {
-          errors.push(`${label}: URL is required.`);
-          return;
+        // A pasted legacy `url` in the JSON is split into the fields; the start page is tidied.
+        const typedPort = draft.port.trim() === "" ? undefined : Number(draft.port);
+        const normalized = normalizeWebConnection(options, typedPort);
+        options = { ...normalized.options };
+        if (typeof options.scheme !== "string") options.scheme = DEFAULT_WEB_SCHEME;
+        if (typeof options.startPage === "string") {
+          const startPage = normalizeStartPage(options.startPage);
+          if (startPage === null) {
+            errors.push(
+              `${label}: start page must be a path on the device, like /login or /#/dashboard.`,
+            );
+            return;
+          }
+          if (startPage === "/") delete options.startPage;
+          else options.startPage = startPage;
         }
-        options = { ...options, url: draft.url.trim() };
+        if (options.host === host.trim()) delete options.host;
+        // Always send the port so a scheme switch (80 ↔ 443) really reaches the server.
+        webPort = normalized.port ?? defaultPort("web", options);
       }
       if (draft.protocol === "ssh" && draft.jumpConnectionId !== "") {
         if ("jumpHost" in options) {
@@ -189,13 +214,13 @@ export function DeviceForm({
         );
         return;
       }
-      let port: number | undefined;
-      if (draft.port.trim() !== "") {
+      let port: number | undefined = webPort;
+      if (webPort === undefined && draft.port.trim() !== "") {
         port = Number(draft.port);
-        if (!Number.isInteger(port) || port < 1 || port > 65535) {
-          errors.push(`${label}: port must be 1–65535.`);
-          return;
-        }
+      }
+      if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+        errors.push(`${label}: port must be 1–65535.`);
+        return;
       }
       results.push({
         ...(draft.id ? { id: draft.id } : {}),
@@ -353,7 +378,9 @@ export function DeviceForm({
                 label="Port"
                 inputMode="numeric"
                 value={draft.port}
-                placeholder={String(defaultPort(draft.protocol))}
+                placeholder={String(
+                  defaultPort(draft.protocol, parseOptionsText(draft.optionsJson) ?? {}),
+                )}
                 onChange={(e) => {
                   patchConnection(draft.key, { port: e.target.value.replace(/\D/g, "") });
                 }}
@@ -397,15 +424,13 @@ export function DeviceForm({
                 </SelectField>
               ) : null}
               {draft.protocol === "web" ? (
-                <TextField
-                  label="URL"
-                  type="url"
-                  value={draft.url}
-                  placeholder="https://192.168.1.10:8006/"
-                  onChange={(e) => {
-                    patchConnection(draft.key, { url: e.target.value });
+                <WebTargetFields
+                  optionsJson={draft.optionsJson}
+                  port={draft.port}
+                  deviceHost={host}
+                  onChange={(patch) => {
+                    patchConnection(draft.key, patch);
                   }}
-                  className="sm:col-span-3"
                 />
               ) : null}
               <ProtocolOptionsFields

@@ -50,7 +50,8 @@ describe("inventory schemas", () => {
       ConnectionInputSchema.parse({ protocol: "web", options: { url: "http://10.0.0.1:8080/" } })
         .port,
     ).toBe(8080);
-    expect(() => ConnectionInputSchema.parse({ protocol: "web" })).toThrow();
+    // A bare web connection opens https://<device host>:443/.
+    expect(ConnectionInputSchema.parse({ protocol: "web" }).port).toBe(443);
     expect(() =>
       ConnectionInputSchema.parse({ protocol: "vnc", options: { evil: true } }),
     ).toThrow();
