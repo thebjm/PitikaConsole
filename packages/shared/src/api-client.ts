@@ -123,6 +123,7 @@ import {
   ServiceDetailsSchema,
   ServiceListResponseSchema,
   ServiceLogTicketResponseSchema,
+  ServiceTestResponseSchema,
 } from "./services.js";
 import type {
   ServiceAction,
@@ -130,6 +131,7 @@ import type {
   ServiceDetails,
   ServiceListResponse,
   ServiceLogTicketResponse,
+  ServiceTestResponse,
 } from "./services.js";
 import type { RemoteInfo } from "./remote.js";
 import { UserPreferencesSchema } from "./preferences.js";
@@ -290,6 +292,8 @@ export interface ApiClient {
 
   /** Services panel: systemd units / Windows services / containers behind a connection. */
   listServices(connectionId: string, signal?: AbortSignal): Promise<ServiceListResponse>;
+  /** Sign in to a WinRM connection and run a read-only probe (the Test button). */
+  testServiceConnection(connectionId: string): Promise<ServiceTestResponse>;
   getService(connectionId: string, id: string, signal?: AbortSignal): Promise<ServiceDetails>;
   /** Start, stop or restart. Always sends confirm: true; ask the user before calling. */
   serviceAction(
@@ -644,6 +648,13 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
     listServices: (connectionId, signal) =>
       get(`${API_ROUTES.services}/${enc(connectionId)}`, ServiceListResponseSchema, signal),
+    testServiceConnection: (connectionId) =>
+      send(
+        "POST",
+        `${API_ROUTES.services}/${enc(connectionId)}/test`,
+        ServiceTestResponseSchema,
+        {},
+      ),
     getService: (connectionId, id, signal) =>
       get(
         `${API_ROUTES.services}/${enc(connectionId)}/items/${enc(id)}`,

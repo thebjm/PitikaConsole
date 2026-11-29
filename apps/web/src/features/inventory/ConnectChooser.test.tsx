@@ -139,16 +139,35 @@ describe("Connect chooser", () => {
     );
   });
 
-  it("explains that WinRM is deferred and offers Windows services over SSH", async () => {
-    const win = { ...device([conn("1", "ssh", 22), conn("5", "winrm", 5985)]), osType: "windows" };
+  it("opens Windows services over WinRM (and still over SSH)", async () => {
+    const win = { ...device([conn("1", "ssh", 22), conn("5", "winrm", 5986)]), osType: "windows" };
     renderSidebar([win]);
     const menu = await openChooser();
     const items = within(menu).getAllByRole("menuitem");
-    expect(items[1]).toHaveAttribute("aria-disabled", "true");
-    expect(items[1]).toHaveTextContent("use OpenSSH");
+    expect(items[1]).toHaveTextContent("Windows services (WinRM)");
+    expect(items[1]).not.toHaveAttribute("aria-disabled", "true");
     expect(items[2]).toHaveTextContent("Windows services");
     await userEvent.click(items[1] as HTMLElement);
-    expect(openPanel).not.toHaveBeenCalled();
+    expect(openPanel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: `services:${conn("5", "winrm", 5986).id}`,
+        component: "services",
+        params: expect.objectContaining({ kind: "windows" }) as unknown,
+      }),
+    );
+  });
+
+  it("lets viewers open WinRM services read-only and needs a credential", async () => {
+    const win = {
+      ...device([conn("5", "winrm", 5986), conn("6", "winrm", 5985, { credentialId: null })]),
+      osType: "windows",
+    };
+    renderSidebar([win], viewerSession);
+    const menu = await openChooser();
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items[0]).not.toHaveAttribute("aria-disabled", "true");
+    expect(items[1]).toHaveAttribute("aria-disabled", "true");
+    expect(items[1]).toHaveTextContent("No credential");
   });
 
   it("lets viewers open Services read-only but not sessions", async () => {

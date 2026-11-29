@@ -56,10 +56,12 @@ export function ConnectChooser({
   const menuRef = useRef<HTMLDivElement>(null);
   const openPanel = useWorkspaceStore((state) => state.openPanel);
   const entries = device.connections.map((c) => entryFor(c, canConnect));
-  // Services over SSH (systemd / Windows). Docker connections are listed as connections above.
+  // Services over SSH (systemd / Windows). Docker and WinRM connections are listed as
+  // connections above (they open the Services panel themselves).
   // Viewers may open the panel read-only (list and status; no actions, no logs).
+  const sshIds = new Set(device.connections.filter((c) => c.protocol === "ssh").map((c) => c.id));
   const services = serviceSources(device).filter(
-    (s) => s.kind === "systemd" || s.kind === "windows",
+    (s) => (s.kind === "systemd" || s.kind === "windows") && sshIds.has(s.connectionId),
   );
   const credentialLabel = (id: string | null): string | null => {
     if (id === null) return null;

@@ -16,6 +16,7 @@ import { groupPaths } from "../../lib/inventory";
 import { ProtocolOptionsFields } from "./ProtocolOptionsFields";
 import { parseOptionsText } from "./protocolOptions";
 import { WebTargetFields } from "./WebTargetFields";
+import { WinrmTestButton } from "./WinrmTestButton";
 
 export interface ConnectionResult {
   /** Present for connections that already exist on the server. */
@@ -66,6 +67,19 @@ const PROTOCOL_LABELS: Record<Protocol, string> = {
   winrm: "WinRM",
   docker: "Docker",
 };
+
+/** Whether this saved connection's form fields differ from what the server has. */
+function isDraftDirty(draft: ConnectionDraft, saved: Device["connections"] | undefined): boolean {
+  const original = saved?.find((c) => c.id === draft.id);
+  if (original === undefined) return true;
+  const options = parseOptionsText(draft.optionsJson);
+  return (
+    draft.protocol !== original.protocol ||
+    (draft.port.trim() !== "" && Number(draft.port) !== original.port) ||
+    (draft.credentialId === "" ? null : draft.credentialId) !== original.credentialId ||
+    JSON.stringify(options ?? null) !== JSON.stringify(original.options)
+  );
+}
 
 let draftCounter = 0;
 const nextKey = () => {
@@ -457,6 +471,12 @@ export function DeviceForm({
                   patchConnection(draft.key, { optionsJson });
                 }}
               />
+              {draft.protocol === "winrm" && !readOnly ? (
+                <WinrmTestButton
+                  connectionId={draft.id}
+                  dirty={isDraftDirty(draft, initial?.connections)}
+                />
+              ) : null}
               <TextArea
                 label="Advanced options (JSON, optional)"
                 value={draft.optionsJson}

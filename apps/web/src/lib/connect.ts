@@ -28,10 +28,8 @@ export const PROTOCOL_PHASE: Record<Protocol, number> = {
 
 export const BUILT_PHASE = 5;
 
-/** Protocols that are part of a built phase but deliberately not implemented (see PHASE_5.md). */
-export const DEFERRED_PROTOCOLS: Partial<Record<Protocol, string>> = {
-  winrm: "WinRM is not supported yet: use OpenSSH Server and an SSH connection instead",
-};
+/** Protocols that are part of a built phase but deliberately not implemented. None right now. */
+export const DEFERRED_PROTOCOLS: Partial<Record<Protocol, string>> = {};
 
 export function isProtocolAvailable(protocol: Protocol): boolean {
   return PROTOCOL_PHASE[protocol] <= BUILT_PHASE && DEFERRED_PROTOCOLS[protocol] === undefined;
@@ -39,7 +37,7 @@ export function isProtocolAvailable(protocol: Protocol): boolean {
 
 /** Connections whose sub-tab is read-only for viewers (the Services list). */
 export function viewerCanOpen(protocol: Protocol): boolean {
-  return protocol === "docker";
+  return protocol === "docker" || protocol === "winrm";
 }
 
 /** Panel request for the Services panel of one connection (SSH → systemd/Windows, Docker). */
@@ -101,12 +99,16 @@ export function connectPanelRequest(
   if (connection.protocol === "web") return webPanelRequest(device, connection);
   if (connection.protocol === "docker")
     return servicesPanelRequest(device, connection.id, "docker");
-  return null;
+  // The only protocol left: WinRM opens the Windows services panel.
+  return servicesPanelRequest(device, connection.id, "windows");
 }
 
-/** SSH needs a saved credential; RDP/VNC/Telnet can also sign in on the remote login screen. */
+/**
+ * SSH and WinRM need a saved credential; RDP/VNC/Telnet can also sign in on the remote login
+ * screen.
+ */
 export function needsCredential(protocol: Protocol): boolean {
-  return protocol === "ssh";
+  return protocol === "ssh" || protocol === "winrm";
 }
 
 /**

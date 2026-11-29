@@ -13,7 +13,7 @@ SFTP (Phase 2), RDP/VNC/Telnet (Phase 3) and web UIs (Phase 4).
 | Telnet           | the browser remote client (`packages/remote-client`) | `/api/v1/tunnels/remote` ↔ remote engine `telnet`                                             | remote engine   | **3** |
 | Web UI           | `<iframe>` with address bar, back/forward, reload    | `/proxy/<connectionId>/…` reverse proxy                                                       | server          | **4** |
 | systemd          | Services panel                                       | `systemctl` / `journalctl -f` over SSH (optional sudo: `-n`, or a one-time password via `-S`) | server (`ssh2`) | **5** |
-| Windows services | Services panel                                       | PowerShell over OpenSSH (`-EncodedCommand`); WinRM deferred                                   | server (`ssh2`) | **5** |
+| Windows services | Services panel                                       | PowerShell over OpenSSH (`-EncodedCommand`) or WinRM ([WINRM.md](WINRM.md))                   | server (`ssh2`) | **5** |
 | Docker           | Services panel                                       | Engine API over SSH-forwarded `/var/run/docker.sock`, or TCP+TLS (2376)                       | server          | **5** |
 
 ## Control channel messages (Phase 0)

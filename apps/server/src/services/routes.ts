@@ -11,6 +11,7 @@ import type {
   ServiceDetails,
   ServiceListResponse,
   ServiceLogTicketResponse,
+  ServiceTestResponse,
 } from "@pitikaconsole/shared";
 import { assertConnectionAccess } from "../access/routes.js";
 import type { AppContext } from "../context.js";
@@ -73,6 +74,17 @@ export const serviceRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, {
       // sudoPassword (optional) goes straight to the manager: it is never logged or audited.
       const { action, sudoPassword } = parse(ServiceActionRequestSchema, request.body);
       return services.action(actorOf(request), connectionId, name, action, sudoPassword);
+    },
+  );
+
+  // Sign in and run a read-only probe (WinRM connections): the Test button in Edit device.
+  app.post(
+    `${API_ROUTES.services}/:connectionId/test`,
+    operator,
+    async (request): Promise<ServiceTestResponse> => {
+      const { connectionId } = parse(ConnectionParamsSchema, request.params);
+      assertConnectionAccess(ctx, request, connectionId);
+      return services.test(actorOf(request), connectionId);
     },
   );
 

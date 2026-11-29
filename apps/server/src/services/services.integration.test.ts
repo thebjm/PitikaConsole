@@ -746,7 +746,7 @@ describe("services: Docker over SSH", () => {
     expect(list.json()).toMatchObject({ error: { code: "docker_unavailable" } });
   });
 
-  it("refuses WinRM connections with a pointer to OpenSSH", async () => {
+  it("explains that a WinRM connection needs a credential", async () => {
     const h = await harness();
     const response = await h.admin.post("/api/v1/devices", {
       name: "win",
@@ -757,7 +757,9 @@ describe("services: Docker over SSH", () => {
     const id = response.json<{ connections: { id: string }[] }>().connections[0]?.id ?? "";
     const list = await h.admin.get(`/api/v1/services/${id}`);
     expect(list.statusCode).toBe(400);
-    expect(list.json<{ error: { message: string } }>().error.message).toContain("OpenSSH");
+    expect(list.json<{ error: { message: string } }>().error.message).toContain(
+      "WinRM needs a credential",
+    );
   });
 });
 

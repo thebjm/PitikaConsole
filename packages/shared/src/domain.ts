@@ -546,6 +546,10 @@ export function resolveWebTarget(
 export const RDP_RESIZE_METHODS = ["display-update", "reconnect", "none"] as const;
 export type RdpResizeMethod = (typeof RDP_RESIZE_METHODS)[number];
 
+/** How PitikaConsole signs in to WinRM (Kerberos is not supported). */
+export const WINRM_AUTH_METHODS = ["ntlm", "basic"] as const;
+export type WinrmAuthMethod = (typeof WINRM_AUTH_METHODS)[number];
+
 export const ConnectionOptionsSchemas = {
   ssh: z.strictObject({
     jumpHost: JumpHostSchema.optional(),
@@ -662,10 +666,29 @@ export const ConnectionOptionsSchemas = {
       })
       .optional(),
   }),
-  winrm: z.strictObject({
-    useHttps: z.boolean().default(true),
-    ignoreCert: z.boolean().default(false),
-  }),
+  winrm: z
+    .strictObject({
+      /** HTTPS listener (5986). Plain HTTP (5985) is allowed only with NTLM: its messages are sealed. */
+      useHttps: z.boolean().default(true),
+      /** Accept a self-signed or otherwise untrusted listener certificate (HTTPS only). */
+      ignoreCert: z.boolean().default(false),
+      /** "ntlm" (local or domain accounts) or "basic" (local accounts, HTTPS only). */
+      auth: z.enum(WINRM_AUTH_METHODS).default("ntlm"),
+      /** The listener's certificate or its CA (PEM). Not secret. */
+      caCertPem: z
+        .string()
+        .trim()
+        .max(20_000)
+        .refine((value) => value.includes("-----BEGIN CERTIFICATE-----"), {
+          error: "Paste a PEM certificate (-----BEGIN CERTIFICATE-----)",
+        })
+        .optional(),
+    })
+    .refine((value) => value.useHttps || value.auth === "ntlm", {
+      error:
+        "Basic authentication needs HTTPS (5986): over plain HTTP the password would be sent in the clear.",
+      path: ["auth"],
+    }),
   docker: z.strictObject({
     /**
      * "ssh": talk to the Docker Engine API through the device's SSH login (forwarded UNIX
