@@ -322,7 +322,11 @@ export function WebPanel({ params, api }: IDockviewPanelProps<WebPanelParams>) {
             sandbox={WEB_FRAME_SANDBOX}
             referrerPolicy="no-referrer"
             allow="fullscreen; clipboard-write"
-            className="h-full w-full border-0 bg-white"
+            // Canvas follows the app theme: pages that support dark mode (they render
+            // with a transparent canvas when the schemes match) stay readable, and
+            // light-only pages still paint their own opaque white background.
+            className="h-full w-full border-0 bg-[Canvas]"
+            data-testid="web-frame"
           />
         ) : (
           <div className="flex h-full items-center justify-center p-6 text-sm text-slate-500">

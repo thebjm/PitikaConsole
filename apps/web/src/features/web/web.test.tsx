@@ -132,6 +132,9 @@ describe("WebPanel", () => {
     expect(frame).toHaveAttribute("src", `${BASE}/admin/`);
     expect(frame).toHaveAttribute("sandbox", WEB_FRAME_SANDBOX);
     expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
+    // Dark-mode pages must not render white-on-white: the frame backdrop follows the theme.
+    expect(frame).toHaveClass("bg-[Canvas]");
+    expect(frame).not.toHaveClass("bg-white");
     const posts = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
     expect(posts).toHaveLength(1);
     const address = screen.getByLabelText("Address");
