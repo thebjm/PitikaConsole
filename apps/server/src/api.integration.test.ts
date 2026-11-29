@@ -15,6 +15,7 @@ import {
   login,
   setupAdmin,
   testApp,
+  giveVaultAccess,
 } from "./test/helpers.js";
 
 let app: FastifyInstance | undefined;
@@ -41,7 +42,9 @@ async function userWithRole(
   const password = `${role === "operator" ? "Operator" : "Viewer"}-Strong-Pass-42`;
   const created = await admin.post("/api/v1/users", { username, password, role });
   expect(created.statusCode).toBe(201);
-  return login(instance, username, password, clock);
+  const client = await login(instance, username, password, clock);
+  await giveVaultAccess(admin, created.json<{ id: string }>().id, client);
+  return client;
 }
 
 describe("first-run setup", () => {
@@ -317,18 +320,21 @@ describe("RBAC", () => {
         })
       ).statusCode,
     ).toBe(403);
-    expect((await operator.post("/api/v1/vault/lock")).statusCode).toBe(403);
+    // The vault is per session: an operator locks only their own, and the admin's master
+    // password does not open the operator's copy.
+    expect((await operator.post("/api/v1/vault/lock")).statusCode).toBe(200);
+    expect((await admin.get("/api/v1/vault/status")).json()).toMatchObject({ locked: false });
     expect(
       (await operator.post("/api/v1/vault/unlock", { masterPassword: ADMIN.masterPassword }))
         .statusCode,
-    ).toBe(403);
+    ).toBe(401);
     expect((await operator.get("/api/v1/audit")).statusCode).toBe(403);
     expect((await operator.get("/api/v1/export")).statusCode).toBe(403);
 
     const audit = AuditPageSchema.parse(
       (await admin.get("/api/v1/audit?action=access.denied&limit=200")).json(),
     );
-    expect(audit.items.length).toBeGreaterThanOrEqual(10);
+    expect(audit.items.length).toBeGreaterThanOrEqual(9);
     expect(audit.items.some((e) => e.username === "viewer1" && e.result === "denied")).toBe(true);
   });
 

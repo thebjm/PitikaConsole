@@ -23,6 +23,7 @@ const PAGE_PANELS = new Set<string>([
   "devices",
   "credentials",
   "users",
+  "access",
   "audit",
   "security",
   "sessions",

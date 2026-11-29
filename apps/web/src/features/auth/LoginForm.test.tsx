@@ -38,7 +38,7 @@ describe("LoginForm", () => {
 
     const submit = screen.getByRole("button", { name: "Sign in" });
     expect(submit).toBeDisabled();
-    await userEvent.type(screen.getByLabelText("Username"), "admin");
+    await userEvent.type(screen.getByLabelText("Username or e-mail"), "admin");
     await userEvent.type(screen.getByLabelText("Password"), "Correct-Horse-Battery-9");
     await userEvent.click(submit);
 
@@ -71,7 +71,7 @@ describe("LoginForm", () => {
       }),
     });
     const onSignedIn = renderLogin();
-    await userEvent.type(screen.getByLabelText("Username"), "admin");
+    await userEvent.type(screen.getByLabelText("Username or e-mail"), "admin");
     await userEvent.type(screen.getByLabelText("Password"), "nope");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid username or password");
@@ -81,12 +81,39 @@ describe("LoginForm", () => {
   it("finishes immediately when the account has no MFA step", async () => {
     mockApi({ "POST /api/v1/auth/login": { state: "authenticated", csrfToken } });
     const onSignedIn = renderLogin();
-    await userEvent.type(screen.getByLabelText("Username"), "viewer1");
+    await userEvent.type(screen.getByLabelText("Username or e-mail"), "viewer1");
     await userEvent.type(screen.getByLabelText("Password"), "Viewer-Strong-Pass-42");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     await waitFor(() => {
       expect(onSignedIn).toHaveBeenCalledTimes(1);
     });
     expect(screen.queryByLabelText("Authentication code")).not.toBeInTheDocument();
+  });
+  it("signs in with a recovery code and asks to set up a new authenticator", async () => {
+    const seen: unknown[] = [];
+    mockApi({
+      "POST /api/v1/auth/login": () => ({ body: { state: "mfa_pending", csrfToken } }),
+      "GET /api/v1/auth/mfa/options": { recoveryCodesAvailable: true, emailResetAvailable: true },
+      "POST /api/v1/auth/mfa": (body: unknown) => {
+        seen.push(body);
+        return { body: { state: "mfa_enrollment_required", csrfToken } };
+      },
+    });
+    const onSignedIn = renderLogin();
+    await userEvent.type(screen.getByLabelText("Username or e-mail"), "head@example.org");
+    await userEvent.type(screen.getByLabelText("Password"), "Correct-Horse-Battery-9");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(
+      await screen.findByRole("button", { name: "Lost the authenticator? E-mail me a reset link" }),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Use a recovery code" }));
+    await userEvent.type(screen.getByLabelText("Recovery code"), "abcde-23456");
+    await userEvent.click(screen.getByRole("checkbox"));
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() => {
+      expect(onSignedIn).toHaveBeenCalled();
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ resetAuthenticator: true });
   });
 });

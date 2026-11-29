@@ -69,7 +69,7 @@ export const wsRoute: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx }
       socket.on("close", detach);
 
       send({ type: "hello", apiVersion: "v1", serverTime: new Date().toISOString() });
-      send({ type: "vault.state", locked: ctx.vault.isLocked() });
+      send({ type: "vault.state", locked: ctx.vault.isLocked(binding.sessionId) });
 
       socket.on("message", (data, isBinary) => {
         const size = Array.isArray(data)

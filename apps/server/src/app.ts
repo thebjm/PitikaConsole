@@ -45,6 +45,11 @@ import type { Probe } from "./status/monitor.js";
 import type { KdfParams } from "./vault/crypto.js";
 import { Vault, VaultLockedError } from "./vault/vault.js";
 import { vaultRoutes } from "./vault/routes.js";
+import { runInVaultSession } from "./vault/scope.js";
+import { AccessService } from "./access/service.js";
+import { accessRoutes } from "./access/routes.js";
+import { accountRoutes } from "./auth/account-routes.js";
+import { MailService } from "./mail/service.js";
 import { SERVER_VERSION } from "./version.js";
 import { preferenceRoutes } from "./auth/preference-routes.js";
 import { DiscoveryManager } from "./discovery/manager.js";
@@ -80,6 +85,8 @@ export interface BuildAppOptions {
   discoveryHints?: HintProbes;
   /** Test hook: a fake LDAP client. */
   ldapClientFactory?: LdapClientFactory;
+  /** Test hook: extra CA (PEM) trusted for SMTP, for an in-process fake mail server. */
+  smtpCa?: string;
 }
 
 declare module "fastify" {
@@ -212,15 +219,50 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     idleTimeoutMs: config.vaultIdleMs,
     now,
     ...(options.kdfParams ? { kdfParams: options.kdfParams } : {}),
-    onChange: ({ locked, reason }) => {
-      hub.broadcast({ type: "vault.state", locked });
-      if (reason === "idle") audit.record({ action: "vault.autolock", result: "success" });
+    sessionExists: (id) => auth.sessionExists(id),
+    onChange: ({ sessionId, userId, locked, reason }) => {
+      // Vault state is per browser session now: only that session's sockets hear about it.
+      hub.sendToSession(sessionId, { type: "vault.state", locked });
+      if (reason === "idle" || reason === "access_revoked" || reason === "access_reset") {
+        const user = auth.findUser(userId);
+        audit.record({
+          action: reason === "idle" ? "vault.autolock" : "vault.lock",
+          result: "success",
+          userId,
+          username: user?.username ?? null,
+          ...(reason === "idle" ? {} : { detail: { reason } }),
+        });
+      }
     },
   });
+  auth.vaultAccessOf = (userId) => vault.accessState(userId);
+  auth.onSessionRotated = (oldId, newId) => {
+    vault.renameSession(oldId, newId);
+  };
+  const access = new AccessService(database.db, now);
+  auth.onDirectoryLogin = (user, groups) => {
+    const { added, removed } = access.syncDirectoryGroups(user.id, groups);
+    if (added.length > 0 || removed.length > 0) {
+      audit.record({
+        action: "usergroup.sync",
+        result: "success",
+        userId: user.id,
+        username: user.username,
+        detail: { added, removed },
+      });
+    }
+  };
+  /** Device status goes only to clients whose user may see that device. */
+  const mayAccess = (userId: string, deviceId: string): boolean => {
+    const user = auth.findUser(userId);
+    return user !== undefined && !user.disabled && access.canAccessDevice(user, deviceId);
+  };
   const monitor = new StatusMonitor({
     listTargets: () => inventory.statusTargets(),
     onChange: (status) => {
-      hub.broadcast({ type: "device.status", ...status });
+      hub.broadcastWhere({ type: "device.status", ...status }, (client) =>
+        mayAccess(client.userId, status.deviceId),
+      );
     },
     intervalMs: config.statusIntervalMs,
     timeoutMs: config.statusTimeoutMs,
@@ -229,6 +271,17 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
   const hostKeys = new HostKeyStore(database.db, now);
   const settings = new SettingsStore(database.db, now);
+  auth.passwordPolicies = () => {
+    const security = settings.get().security;
+    return { login: security.loginPasswordPolicy, master: security.masterPasswordPolicy };
+  };
+  const mail = new MailService({
+    db: database.db,
+    authKey,
+    timeoutMs: config.ldapTimeoutMs,
+    now,
+    ...(options.smtpCa === undefined ? {} : { ca: options.smtpCa }),
+  });
   const smbDetector = new SmbClientDetector(config.smbclientPath, now);
   const storageDeps: StorageDeps = {
     stagingDir: config.recordingDir,
@@ -391,6 +444,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     discovery,
     directory,
     tls,
+    access,
+    mail,
+    closeUnauthorizedSessions: () => {
+      hub.closeWhere(
+        (client) => client.deviceId !== undefined && !mayAccess(client.userId, client.deviceId),
+      );
+    },
     cookieName: sessionCookieName(config.cookieSecure),
   };
   app.decorate("ctx", ctx);
@@ -453,7 +513,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       const body: ApiErrorBody = {
         error: {
           code: "vault_locked",
-          message: "The vault is locked. An admin must unlock it first.",
+          message: "The vault is locked. Unlock it with your own master password first.",
         },
       };
       return reply.code(423).send(body);
@@ -492,6 +552,19 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   installAuthHooks(app, ctx);
 
+  // Every route handler runs with its browser session's vault key (see vault/scope.ts): code
+  // reading a saved credential for this request can only use this session's unlocked key.
+  app.addHook("onRoute", (route) => {
+    const handler = route.handler as (this: unknown, ...args: unknown[]) => unknown;
+    route.handler = function (this: unknown, ...args: unknown[]) {
+      const request = args.find(
+        (arg): arg is { auth: { session: { id: string } } | null } =>
+          typeof arg === "object" && arg !== null && "auth" in arg,
+      );
+      return runInVaultSession(request?.auth?.session.id ?? null, () => handler.apply(this, args));
+    };
+  });
+
   // ───────────── Routes ─────────────
   await app.register(healthRoute, {
     version: SERVER_VERSION,
@@ -500,6 +573,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(authRoutes, { ctx });
   await app.register(userRoutes, { ctx });
   await app.register(vaultRoutes, { ctx });
+  await app.register(accountRoutes, { ctx });
+  await app.register(accessRoutes, { ctx });
   await app.register(inventoryRoutes, { ctx });
   await app.register(auditRoutes, { ctx });
   await app.register(wsRoute, { ctx });

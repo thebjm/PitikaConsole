@@ -28,6 +28,8 @@ import type { DiscoveryManager } from "./discovery/manager.js";
 import type { RecordingService } from "./recordings/service.js";
 import type { StorageDeps } from "./recordings/targets.js";
 import type { SettingsStore } from "./settings/store.js";
+import type { AccessService } from "./access/service.js";
+import type { MailService } from "./mail/service.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -61,6 +63,12 @@ export interface AppContext {
   directory: DirectoryService;
   /** The HTTPS certificate (built-in TLS). */
   tls: TlsManager;
+  /** Device allocation by user and user group. */
+  access: AccessService;
+  /** Optional SMTP mail (authenticator reset links, test e-mails). */
+  mail: MailService;
+  /** End open tunnels to devices their user may no longer access (after a grant is removed). */
+  closeUnauthorizedSessions: () => void;
   cookieName: string;
 }
 
@@ -166,6 +174,9 @@ export function requireRole(ctx: AppContext, minimum: Role): preHandlerAsyncHook
       throw forbidden("Set up two-factor authentication first", "mfa_enrollment_required");
     }
     if (auth.session.state !== "authenticated") throw unauthorized("Finish signing in first");
+    if (auth.user.passwordChangeRequired) {
+      throw forbidden("Choose a new password first", "password_change_required");
+    }
     if (!roleAtLeast(auth.user.role, minimum)) {
       ctx.audit.record({
         action: "access.denied",

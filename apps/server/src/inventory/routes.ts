@@ -16,7 +16,8 @@ import type { InventoryExport } from "@pitikaconsole/shared";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { auditFor, authOf, parse, requireRole } from "../context.js";
-import { forbidden } from "../lib/errors.js";
+import { forbidden, notFound } from "../lib/errors.js";
+import { assertConnectionAccess, assertDeviceAccess, subjectOf } from "../access/routes.js";
 import { nowIso } from "../lib/ids.js";
 import { inventoryCsv } from "../import/export.js";
 
@@ -28,7 +29,38 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
   const repo = ctx.inventory;
 
   const changed = (entity: "device" | "group" | "credential" | "connection"): void => {
+    if (entity === "device" || entity === "group") ctx.access.invalidate();
     ctx.hub.broadcast({ type: "inventory.changed", entity });
+  };
+  /** Device groups this user can see (all for admins). */
+  const visibleGroupIds = (request: FastifyRequest): Set<string> | null => {
+    const subject = subjectOf(request);
+    if (ctx.access.seesEverything(subject)) return null;
+    const visibleDevices = ctx.access.filterDevices(subject, repo.listDevices());
+    return new Set(
+      ctx.access
+        .filterGroups(
+          subject,
+          repo.listGroups(),
+          visibleDevices.map((d) => d.groupId),
+        )
+        .map((g) => g.id),
+    );
+  };
+  /** A device may be put into any group the user can see (not only ones they manage). */
+  const assertGroupVisible = (
+    request: FastifyRequest,
+    groupId: string | null | undefined,
+  ): void => {
+    if (groupId == null) return;
+    const visible = visibleGroupIds(request);
+    if (visible !== null && !visible.has(groupId)) throw notFound("No such group");
+  };
+  /** Operators and viewers manage only device groups allocated to them (admins: all). */
+  const assertGroupManageable = (request: FastifyRequest, groupId: string | null): void => {
+    if (groupId === null) return;
+    if (ctx.access.canManageGroup(subjectOf(request), groupId)) return;
+    throw notFound("No such group");
   };
   /** Re-probe a device after it changes; status arrives over the WebSocket. */
   const recheck = (deviceId: string): void => {
@@ -60,11 +92,17 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   // ───────────── Groups ─────────────
 
-  app.get(API_ROUTES.groups, viewer, () => ({ items: repo.listGroups() }));
+  app.get(API_ROUTES.groups, viewer, (request) => {
+    const visible = visibleGroupIds(request);
+    const all = repo.listGroups();
+    return { items: visible === null ? all : all.filter((g) => visible.has(g.id)) };
+  });
 
   app.post(API_ROUTES.groups, operator, (request, reply) => {
     const body = parse(CreateGroupRequestSchema, request.body);
+    assertGroupManageable(request, body.parentId);
     const group = repo.createGroup(body);
+    ctx.access.grantCreator(subjectOf(request), { deviceGroup: group.id });
     auditFor(
       ctx,
       request,
@@ -76,6 +114,8 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
   app.patch(`${API_ROUTES.groups}/:id`, operator, (request) => {
     const groupId = id(request);
     const body = parse(UpdateGroupRequestSchema, request.body);
+    assertGroupManageable(request, groupId);
+    if (body.parentId !== undefined) assertGroupManageable(request, body.parentId);
     const group = repo.updateGroup(groupId, body);
     auditFor(
       ctx,
@@ -92,7 +132,9 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   app.delete(`${API_ROUTES.groups}/:id`, operator, (request, reply) => {
     const groupId = id(request);
+    assertGroupManageable(request, groupId);
     repo.deleteGroup(groupId);
+    ctx.access.forgetTarget("device_group", groupId);
     auditFor(
       ctx,
       request,
@@ -106,18 +148,30 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
   app.get(API_ROUTES.devices, viewer, (request) => {
     const query = parse(DeviceListQuerySchema, request.query);
     return {
-      items: repo.listDevices({
-        query: query.query,
-        tag: query.tag,
-        group: query.group,
-        favorite: query.favorite === undefined ? undefined : query.favorite === "true",
-      }),
+      items: ctx.access.filterDevices(
+        subjectOf(request),
+        repo.listDevices({
+          query: query.query,
+          tag: query.tag,
+          group: query.group,
+          favorite: query.favorite === undefined ? undefined : query.favorite === "true",
+        }),
+      ),
     };
   });
 
-  app.get(API_ROUTES.deviceStatus, viewer, () => ({ items: ctx.monitor.list() }));
+  app.get(API_ROUTES.deviceStatus, viewer, (request) => {
+    const subject = subjectOf(request);
+    const items = ctx.monitor.list();
+    if (ctx.access.seesEverything(subject)) return { items };
+    return { items: items.filter((s) => ctx.access.canAccessDevice(subject, s.deviceId)) };
+  });
 
-  app.get(`${API_ROUTES.devices}/:id`, viewer, (request) => repo.getDevice(id(request)));
+  app.get(`${API_ROUTES.devices}/:id`, viewer, (request) => {
+    const deviceId = id(request);
+    assertDeviceAccess(ctx, request, deviceId);
+    return repo.getDevice(deviceId);
+  });
 
   app.post(API_ROUTES.devices, operator, (request, reply) => {
     const { connections, ...fields } = parse(CreateDeviceRequestSchema, request.body);
@@ -125,7 +179,9 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
       request,
       connections.some((c) => recordFlag(c.options)),
     );
+    assertGroupVisible(request, fields.groupId);
     const device = repo.createDevice(fields, connections);
+    ctx.access.grantCreator(subjectOf(request), { device: device.id });
     auditFor(
       ctx,
       request,
@@ -143,7 +199,9 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   app.patch(`${API_ROUTES.devices}/:id`, operator, (request) => {
     const deviceId = id(request);
+    assertDeviceAccess(ctx, request, deviceId);
     const body = parse(UpdateDeviceRequestSchema, request.body);
+    assertGroupVisible(request, body.groupId);
     const { device, changed: fields } = repo.updateDevice(deviceId, body);
     auditFor(
       ctx,
@@ -162,8 +220,10 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   app.delete(`${API_ROUTES.devices}/:id`, operator, (request, reply) => {
     const deviceId = id(request);
+    assertDeviceAccess(ctx, request, deviceId);
     const device = repo.deleteDevice(deviceId);
     ctx.monitor.forget(deviceId);
+    ctx.access.forgetTarget("device", deviceId);
     auditFor(
       ctx,
       request,
@@ -180,12 +240,15 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   // ───────────── Connections ─────────────
 
-  app.get(`${API_ROUTES.devices}/:id/connections`, viewer, (request) => ({
-    items: repo.getDevice(id(request)).connections,
-  }));
+  app.get(`${API_ROUTES.devices}/:id/connections`, viewer, (request) => {
+    const deviceId = id(request);
+    assertDeviceAccess(ctx, request, deviceId);
+    return { items: repo.getDevice(deviceId).connections };
+  });
 
   app.post(`${API_ROUTES.devices}/:id/connections`, operator, (request, reply) => {
     const deviceId = id(request);
+    assertDeviceAccess(ctx, request, deviceId);
     const input = parse(ConnectionInputSchema, request.body);
     assertRecordAllowed(request, recordFlag(input.options));
     const connection = repo.createConnection(deviceId, input);
@@ -206,6 +269,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   app.patch(`${API_ROUTES.connections}/:id`, operator, (request) => {
     const connectionId = id(request);
+    assertConnectionAccess(ctx, request, connectionId);
     const body = parse(UpdateConnectionRequestSchema, request.body);
     const current = repo.getConnection(connectionId);
     const protocolChanged = body.protocol !== undefined && body.protocol !== current.protocol;
@@ -235,6 +299,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   app.delete(`${API_ROUTES.connections}/:id`, operator, (request, reply) => {
     const connectionId = id(request);
+    assertConnectionAccess(ctx, request, connectionId);
     const connection = repo.deleteConnection(connectionId);
     auditFor(
       ctx,

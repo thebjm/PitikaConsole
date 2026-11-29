@@ -27,4 +27,8 @@ export const forbidden = (message = "Not allowed for your role", code = "forbidd
 export const notFound = (message = "Not found") => new HttpError(404, "not_found", message);
 export const conflict = (message: string, code = "conflict") => new HttpError(409, code, message);
 export const vaultLocked = () =>
-  new HttpError(423, "vault_locked", "The vault is locked. An admin must unlock it first.");
+  new HttpError(
+    423,
+    "vault_locked",
+    "The vault is locked. Unlock it with your own master password first.",
+  );

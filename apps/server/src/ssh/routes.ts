@@ -23,6 +23,7 @@ import type {
   SftpOkResponse,
 } from "@pitikaconsole/shared";
 import { z } from "zod";
+import { assertConnectionAccess } from "../access/routes.js";
 import type { AppContext } from "../context.js";
 import { auditFor, authOf, isOriginAllowed, parse, requireRole } from "../context.js";
 import { HttpError, badRequest, notFound } from "../lib/errors.js";
@@ -164,6 +165,7 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
   // Sessions of every protocol share these routes: SSH runs here, RDP/VNC/Telnet through engine.
   app.post(API_ROUTES.sessions, operator, (request, reply): CreateSessionResponse => {
     const { connectionId } = parse(CreateSessionRequestSchema, request.body);
+    assertConnectionAccess(ctx, request, connectionId);
     const connection = ctx.inventory.getConnection(connectionId);
     if (connection.protocol === "web") {
       const created = ctx.web.create(actorOf(request), connectionId);

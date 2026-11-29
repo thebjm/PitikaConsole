@@ -451,6 +451,7 @@ function DeviceRowActions({
  */
 export function DevicesPanel() {
   const canEdit = useHasRole("operator");
+  const isAdmin = useHasRole("admin");
   const openPanel = useWorkspaceStore((s) => s.openPanel);
   const statusById = useDeviceStatusStore((s) => s.byId);
   const queryClient = useQueryClient();
@@ -584,8 +585,19 @@ export function DevicesPanel() {
         <span className="text-xs text-slate-500">
           {devices.isSuccess ? `${String(rows.length)} of ${String(allDevices.length)}` : ""}
         </span>
+        {isAdmin ? (
+          <Button
+            className="ml-auto"
+            title="Choose which users and user groups can see which devices"
+            onClick={() => {
+              openPanel({ id: "access", component: "access", title: "Access" });
+            }}
+          >
+            Device access
+          </Button>
+        ) : null}
         {canEdit ? (
-          <Button variant="primary" className="ml-auto" onClick={addDevice}>
+          <Button variant="primary" className={isAdmin ? "" : "ml-auto"} onClick={addDevice}>
             Add device
           </Button>
         ) : null}

@@ -114,11 +114,22 @@ export const SetupRequestSchema = z.object({
   username: UsernameSchema,
   password: PasswordSchema,
   masterPassword: PasswordSchema,
+  /**
+   * The first admin's e-mail. When given, this account becomes the superuser (organisation head),
+   * who can also sign in with the e-mail address. The setup wizard always asks for it.
+   */
+  email: z
+    .string()
+    .trim()
+    .max(254)
+    .regex(/^[^\s@]+@[^\s@]+$/, { error: "Enter a valid e-mail address" })
+    .optional(),
 });
 export type SetupRequest = z.infer<typeof SetupRequestSchema>;
 
 export const LoginRequestSchema = z.object({
-  username: z.string().trim().min(1).max(64),
+  /** Username, or the e-mail address of an account that has one (the superuser always does). */
+  username: z.string().trim().min(1).max(254),
   password: PasswordSchema,
 });
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
@@ -154,6 +165,16 @@ export const UserSchema = z.object({
   source: z.enum(["local", "ldap"]).optional(),
   createdAt: TimestampSchema,
   lastLoginAt: TimestampSchema.nullable(),
+  email: z.string().nullable().optional(),
+  /** The organisation head: one account, signs in with e-mail too, cannot be managed by admins. */
+  isSuperuser: z.boolean().optional(),
+  /** Must choose a new sign-in password before doing anything else. */
+  passwordChangeRequired: z.boolean().optional(),
+  /** Own vault master password: none, active, or a temporary one that must be changed. */
+  vaultAccess: z.enum(["none", "active", "must_change"]).optional(),
+  /** Temporarily locked after too many wrong passwords. */
+  locked: z.boolean().optional(),
+  recoveryCodesRemaining: z.number().int().nonnegative().optional(),
 });
 export type User = z.infer<typeof UserSchema>;
 
@@ -161,6 +182,8 @@ export type User = z.infer<typeof UserSchema>;
 export const LoginResponseSchema = z.object({
   state: SessionStateSchema,
   csrfToken: z.string().min(16),
+  /** Only after enrolling an authenticator: 10 single-use recovery codes, shown once. */
+  recoveryCodes: z.array(z.string()).optional(),
 });
 export type LoginResponse = z.infer<typeof LoginResponseSchema>;
 
@@ -170,6 +193,15 @@ export const MeResponseSchema = z.object({
   csrfToken: z.string().min(16),
   /** True when this server requires every user (not only admins) to use MFA. */
   mfaRequiredForAll: z.boolean(),
+  /** False until an organisation head (superuser) has been designated. */
+  superuserExists: z.boolean().optional(),
+  /** Password rules in force, for live hints in password fields. */
+  passwordPolicies: z
+    .object({
+      login: z.enum(["strong", "moderate", "weak", "none"]),
+      master: z.enum(["strong", "moderate", "weak", "none"]),
+    })
+    .optional(),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
@@ -186,6 +218,15 @@ export const CreateUserRequestSchema = z.object({
   username: UsernameSchema,
   password: PasswordSchema,
   role: RoleSchema,
+  email: z
+    .string()
+    .trim()
+    .max(254)
+    .regex(/^[^\s@]+@[^\s@]+$/, { error: "Enter a valid e-mail address" })
+    .nullable()
+    .optional(),
+  /** Ask the user to choose their own password at first sign-in. */
+  mustChangePassword: z.boolean().optional(),
 });
 export type CreateUserRequest = z.infer<typeof CreateUserRequestSchema>;
 
@@ -195,6 +236,16 @@ export const UpdateUserRequestSchema = z
     disabled: z.boolean().optional(),
     password: PasswordSchema.optional(),
     resetMfa: z.literal(true).optional(),
+    email: z
+      .string()
+      .trim()
+      .max(254)
+      .regex(/^[^\s@]+@[^\s@]+$/, { error: "Enter a valid e-mail address" })
+      .nullable()
+      .optional(),
+    /** Clear a temporary lock after too many wrong passwords. */
+    unlock: z.literal(true).optional(),
+    mustChangePassword: z.boolean().optional(),
   })
   .refine((value) => Object.values(value).some((field) => field !== undefined), {
     error: "Nothing to update",
@@ -211,10 +262,22 @@ export const VaultStatusSchema = z.object({
   idleTimeoutSeconds: z.number().int().nonnegative(),
   /** When the vault will auto-lock if nothing touches it; null while locked. */
   autoLockAt: TimestampSchema.nullable(),
+  /**
+   * This user's own master password: "none" (ask the superuser or an admin for access),
+   * "active", or "must_change" (a temporary one: choose a new one when unlocking).
+   * Unlocking applies to this browser session only.
+   */
+  access: z.enum(["none", "active", "must_change"]).optional(),
+  /** The old shared master password can still be used once by an admin to claim access. */
+  legacySharedPassword: z.boolean().optional(),
 });
 export type VaultStatus = z.infer<typeof VaultStatusSchema>;
 
-export const VaultUnlockRequestSchema = z.object({ masterPassword: PasswordSchema });
+export const VaultUnlockRequestSchema = z.object({
+  masterPassword: PasswordSchema,
+  /** Required when the current one is temporary or no longer meets the master password rules. */
+  newMasterPassword: PasswordSchema.optional(),
+});
 export type VaultUnlockRequest = z.infer<typeof VaultUnlockRequestSchema>;
 
 // ───────────────────────────── Groups ─────────────────────────────

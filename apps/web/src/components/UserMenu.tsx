@@ -98,6 +98,13 @@ export function UserMenu() {
             : null}
           {isAdmin ? item("Users", { id: "users", component: "users", title: "Users" }) : null}
           {isAdmin
+            ? item("Groups & device access", {
+                id: "access",
+                component: "access",
+                title: "Access",
+              })
+            : null}
+          {isAdmin
             ? item("Audit log", { id: "audit", component: "audit", title: "Audit log" })
             : null}
           {item("Settings", { id: "settings", component: "settings", title: "Settings" })}

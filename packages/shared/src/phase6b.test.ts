@@ -215,14 +215,22 @@ describe("app settings", () => {
         maxTotalMb: null,
       },
       discovery: { allowPublicRanges: false },
-      security: { vaultIdleMinutes: null },
+      security: {
+        vaultIdleMinutes: null,
+        loginPasswordPolicy: "moderate",
+        masterPasswordPolicy: "moderate",
+      },
     });
     // Vault auto-lock: whole minutes 0 (never) … 10080, anything else = server default.
     expect(normalizeAppSettings({ security: { vaultIdleMinutes: 0 } }).security).toEqual({
       vaultIdleMinutes: 0,
+      loginPasswordPolicy: "moderate",
+      masterPasswordPolicy: "moderate",
     });
     expect(normalizeAppSettings({ security: { vaultIdleMinutes: 99999 } }).security).toEqual({
       vaultIdleMinutes: null,
+      loginPasswordPolicy: "moderate",
+      masterPasswordPolicy: "moderate",
     });
     // A broken stored location falls back to the built-in folder; a valid one is kept.
     expect(

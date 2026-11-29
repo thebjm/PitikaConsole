@@ -1,4 +1,5 @@
 import { connect as tcpConnect } from "node:net";
+import { runInVaultSession } from "../vault/scope.js";
 import type { Socket } from "node:net";
 import { StringDecoder } from "node:string_decoder";
 import type { WebSocket } from "ws";
@@ -194,11 +195,14 @@ export class RemoteSessionManager {
       if (error instanceof RemoteConfigError) throw badRequest(error.message, "config_invalid");
       throw error;
     }
-    if (plan.credentialId !== null && this.options.isVaultLocked()) {
+    if (
+      plan.credentialId !== null &&
+      runInVaultSession(actor.authSessionId, () => this.options.isVaultLocked())
+    ) {
       throw new HttpError(
         423,
         "vault_locked",
-        "The vault is locked. An admin must unlock it before sessions can use saved credentials.",
+        "The vault is locked. Unlock it with your own master password before sessions can use saved credentials.",
       );
     }
     const device = this.options.inventory.getDevice(connection.deviceId);
@@ -279,9 +283,17 @@ export class RemoteSessionManager {
     return info;
   }
 
-  closeWhere(predicate: (client: { sessionId: string; userId: string }) => boolean): void {
+  closeWhere(
+    predicate: (client: { sessionId: string; userId: string; deviceId?: string }) => boolean,
+  ): void {
     for (const record of [...this.sessions.values()]) {
-      if (predicate({ sessionId: record.actor.authSessionId, userId: record.actor.userId })) {
+      if (
+        predicate({
+          sessionId: record.actor.authSessionId,
+          userId: record.actor.userId,
+          deviceId: record.info.deviceId,
+        })
+      ) {
         this.endSession(record, "session ended");
       }
     }
@@ -494,12 +506,14 @@ export class RemoteSessionManager {
     try {
       let password: string | null = null;
       try {
-        password = passwordFor(record.plan, this.options.readSecret);
+        password = runInVaultSession(record.actor.authSessionId, () =>
+          passwordFor(record.plan, this.options.readSecret),
+        );
       } catch (error) {
         if (error instanceof VaultLockedError) {
           throw new RemoteConnectError(
             REMOTE_STATUS.clientUnauthorized,
-            "The vault is locked. An admin must unlock it before sessions can use saved credentials.",
+            "The vault is locked. Unlock it with your own master password before sessions can use saved credentials.",
             "vault_locked",
           );
         }

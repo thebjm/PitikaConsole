@@ -33,8 +33,24 @@ export const users = sqliteTable(
     lastLoginAt: text("last_login_at"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
+    /** Optional; the superuser signs in with it and every user can get MFA reset links there. */
+    email: text("email"),
+    /** The organisation head. At most one row (partial unique index). */
+    isSuperuser: integer("is_superuser", { mode: "boolean" }).notNull().default(false),
+    /** Must choose a new sign-in password before anything else. */
+    passwordChangeRequired: integer("password_change_required", { mode: "boolean" })
+      .notNull()
+      .default(false),
   },
-  (table) => [uniqueIndex("users_username_nocase").on(sql`${table.username} COLLATE NOCASE`)],
+  (table) => [
+    uniqueIndex("users_username_nocase").on(sql`${table.username} COLLATE NOCASE`),
+    uniqueIndex("users_email_nocase")
+      .on(sql`${table.email} COLLATE NOCASE`)
+      .where(sql`${table.email} IS NOT NULL`),
+    uniqueIndex("users_single_superuser")
+      .on(table.isSuperuser)
+      .where(sql`${table.isSuperuser} = 1`),
+  ],
 );
 
 export const sessions = sqliteTable(
@@ -70,10 +86,137 @@ export const vaultMeta = sqliteTable("vault_meta", {
   kdfMemoryKib: integer("kdf_memory_kib").notNull(),
   kdfIterations: integer("kdf_iterations").notNull(),
   kdfParallelism: integer("kdf_parallelism").notNull(),
-  /** A known constant sealed with the derived key: decrypts only with the right password. */
+  /** A known constant sealed with the data key: decrypts only with the right key. */
   verifier: blob("verifier", { mode: "buffer" }).notNull(),
   createdAt: text("created_at").notNull(),
+  /**
+   * 1 = the data key was derived from one shared master password (before per-user master
+   * passwords); the KDF columns above still describe that derivation. 2 = random data key, only
+   * ever stored wrapped per user (vault_user_keys); the KDF columns are unused.
+   */
+  version: integer("version").notNull().default(1),
+  /** Version 1 only: an admin may still claim their own copy with the old shared password. */
+  legacyOpen: integer("legacy_open", { mode: "boolean" }).notNull().default(true),
 });
+
+/**
+ * Per-user copies of the vault data key. Each is sealed with a key derived (Argon2id) from that
+ * user's own master password; changing a master password re-seals only that user's copy.
+ */
+export const vaultUserKeys = sqliteTable("vault_user_keys", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  kdfSalt: blob("kdf_salt", { mode: "buffer" }).notNull(),
+  kdfMemoryKib: integer("kdf_memory_kib").notNull(),
+  kdfIterations: integer("kdf_iterations").notNull(),
+  kdfParallelism: integer("kdf_parallelism").notNull(),
+  wrappedKey: blob("wrapped_key", { mode: "buffer" }).notNull(),
+  /** A temporary master password set by the superuser or an admin: change at first unlock. */
+  mustChange: integer("must_change", { mode: "boolean" }).notNull().default(false),
+  grantedBy: text("granted_by"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/** Single-use authenticator recovery codes, stored as keyed hashes (never the codes). */
+export const mfaRecoveryCodes = sqliteTable(
+  "mfa_recovery_codes",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    usedAt: text("used_at"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("mfa_recovery_codes_user").on(table.userId)],
+);
+
+/** E-mailed one-time links (authenticator reset). Only the SHA-256 of the token is kept. */
+export const emailTokens = sqliteTable(
+  "email_tokens",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    purpose: text("purpose", { enum: ["mfa_reset"] }).notNull(),
+    createdAt: text("created_at").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    usedAt: text("used_at"),
+  },
+  (table) => [index("email_tokens_user").on(table.userId)],
+);
+
+/** Groups of users for device allocation. builtin = "everyone" contains every user implicitly. */
+export const userGroups = sqliteTable(
+  "user_groups",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    builtin: text("builtin", { enum: ["everyone"] }),
+    /** AD/LDAP group (name or DN) whose members are synced at each directory sign-in. */
+    ldapGroup: text("ldap_group"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [uniqueIndex("user_groups_name_nocase").on(sql`${table.name} COLLATE NOCASE`)],
+);
+
+export const userGroupMembers = sqliteTable(
+  "user_group_members",
+  {
+    groupId: text("group_id")
+      .notNull()
+      .references(() => userGroups.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** "manual" (Users page) or "ldap" (synced from the directory). */
+    source: text("source", { enum: ["manual", "ldap"] })
+      .notNull()
+      .default("manual"),
+  },
+  (table) => [
+    uniqueIndex("user_group_members_pk").on(table.groupId, table.userId),
+    index("user_group_members_user").on(table.userId),
+  ],
+);
+
+/**
+ * Device allocation: a user or user group may see and open a device, every device in a device
+ * group (and its subgroups), or all devices. Admins and the superuser always see everything.
+ * principal_id / target_id are not foreign keys (the target kind varies); rows are removed when
+ * their user, group or device goes (see AccessService). The unique index does not stop two
+ * "all" rows (NULL target ids are distinct in SQLite), so AccessService checks for those itself.
+ */
+export const accessGrants = sqliteTable(
+  "access_grants",
+  {
+    id: text("id").primaryKey(),
+    principalType: text("principal_type", { enum: ["user", "group"] }).notNull(),
+    principalId: text("principal_id").notNull(),
+    targetType: text("target_type", { enum: ["device", "device_group", "all"] }).notNull(),
+    targetId: text("target_id"),
+    createdAt: text("created_at").notNull(),
+    createdBy: text("created_by"),
+  },
+  (table) => [
+    uniqueIndex("access_grants_unique").on(
+      table.principalType,
+      table.principalId,
+      table.targetType,
+      table.targetId,
+    ),
+    index("access_grants_principal").on(table.principalType, table.principalId),
+  ],
+);
+
+export type VaultUserKeyRow = typeof vaultUserKeys.$inferSelect;
+export type UserGroupRow = typeof userGroups.$inferSelect;
+export type AccessGrantRow = typeof accessGrants.$inferSelect;
 
 export const groups = sqliteTable(
   "groups",

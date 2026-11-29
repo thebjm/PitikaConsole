@@ -48,6 +48,22 @@ export const API_ROUTES = {
   tls: `${API_PREFIX}/settings/tls`,
   tlsCertificate: `${API_PREFIX}/settings/tls/certificate`,
   tlsSelfSigned: `${API_PREFIX}/settings/tls/self-signed`,
+  mePassword: `${API_PREFIX}/me/password`,
+  meEmail: `${API_PREFIX}/me/email`,
+  meRecoveryCodes: `${API_PREFIX}/me/recovery-codes`,
+  meReplaceAuthenticator: `${API_PREFIX}/me/mfa/replace`,
+  mfaOptions: `${API_PREFIX}/auth/mfa/options`,
+  mfaEmailReset: `${API_PREFIX}/auth/mfa/email-reset`,
+  mfaEmailResetConfirm: `${API_PREFIX}/auth/mfa/email-reset/confirm`,
+  vaultMasterPassword: `${API_PREFIX}/vault/master-password`,
+  vaultRetireShared: `${API_PREFIX}/vault/retire-shared-password`,
+  superuser: `${API_PREFIX}/superuser`,
+  superuserTransfer: `${API_PREFIX}/superuser/transfer`,
+  mail: `${API_PREFIX}/settings/mail`,
+  mailTest: `${API_PREFIX}/settings/mail/test`,
+  userGroups: `${API_PREFIX}/user-groups`,
+  accessGrants: `${API_PREFIX}/access-grants`,
+  effectiveAccess: `${API_PREFIX}/access/users`,
   /** Public: the certificate this server presents (to install it as trusted). */
   tlsCertificateDownload: `${API_PREFIX}/tls/certificate.pem`,
 } as const;
@@ -130,7 +146,7 @@ export const WsServerMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("inventory.changed"),
-    entity: z.enum(["device", "group", "credential", "connection"]),
+    entity: z.enum(["device", "group", "credential", "connection", "access"]),
   }),
 ]);
 export type WsServerMessage = z.infer<typeof WsServerMessageSchema>;

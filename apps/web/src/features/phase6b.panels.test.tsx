@@ -44,7 +44,11 @@ const settingsBody = {
       maxTotalMb: null,
     },
     discovery: { allowPublicRanges: false },
-    security: { vaultIdleMinutes: null },
+    security: {
+      vaultIdleMinutes: null,
+      loginPasswordPolicy: "moderate",
+      masterPasswordPolicy: "moderate",
+    },
   },
   recording: {
     sshAvailable: true,

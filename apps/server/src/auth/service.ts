@@ -1,15 +1,22 @@
 import { and, eq, lt, ne, sql } from "drizzle-orm";
-import { checkPasswordStrength } from "@pitikaconsole/shared";
-import type { Role, SessionState, User } from "@pitikaconsole/shared";
+import { checkPasswordPolicy } from "@pitikaconsole/shared";
+import type {
+  PasswordPolicies,
+  Role,
+  SessionState,
+  User,
+  VaultAccessState,
+} from "@pitikaconsole/shared";
 import type { Db } from "../db/index.js";
 import { sessions, users } from "../db/schema.js";
 import type { SessionRow, UserRow } from "../db/schema.js";
-import { badRequest, conflict, notFound } from "../lib/errors.js";
+import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { nowIso, randomToken, sha256Hex, uuidv7 } from "../lib/ids.js";
 import type { AuthKey } from "./auth-key.js";
 import type { PasswordHasher } from "./password.js";
 import { generateTotpSecret, otpauthUri, verifyTotp } from "./totp.js";
 import type { DirectoryLogin } from "./ldap.js";
+import { RecoveryStore } from "./recovery.js";
 
 export interface AuthPolicy {
   /** Absolute session lifetime. */
@@ -67,15 +74,27 @@ export interface DirectoryAuthenticator {
 export const DIRECTORY_PASSWORD_MARKER = "!directory";
 
 export type CodeOutcome =
-  | { ok: true; token: string; state: SessionState }
+  | { ok: true; token: string; state: SessionState; recoveryCodes?: string[] }
   | { ok: false; reason: "invalid" | "too_many_attempts" | "no_enrollment" };
 
 /** Only touch last_seen_at once a minute, so every request is not a write. */
 const LAST_SEEN_WRITE_INTERVAL_MS = 60_000;
 
+/** Who is asking for a change to another account (superuser / admin rules). */
+export type Actor = Pick<UserRow, "id" | "role" | "isSuperuser">;
+
 export class AuthService {
   /** AD / LDAP sign-in, when configured. Local accounts never depend on it. */
   directory: DirectoryAuthenticator | null = null;
+  /** Password rules in force (Settings); defaults until app.ts wires the settings store. */
+  passwordPolicies: () => PasswordPolicies = () => ({ login: "moderate", master: "moderate" });
+  /** For the user list: whether each user has their own vault master password. */
+  vaultAccessOf: ((userId: string) => VaultAccessState) | null = null;
+  /** The setup / MFA steps replace the session token; the vault carries its key across. */
+  onSessionRotated: ((oldId: string, newId: string) => void) | null = null;
+  /** After an AD/LDAP sign-in: sync user-group membership from the directory groups. */
+  onDirectoryLogin: ((user: UserRow, groups: string[]) => void) | null = null;
+  readonly recovery: RecoveryStore;
 
   constructor(
     private readonly db: Db,
@@ -83,7 +102,9 @@ export class AuthService {
     private readonly authKey: AuthKey,
     readonly policy: AuthPolicy,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.recovery = new RecoveryStore(db, authKey, now);
+  }
 
   // ───────────── Users ─────────────
 
@@ -101,6 +122,12 @@ export class AuthService {
       source: row.source,
       createdAt: row.createdAt,
       lastLoginAt: row.lastLoginAt,
+      email: row.email,
+      isSuperuser: row.isSuperuser,
+      passwordChangeRequired: row.passwordChangeRequired,
+      vaultAccess: this.vaultAccessOf?.(row.id) ?? "none",
+      locked: row.lockedUntil !== null && Date.parse(row.lockedUntil) > this.now(),
+      recoveryCodesRemaining: this.recovery.remaining(row.id),
     };
   }
 
@@ -120,22 +147,78 @@ export class AuthService {
       .get();
   }
 
+  findUserByEmail(email: string): UserRow | undefined {
+    return this.db
+      .select()
+      .from(users)
+      .where(sql`${users.email} = ${email} COLLATE NOCASE`)
+      .get();
+  }
+
+  /** Sign-in name: a username, or the e-mail address of an account that has one. */
+  findUserByLogin(login: string): UserRow | undefined {
+    return (
+      this.findUserByName(login) ?? (login.includes("@") ? this.findUserByEmail(login) : undefined)
+    );
+  }
+
+  findSuperuser(): UserRow | undefined {
+    return this.db.select().from(users).where(eq(users.isSuperuser, true)).get();
+  }
+
   listUsers(): UserRow[] {
     return this.db.select().from(users).orderBy(users.username).all();
   }
 
+  /** Enforce the sign-in password policy (local accounts). */
   assertStrongPassword(password: string, username: string, label = "Password"): void {
-    const problems = checkPasswordStrength(password, username);
+    this.assertPolicy("login", password, username, label);
+  }
+
+  assertPolicy(
+    kind: "login" | "master",
+    password: string,
+    username: string,
+    label = kind === "login" ? "Password" : "Master password",
+  ): void {
+    const problems = checkPasswordPolicy(password, this.passwordPolicies()[kind], username);
     if (problems.length > 0) {
       throw badRequest(`${label}: ${problems.map((p) => p.message).join("; ")}`, "weak_password");
     }
   }
 
-  async createUser(input: { username: string; password: string; role: Role }): Promise<UserRow> {
+  meetsPolicy(kind: "login" | "master", password: string, username: string): boolean {
+    return checkPasswordPolicy(password, this.passwordPolicies()[kind], username).length === 0;
+  }
+
+  private assertEmailFree(email: string, exceptUserId?: string): void {
+    const holder = this.findUserByEmail(email);
+    if (holder !== undefined && holder.id !== exceptUserId) {
+      throw conflict("Another account already uses that e-mail address", "email_taken");
+    }
+    const nameHolder = this.findUserByName(email);
+    if (nameHolder !== undefined && nameHolder.id !== exceptUserId) {
+      throw conflict("That e-mail address is another account's username", "email_taken");
+    }
+  }
+
+  async createUser(input: {
+    username: string;
+    password: string;
+    role: Role;
+    email?: string | null | undefined;
+    mustChangePassword?: boolean | undefined;
+    isSuperuser?: boolean | undefined;
+  }): Promise<UserRow> {
     this.assertStrongPassword(input.password, input.username);
     if (this.findUserByName(input.username) !== undefined) {
       throw conflict("That username is taken", "username_taken");
     }
+    if (input.username.includes("@") && this.findUserByEmail(input.username) !== undefined) {
+      throw conflict("That username is another account's e-mail address", "username_taken");
+    }
+    const email = input.email ?? null;
+    if (email !== null) this.assertEmailFree(email);
     const now = nowIso(this.now());
     const row: UserRow = {
       id: uuidv7(this.now()),
@@ -153,6 +236,9 @@ export class AuthService {
       lastLoginAt: null,
       createdAt: now,
       updatedAt: now,
+      email,
+      isSuperuser: input.isSuperuser === true,
+      passwordChangeRequired: input.mustChangePassword === true,
     };
     this.db.insert(users).values(row).run();
     return row;
@@ -192,6 +278,46 @@ export class AuthService {
     );
   }
 
+  /**
+   * Superuser rules for changing someone else's account. The superuser (organisation head) can
+   * only be changed by themselves (or transferred); once a superuser exists, only they may manage
+   * other admins (role, status, password, MFA) and promote anyone to admin.
+   */
+  assertCanManage(
+    actor: Actor,
+    target: UserRow,
+    changes: { role?: Role | undefined; demoteOrDisable?: boolean; sensitive: boolean },
+  ): void {
+    if (target.isSuperuser) {
+      if (actor.id !== target.id) {
+        throw forbidden(
+          "Only the organisation head (superuser) can change their own account",
+          "superuser_protected",
+        );
+      }
+      if (changes.demoteOrDisable === true) {
+        throw conflict(
+          "Transfer the superuser role to another admin first",
+          "superuser_transfer_required",
+        );
+      }
+      return;
+    }
+    if (actor.isSuperuser || this.findSuperuser() === undefined) return;
+    if (target.role === "admin" && actor.id !== target.id && changes.sensitive) {
+      throw forbidden(
+        "Only the organisation head (superuser) can change another admin's account",
+        "superuser_required",
+      );
+    }
+    if (changes.role === "admin" && target.role !== "admin") {
+      throw forbidden(
+        "Only the organisation head (superuser) can make someone an admin",
+        "superuser_required",
+      );
+    }
+  }
+
   async updateUser(
     id: string,
     changes: {
@@ -199,10 +325,31 @@ export class AuthService {
       disabled?: boolean | undefined;
       password?: string | undefined;
       resetMfa?: true | undefined;
+      email?: string | null | undefined;
+      unlock?: true | undefined;
+      mustChangePassword?: boolean | undefined;
     },
+    actor?: Actor,
   ): Promise<UserRow> {
     const user = this.findUser(id);
     if (user === undefined) throw notFound("No such user");
+    if (actor !== undefined) {
+      this.assertCanManage(actor, user, {
+        role: changes.role,
+        demoteOrDisable:
+          (changes.role !== undefined && changes.role !== "admin") || changes.disabled === true,
+        sensitive:
+          changes.role !== undefined ||
+          changes.disabled !== undefined ||
+          changes.password !== undefined ||
+          changes.resetMfa !== undefined ||
+          changes.email !== undefined ||
+          changes.mustChangePassword !== undefined,
+      });
+    }
+    if (user.isSuperuser && changes.email === null) {
+      throw badRequest("The superuser signs in with an e-mail address; it cannot be removed");
+    }
     const losesAdmin =
       (changes.role !== undefined && changes.role !== "admin") || changes.disabled === true;
     if (user.role === "admin" && !user.disabled && losesAdmin && this.countActiveAdmins(id) === 0) {
@@ -226,12 +373,27 @@ export class AuthService {
         "directory_user",
       );
     }
+    if (user.source === "ldap" && changes.mustChangePassword === true) {
+      throw badRequest("AD/LDAP users change their password in the directory", "directory_user");
+    }
+    if (typeof changes.email === "string") this.assertEmailFree(changes.email, id);
     const patch: Partial<UserRow> = { updatedAt: nowIso(this.now()) };
     if (changes.role !== undefined) patch.role = changes.role;
     if (changes.disabled !== undefined) patch.disabled = changes.disabled;
+    if (changes.email !== undefined) patch.email = changes.email;
     if (changes.password !== undefined) {
       this.assertStrongPassword(changes.password, user.username);
       patch.passwordHash = await this.hasher.hash(changes.password);
+      patch.failedLogins = 0;
+      patch.lockedUntil = null;
+    }
+    if (changes.mustChangePassword !== undefined) {
+      patch.passwordChangeRequired = changes.mustChangePassword;
+    } else if (changes.password !== undefined && actor !== undefined && actor.id !== id) {
+      // A password set by an admin is known to them: the user picks their own at next sign-in.
+      patch.passwordChangeRequired = true;
+    }
+    if (changes.unlock === true) {
       patch.failedLogins = 0;
       patch.lockedUntil = null;
     }
@@ -241,8 +403,16 @@ export class AuthService {
       patch.totpLastStep = null;
     }
     this.db.update(users).set(patch).where(eq(users.id, id)).run();
+    if (changes.resetMfa === true) this.recovery.clear(id);
     // Any change to role, status, password or MFA ends the user's existing sessions.
-    this.revokeUserSessions(id);
+    if (
+      changes.role !== undefined ||
+      changes.disabled !== undefined ||
+      changes.password !== undefined ||
+      changes.resetMfa !== undefined
+    ) {
+      this.revokeUserSessions(id);
+    }
     const updated = this.findUser(id);
     if (updated === undefined) throw new Error("user vanished during update");
     return updated;
@@ -251,11 +421,11 @@ export class AuthService {
   // ───────────── Login ─────────────
 
   async login(username: string, password: string, client: ClientInfo): Promise<LoginOutcome> {
-    const user = this.findUserByName(username);
+    const user = this.findUserByLogin(username);
     // Local accounts always sign in locally, whatever the directory says (break-glass).
     if (user === undefined || user.source === "ldap") {
       if (this.directory?.enabled() === true) {
-        return this.directoryLogin(username, password, client, user);
+        return this.directoryLogin(user?.username ?? username, password, client, user);
       }
       await this.hasher.verifyDummy(password);
       return { ok: false, reason: "invalid", user };
@@ -271,12 +441,22 @@ export class AuthService {
     }
     if (user.disabled) return { ok: false, reason: "disabled", user };
 
+    // A password that no longer meets the rules (they were tightened) must be changed first.
+    const compliant = this.meetsPolicy("login", password, user.username);
     this.db
       .update(users)
-      .set({ failedLogins: 0, lockedUntil: null })
+      .set({
+        failedLogins: 0,
+        lockedUntil: null,
+        ...(compliant ? {} : { passwordChangeRequired: true }),
+      })
       .where(eq(users.id, user.id))
       .run();
-    return this.startSession(user, client, "local");
+    return this.startSession(
+      compliant ? user : { ...user, passwordChangeRequired: true },
+      client,
+      "local",
+    );
   }
 
   private startSession(user: UserRow, client: ClientInfo, via: "local" | "ldap"): LoginOutcome {
@@ -362,6 +542,9 @@ export class AuthService {
         lastLoginAt: null,
         createdAt: now,
         updatedAt: now,
+        email: null,
+        isSuperuser: false,
+        passwordChangeRequired: false,
       };
       this.db.insert(users).values(row).run();
       user = row;
@@ -384,6 +567,7 @@ export class AuthService {
       if (refreshed === undefined) throw new Error("user vanished during sign-in");
       user = refreshed;
     }
+    this.onDirectoryLogin?.(user, result.groups);
     return this.startSession(user, client, "ldap");
   }
 
@@ -398,6 +582,178 @@ export class AuthService {
     this.markLoggedIn(user.id);
     const token = this.rotateSession(session, "authenticated", client);
     return { ok: true, token, state: "authenticated" };
+  }
+
+  /**
+   * Second login step with a recovery code instead of the authenticator. With
+   * `resetAuthenticator` (lost phone) the old authenticator is removed and the session must
+   * enrol a new one before anything else.
+   */
+  completeMfaWithRecoveryCode(
+    resolved: ResolvedSession,
+    code: string,
+    resetAuthenticator: boolean,
+    client: ClientInfo,
+  ): CodeOutcome {
+    const { session, user } = resolved;
+    if (user.totpSecret === null) return { ok: false, reason: "no_enrollment" };
+    if (!this.recovery.consume(user.id, code)) return this.recordCodeFailure(session);
+    this.markLoggedIn(user.id);
+    if (resetAuthenticator) {
+      this.clearAuthenticator(user.id);
+      const token = this.rotateSession(session, "mfa_enrollment_required", client);
+      return { ok: true, token, state: "mfa_enrollment_required" };
+    }
+    const token = this.rotateSession(session, "authenticated", client);
+    return { ok: true, token, state: "authenticated" };
+  }
+
+  /** Check a second factor (current TOTP or one recovery code) without changing the session. */
+  verifySecondFactor(user: UserRow, proof: { code: string } | { recoveryCode: string }): boolean {
+    if ("recoveryCode" in proof) return this.recovery.consume(user.id, proof.recoveryCode);
+    if (user.totpSecret === null) return false;
+    const secret = this.authKey.openTotp(user.id, user.totpSecret, "active");
+    const step = verifyTotp(secret, proof.code, this.now(), user.totpLastStep);
+    if (step === null) return false;
+    this.db.update(users).set({ totpLastStep: step }).where(eq(users.id, user.id)).run();
+    return true;
+  }
+
+  async verifyPassword(user: UserRow, password: string): Promise<boolean> {
+    if (user.source !== "local") return false;
+    return this.hasher.verify(user.passwordHash, password);
+  }
+
+  /** Remove the authenticator and its recovery codes (the user enrols again at next sign-in). */
+  clearAuthenticator(userId: string): void {
+    this.db
+      .update(users)
+      .set({
+        totpSecret: null,
+        totpPending: null,
+        totpLastStep: null,
+        updatedAt: nowIso(this.now()),
+      })
+      .where(eq(users.id, userId))
+      .run();
+    this.recovery.clear(userId);
+  }
+
+  /** Profile: replace the authenticator (new phone). This session must enrol again right away. */
+  replaceAuthenticator(resolved: ResolvedSession, client: ClientInfo): string {
+    this.clearAuthenticator(resolved.user.id);
+    this.db
+      .delete(sessions)
+      .where(and(eq(sessions.userId, resolved.user.id), ne(sessions.id, resolved.session.id)))
+      .run();
+    return this.rotateSession(resolved.session, "mfa_enrollment_required", client);
+  }
+
+  /** Change your own sign-in password (local accounts). Other sessions of yours end. */
+  async changeOwnPassword(
+    resolved: ResolvedSession,
+    current: string,
+    next: string,
+  ): Promise<"ok" | "invalid"> {
+    const { user, session } = resolved;
+    if (user.source !== "local") {
+      throw badRequest(
+        "You sign in with your AD/LDAP password; change it in the directory",
+        "directory_user",
+      );
+    }
+    if (!(await this.hasher.verify(user.passwordHash, current))) return "invalid";
+    if (current === next) {
+      throw badRequest("Choose a password you have not been using", "password_reused");
+    }
+    this.assertStrongPassword(next, user.username, "New password");
+    this.db
+      .update(users)
+      .set({
+        passwordHash: await this.hasher.hash(next),
+        passwordChangeRequired: false,
+        updatedAt: nowIso(this.now()),
+      })
+      .where(eq(users.id, user.id))
+      .run();
+    this.db
+      .delete(sessions)
+      .where(and(eq(sessions.userId, user.id), ne(sessions.id, session.id)))
+      .run();
+    return "ok";
+  }
+
+  setOwnEmail(userId: string, email: string | null): UserRow {
+    const user = this.findUser(userId);
+    if (user === undefined) throw notFound("No such user");
+    if (user.isSuperuser && email === null) {
+      throw badRequest("The superuser signs in with an e-mail address; it cannot be removed");
+    }
+    if (email !== null) this.assertEmailFree(email, userId);
+    this.db
+      .update(users)
+      .set({ email, updatedAt: nowIso(this.now()) })
+      .where(eq(users.id, userId))
+      .run();
+    const updated = this.findUser(userId);
+    if (updated === undefined) throw new Error("user vanished");
+    return updated;
+  }
+
+  // ───────────── Superuser (organisation head) ─────────────
+
+  /** One-time designation (no superuser yet): an enabled local admin, identified by e-mail. */
+  designateSuperuser(userId: string, email: string): UserRow {
+    if (this.findSuperuser() !== undefined) {
+      throw conflict(
+        "There is already a superuser; only they can transfer the role",
+        "superuser_exists",
+      );
+    }
+    return this.makeSuperuser(userId, email, null);
+  }
+
+  /** The current superuser hands the role to another enabled local admin. */
+  transferSuperuser(fromUserId: string, toUserId: string, email: string): UserRow {
+    const current = this.findSuperuser();
+    if (current?.id !== fromUserId) {
+      throw forbidden("Only the superuser can transfer the role", "superuser_required");
+    }
+    if (toUserId === fromUserId) {
+      return this.makeSuperuser(toUserId, email, null);
+    }
+    return this.makeSuperuser(toUserId, email, fromUserId);
+  }
+
+  private makeSuperuser(userId: string, email: string, previousId: string | null): UserRow {
+    const user = this.findUser(userId);
+    if (user === undefined) throw notFound("No such user");
+    if (user.role !== "admin" || user.disabled) {
+      throw badRequest("The superuser must be an enabled admin", "superuser_not_admin");
+    }
+    if (user.source !== "local") {
+      throw badRequest(
+        "The superuser must be a local account, so they can still sign in if AD/LDAP is down",
+        "superuser_not_local",
+      );
+    }
+    this.assertEmailFree(email, userId);
+    const now = nowIso(this.now());
+    this.db.transaction((tx) => {
+      if (previousId !== null) {
+        tx.update(users)
+          .set({ isSuperuser: false, updatedAt: now })
+          .where(eq(users.id, previousId))
+          .run();
+      }
+      tx.update(users)
+        .set({ isSuperuser: true, email, updatedAt: now })
+        .where(eq(users.id, userId))
+        .run();
+    });
+    const updated = this.findUser(userId);
+    if (updated === undefined) throw new Error("user vanished");
+    return updated;
   }
 
   // ───────────── MFA enrolment ─────────────
@@ -441,8 +797,10 @@ export class AuthService {
       .delete(sessions)
       .where(and(eq(sessions.userId, user.id), ne(sessions.id, session.id)))
       .run();
+    // Fresh recovery codes with every new authenticator (shown once).
+    const recoveryCodes = this.recovery.generate(user.id);
     const token = this.rotateSession(session, "authenticated", client);
-    return { ok: true, token, state: "authenticated" };
+    return { ok: true, token, state: "authenticated", recoveryCodes };
   }
 
   // ───────────── Sessions ─────────────
@@ -533,6 +891,16 @@ export class AuthService {
       .run();
   }
 
+  /** The session row exists and has not expired (any state). */
+  sessionExists(sessionId: string): boolean {
+    const row = this.db
+      .select({ expiresAt: sessions.expiresAt })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get();
+    return row !== undefined && Date.parse(row.expiresAt) > this.now();
+  }
+
   deleteSession(sessionId: string): void {
     this.db.delete(sessions).where(eq(sessions.id, sessionId)).run();
   }
@@ -551,7 +919,9 @@ export class AuthService {
 
   private rotateSession(session: SessionRow, state: SessionState, client: ClientInfo): string {
     this.deleteSession(session.id);
-    return this.createSession(session.userId, state, client);
+    const token = this.createSession(session.userId, state, client);
+    this.onSessionRotated?.(session.id, sha256Hex(token));
+    return token;
   }
 
   private recordCodeFailure(session: SessionRow): CodeOutcome {

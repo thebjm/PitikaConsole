@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { openDatabase } from "../db/index.js";
-import { FAST_KDF } from "../test/helpers.js";
+import { FAST_KDF, insertTestUser } from "../test/helpers.js";
 import {
   DecryptError,
   deriveKey,
@@ -13,6 +13,7 @@ import {
   wipe,
 } from "./crypto.js";
 import { Vault, VaultLockedError } from "./vault.js";
+import { runInVaultBackground, runInVaultSession } from "./scope.js";
 
 beforeAll(async () => {
   await sodiumReady();
@@ -66,22 +67,26 @@ describe("vault crypto", () => {
   });
 });
 
-describe("Vault", () => {
+describe("Vault (per-user master passwords)", () => {
   function makeVault(
     now = () => Date.now(),
     idleTimeoutMs = 0,
-    onChange?: (event: { locked: boolean; reason: string }) => void,
+    onChange?: (event: { sessionId: string; locked: boolean; reason: string }) => void,
+    sessionExists?: (id: string) => boolean,
   ) {
     const { db, close } = openDatabase(":memory:");
+    for (const id of ["alice", "bob", "carol"]) insertTestUser(db, id);
     const vault = new Vault({
       db,
       kdfParams: FAST_KDF,
       idleTimeoutMs,
       now,
       ...(onChange ? { onChange } : {}),
+      ...(sessionExists ? { sessionExists } : {}),
     });
     return { vault, db, close };
   }
+  const MP = "Master password 123!";
 
   it("is locked and uninitialised on a fresh database", () => {
     const { vault, close } = makeVault();
@@ -91,66 +96,205 @@ describe("Vault", () => {
     close();
   });
 
-  it("initialises, stores no key, and unlocks again only with the right password", async () => {
+  it("initialises with a random data key, stores no key in clear, and unlocks per session", async () => {
     const { vault, db, close } = makeVault();
-    await vault.initialize("Master password 123!");
-    expect(vault.isLocked()).toBe(false);
-    const blob = vault.encrypt("router-admin-pw", "credential:x:secret");
+    await vault.initialize("alice", "s1", MP);
+    expect(vault.isLocked("s1")).toBe(false);
+    expect(vault.isLocked("s2")).toBe(true);
+    const blob = runInVaultSession("s1", () => vault.encrypt("router-admin-pw", "cred:x"));
+    // Another session (or no scope) cannot use alice's unlocked key.
+    expect(() => runInVaultSession("s2", () => vault.decrypt(blob, "cred:x"))).toThrow(
+      VaultLockedError,
+    );
+    expect(() => vault.decrypt(blob, "cred:x")).toThrow(VaultLockedError);
 
-    const meta = db.$client.prepare("SELECT * FROM vault_meta").all() as Record<string, unknown>[];
-    expect(meta).toHaveLength(1);
-    const columns = Object.keys(meta[0] ?? {}).join(",");
-    expect(columns).not.toMatch(/(^|,)key(,|$)/);
+    const meta = db.$client.prepare("SELECT * FROM vault_meta").get() as Record<string, unknown>;
+    expect(meta.version).toBe(2);
+    expect(meta.kdf_algorithm).toBe("random-dek-v2");
+    const keys = db.$client.prepare("SELECT * FROM vault_user_keys").all();
+    expect(keys).toHaveLength(1);
 
-    vault.lock("manual");
-    expect(vault.isLocked()).toBe(true);
-    expect(await vault.unlock("not the password")).toBe(false);
-    expect(vault.isLocked()).toBe(true);
-    expect(await vault.unlock("Master password 123!")).toBe(true);
-    expect(vault.decrypt(blob, "credential:x:secret")).toBe("router-admin-pw");
+    expect(await vault.unlock("s2", "alice", "not the password", false)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(await vault.unlock("s2", "alice", MP, false)).toMatchObject({ ok: true });
+    expect(runInVaultSession("s2", () => vault.decrypt(blob, "cred:x"))).toBe("router-admin-pw");
+    // Locking one session leaves the other unlocked.
+    vault.lockSession("s1");
+    expect(vault.isLocked("s1")).toBe(true);
+    expect(vault.isLocked("s2")).toBe(false);
     close();
   });
 
   it("refuses to initialise twice", async () => {
     const { vault, close } = makeVault();
-    await vault.initialize("Master password 123!");
-    await expect(vault.initialize("Another master pw 456!")).rejects.toThrow();
+    await vault.initialize("alice", "s1", MP);
+    await expect(vault.initialize("bob", "s2", "Another master pw 456!")).rejects.toThrow();
+    close();
+  });
+
+  it("changing a master password re-seals only that user's copy", async () => {
+    const { vault, db, close } = makeVault();
+    await vault.initialize("alice", "s1", MP);
+    const blob = runInVaultSession("s1", () => vault.encrypt("secret", "c"));
+    const temp = await vault.grantAccess("s1", "bob", "alice");
+    const before = db.$client
+      .prepare("SELECT user_id, wrapped_key FROM vault_user_keys ORDER BY user_id")
+      .all() as { user_id: string; wrapped_key: Buffer }[];
+    expect(await vault.changeMasterPassword("alice", "wrong", "New master pw 789!")).toBe(false);
+    expect(await vault.changeMasterPassword("alice", MP, "New master pw 789!")).toBe(true);
+    const after = db.$client
+      .prepare("SELECT user_id, wrapped_key FROM vault_user_keys ORDER BY user_id")
+      .all() as { user_id: string; wrapped_key: Buffer }[];
+    expect(after[0]?.wrapped_key.equals(before[0]?.wrapped_key ?? Buffer.alloc(0))).toBe(false);
+    expect(after[1]?.wrapped_key.equals(before[1]?.wrapped_key ?? Buffer.alloc(0))).toBe(true);
+    // Old password no longer works; new one and bob's temporary one both open the same data.
+    expect((await vault.unlock("s3", "alice", MP, false)).ok).toBe(false);
+    expect((await vault.unlock("s3", "alice", "New master pw 789!", false)).ok).toBe(true);
+    expect(await vault.unlock("s4", "bob", temp, false)).toEqual({
+      ok: true,
+      mustChange: true,
+      claimedLegacy: false,
+    });
+    expect(runInVaultSession("s4", () => vault.decrypt(blob, "c"))).toBe("secret");
+    close();
+  });
+
+  it("grants with a temporary password that must be changed, resets and revokes", async () => {
+    const { vault, close } = makeVault();
+    await vault.initialize("alice", "s1", MP);
+    expect(vault.accessState("bob")).toBe("none");
+    expect((await vault.unlock("s2", "bob", MP, true)).ok).toBe(false);
+    await expect(vault.grantAccess("nope", "bob", "alice")).rejects.toThrow(VaultLockedError);
+    const temp = await vault.grantAccess("s1", "bob", "alice");
+    expect(temp).toMatch(/^[A-Za-z0-9-]{20,}$/);
+    expect(vault.accessState("bob")).toBe("must_change");
+    await vault.unlock("s2", "bob", temp, false);
+    await vault.setOwnMasterPassword("s2", "bob", "Bob's own master 42!");
+    expect(vault.accessState("bob")).toBe("active");
+    // Reset: bob's sessions lock, the old password stops working.
+    const temp2 = await vault.grantAccess("s1", "bob", "alice");
+    expect(vault.isLocked("s2")).toBe(true);
+    expect((await vault.unlock("s2", "bob", "Bob's own master 42!", false)).ok).toBe(false);
+    expect((await vault.unlock("s2", "bob", temp2, false)).ok).toBe(true);
+    expect(vault.revokeAccess("bob")).toBe(true);
+    expect(vault.isLocked("s2")).toBe(true);
+    expect(vault.accessState("bob")).toBe("none");
+    expect(await vault.unlock("s2", "bob", temp2, false)).toEqual({
+      ok: false,
+      reason: "no_access",
+    });
     close();
   });
 
   it("zeroes the in-memory key on lock", async () => {
     const { vault, close } = makeVault();
-    await vault.initialize("Master password 123!");
-    const key = vault.keyBufferForTests();
-    expect(key).not.toBeNull();
+    await vault.initialize("alice", "s1", MP);
+    const key = vault.keyBufferForTests("s1");
     expect(key?.some((byte) => byte !== 0)).toBe(true);
     vault.lock("manual");
     expect(key?.every((byte) => byte === 0)).toBe(true);
-    expect(vault.keyBufferForTests()).toBeNull();
+    expect(vault.keyBufferForTests("s1")).toBeNull();
     close();
   });
 
-  it("auto-locks after the idle timeout and reports it", async () => {
+  it("auto-locks each session after its own idle time and reports it", async () => {
     let clock = 1_000_000;
     const events: string[] = [];
-    const { vault: spy, close } = makeVault(
+    const { vault, close } = makeVault(
       () => clock,
       15 * 60_000,
-      (event) => events.push(`${event.reason}:${String(event.locked)}`),
+      (event) => events.push(`${event.sessionId}:${event.reason}:${String(event.locked)}`),
     );
-    await spy.initialize("Master password 123!");
+    await vault.initialize("alice", "s1", MP);
+    clock += 10 * 60_000;
+    await vault.unlock("s2", "alice", MP, false);
+    clock += 6 * 60_000;
+    vault.checkIdle();
+    expect(vault.isLocked("s1")).toBe(true);
+    expect(vault.isLocked("s2")).toBe(false);
+    runInVaultSession("s2", () => vault.encrypt("touch", "ctx")); // use resets the timer
     clock += 14 * 60_000;
-    spy.checkIdle();
-    expect(spy.isLocked()).toBe(false);
-    spy.encrypt("touch", "ctx"); // use resets the timer
-    clock += 14 * 60_000;
-    spy.checkIdle();
-    expect(spy.isLocked()).toBe(false);
+    vault.checkIdle();
+    expect(vault.isLocked("s2")).toBe(false);
     clock += 2 * 60_000;
-    spy.checkIdle();
-    expect(spy.isLocked()).toBe(true);
-    expect(events).toEqual(["setup:false", "idle:true"]);
-    expect(spy.status().locked).toBe(true);
+    vault.checkIdle();
+    expect(vault.isLocked("s2")).toBe(true);
+    expect(events).toEqual(["s1:setup:false", "s2:unlock:false", "s1:idle:true", "s2:idle:true"]);
+    expect(vault.status("s2", "alice")).toMatchObject({ locked: true, access: "active" });
+    close();
+  });
+
+  it("drops keys of signed-out sessions and carries keys across session rotation", async () => {
+    const live = new Set(["s1"]);
+    const { vault, close } = makeVault(Date.now, 0, undefined, (id) => live.has(id));
+    await vault.initialize("alice", "s1", MP);
+    vault.renameSession("s1", "s1b");
+    live.add("s1b");
+    expect(vault.isLocked("s1")).toBe(true);
+    expect(vault.isLocked("s1b")).toBe(false);
+    live.delete("s1b");
+    expect(vault.isLocked("s1b")).toBe(true);
+    expect(vault.unlockedSessionCount()).toBe(0);
+    close();
+  });
+
+  it("background jobs may use any unlocked key, and fail closed when none is", async () => {
+    const { vault, close } = makeVault();
+    await vault.initialize("alice", "s1", MP);
+    const blob = runInVaultSession("s1", () => vault.encrypt("smb-pw", "t"));
+    expect(runInVaultBackground(() => vault.decrypt(blob, "t"))).toBe("smb-pw");
+    vault.lock();
+    expect(() => runInVaultBackground(() => vault.decrypt(blob, "t"))).toThrow(VaultLockedError);
+    close();
+  });
+
+  it("upgrades a shared-password (v1) vault: admins claim their own copy until it is retired", async () => {
+    const { vault, db, close } = makeVault();
+    // A pre-upgrade vault: data key derived from one shared master password.
+    const salt = newSalt();
+    const dek = await deriveKey("Old shared master 1!", salt, FAST_KDF);
+    const verifier = sealString(dek, "pitikaconsole-vault-verifier-v1", "vault:verifier");
+    const secret = sealString(dek, "legacy-secret", "cred:legacy");
+    db.$client
+      .prepare(
+        "INSERT INTO vault_meta (id, kdf_algorithm, kdf_salt, kdf_memory_kib, kdf_iterations, kdf_parallelism, verifier, created_at) VALUES (1, 'argon2id', ?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        salt,
+        FAST_KDF.memoryKib,
+        FAST_KDF.iterations,
+        FAST_KDF.parallelism,
+        verifier,
+        new Date(0).toISOString(),
+      );
+    expect(vault.legacySharedPasswordOpen()).toBe(true);
+    expect(() => vault.retireLegacySharedPassword()).toThrow();
+    // Not allowed for this caller (allowLegacy false), wrong password, then a claim.
+    expect(await vault.unlock("s1", "alice", "Old shared master 1!", false)).toEqual({
+      ok: false,
+      reason: "no_access",
+    });
+    expect((await vault.unlock("s1", "alice", "wrong", true)).ok).toBe(false);
+    expect(await vault.unlock("s1", "alice", "Old shared master 1!", true)).toEqual({
+      ok: true,
+      mustChange: false,
+      claimedLegacy: true,
+    });
+    expect(runInVaultSession("s1", () => vault.decrypt(secret, "cred:legacy"))).toBe(
+      "legacy-secret",
+    );
+    expect(vault.accessState("alice")).toBe("active");
+    // alice changes hers; the shared one still works for bob until retired.
+    expect(
+      await vault.changeMasterPassword("alice", "Old shared master 1!", "Alice own MP 9!"),
+    ).toBe(true);
+    expect((await vault.unlock("s2", "bob", "Old shared master 1!", true)).ok).toBe(true);
+    expect(vault.retireLegacySharedPassword()).toBe(true);
+    expect(vault.legacySharedPasswordOpen()).toBe(false);
+    expect((await vault.unlock("s3", "carol", "Old shared master 1!", true)).ok).toBe(false);
+    expect((await vault.unlock("s3", "alice", "Alice own MP 9!", false)).ok).toBe(true);
     close();
   });
 });

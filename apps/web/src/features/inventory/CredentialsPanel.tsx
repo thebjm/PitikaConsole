@@ -153,7 +153,7 @@ function CredentialForm({
       ) : null}
       {vaultLocked ? (
         <p className="text-xs text-amber-700 dark:text-amber-400">
-          The vault is locked: secrets cannot be added or replaced until an admin unlocks it.
+          The vault is locked: unlock it with your own master password to add or replace secrets.
         </p>
       ) : null}
       <ErrorText error={save.error} />

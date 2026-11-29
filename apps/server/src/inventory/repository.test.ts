@@ -6,6 +6,8 @@ import { migrateLegacyWebConnections } from "../db/legacy-web.js";
 import { HttpError } from "../lib/errors.js";
 import { FAST_KDF } from "../test/helpers.js";
 import { Vault, VaultLockedError } from "../vault/vault.js";
+import { runInVaultSession } from "../vault/scope.js";
+import { insertTestUser } from "../test/helpers.js";
 import { InventoryRepository } from "./repository.js";
 
 const base = { tags: [], groupId: null, osType: "linux" as const, notes: null, favorite: false };
@@ -130,48 +132,52 @@ describe("InventoryRepository", () => {
   it("encrypts credential secrets, returns metadata only and requires an unlocked vault", async () => {
     const { repo, db, close } = fixture();
     const vault = new Vault({ db, kdfParams: FAST_KDF, idleTimeoutMs: 0 });
-    await vault.initialize("Master password 123!");
-
-    const credential = repo.createCredential(
-      {
-        label: "root@pve",
-        username: "root",
-        secretType: "password",
-        secret: "hunter2-very-secret",
-      },
-      vault,
-    );
-    expect(credential).not.toHaveProperty("secret");
-    expect(JSON.stringify(credential)).not.toContain("hunter2");
-    const raw = db.$client.prepare("SELECT secret_blob FROM credentials").get() as {
-      secret_blob: Buffer;
-    };
-    expect(raw.secret_blob.toString("latin1")).not.toContain("hunter2");
-    expect(repo.revealSecretForServerUse(credential.id, vault).secret).toBe("hunter2-very-secret");
-
-    // Linked connections lose the credential (set null) when it is deleted.
-    const device = repo.createDevice({ ...base, name: "pve", host: "10.0.0.3" }, [
-      ConnectionInputSchema.parse({ protocol: "ssh", credentialId: credential.id }),
-    ]);
-    expect(device.connections[0]?.credentialId).toBe(credential.id);
-
-    vault.lock("manual");
-    expect(() =>
-      repo.createCredential(
-        { label: "x", username: null, secretType: "token", secret: "t" },
+    insertTestUser(db, "u1");
+    await vault.initialize("u1", "s1", "Master password 123!");
+    runInVaultSession("s1", () => {
+      const credential = repo.createCredential(
+        {
+          label: "root@pve",
+          username: "root",
+          secretType: "password",
+          secret: "hunter2-very-secret",
+        },
         vault,
-      ),
-    ).toThrow(VaultLockedError);
-    // Metadata edits work while locked; secret changes do not.
-    expect(
-      repo.updateCredential(credential.id, { label: "root@pve-01" }, vault).credential.label,
-    ).toBe("root@pve-01");
-    expect(() => repo.updateCredential(credential.id, { secret: "new" }, vault)).toThrow(
-      VaultLockedError,
-    );
+      );
+      expect(credential).not.toHaveProperty("secret");
+      expect(JSON.stringify(credential)).not.toContain("hunter2");
+      const raw = db.$client.prepare("SELECT secret_blob FROM credentials").get() as {
+        secret_blob: Buffer;
+      };
+      expect(raw.secret_blob.toString("latin1")).not.toContain("hunter2");
+      expect(repo.revealSecretForServerUse(credential.id, vault).secret).toBe(
+        "hunter2-very-secret",
+      );
 
-    repo.deleteCredential(credential.id);
-    expect(repo.getDevice(device.id).connections[0]?.credentialId).toBeNull();
+      // Linked connections lose the credential (set null) when it is deleted.
+      const device = repo.createDevice({ ...base, name: "pve", host: "10.0.0.3" }, [
+        ConnectionInputSchema.parse({ protocol: "ssh", credentialId: credential.id }),
+      ]);
+      expect(device.connections[0]?.credentialId).toBe(credential.id);
+
+      vault.lock("manual");
+      expect(() =>
+        repo.createCredential(
+          { label: "x", username: null, secretType: "token", secret: "t" },
+          vault,
+        ),
+      ).toThrow(VaultLockedError);
+      // Metadata edits work while locked; secret changes do not.
+      expect(
+        repo.updateCredential(credential.id, { label: "root@pve-01" }, vault).credential.label,
+      ).toBe("root@pve-01");
+      expect(() => repo.updateCredential(credential.id, { secret: "new" }, vault)).toThrow(
+        VaultLockedError,
+      );
+
+      repo.deleteCredential(credential.id);
+      expect(repo.getDevice(device.id).connections[0]?.credentialId).toBeNull();
+    });
     close();
   });
 

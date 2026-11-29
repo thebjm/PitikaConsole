@@ -32,7 +32,11 @@ const settingsBody = (vaultIdleMinutes: number | null, effective: number) => ({
       maxTotalMb: null,
     },
     discovery: { allowPublicRanges: false },
-    security: { vaultIdleMinutes },
+    security: {
+      vaultIdleMinutes,
+      loginPasswordPolicy: "moderate",
+      masterPasswordPolicy: "moderate",
+    },
   },
   recording: {
     sshAvailable: true,

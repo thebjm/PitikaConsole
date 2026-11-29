@@ -281,3 +281,51 @@ Details and admin steps: [SETTINGS.md](SETTINGS.md).
 - **Audit export** (admins): all rows that match the filters, streamed (capped at 100,000;
   XLSX 50,000). CSV and XLSX cells starting with `= + - @`, tab or CR get a leading `'` so a
   spreadsheet never runs them as formulas. Each export is itself audited (`audit.export`).
+
+## Users, per-user vault access, recovery and device allocation
+
+Full description and upgrade steps: [USERS_AND_ACCESS.md](USERS_AND_ACCESS.md).
+
+- **Per-user vault keys.** One random 32-byte data key, stored only wrapped per user
+  (`vault_user_keys`): XChaCha20-Poly1305 under an Argon2id KEK (64 MiB, t=3, p=1, per-user salt)
+  from that user's own master password, user id as associated data. Unlock is per browser
+  session; keys live in libsodium buffers keyed by session and are zeroed on lock, sign-out,
+  idle timeout, role/password/2FA change, disable and shutdown. Each request handler runs with its
+  own session's key only (`vault/scope.ts`), so one person's unlock never unlocks anyone else.
+  Changing a master password rewraps only that user's copy. This replaces the Phase 1 rule
+  "an admin unlocks the vault for everyone".
+- **Granting and resetting.** First grant: an admin with an unlocked session or the superuser
+  (it needs the plain data key to wrap a copy); the temporary master password (high-entropy,
+  random) is shown once and must be replaced at the first unlock. Reset or removal of existing
+  access: superuser only; the superuser's own access cannot be reset by others. Upgraded installs
+  keep the old derived key as the data key; admins can claim it once with the old shared password
+  until it is retired. There is still **no recovery for a lost master password of the last
+  person with access**, so keep the superuser's master password safe.
+- **Password policies.** Strong / Moderate / Weak / None, separately for sign-in and master
+  passwords, enforced server-side (`checkPasswordPolicy` in `packages/shared`, the same code the
+  UI uses for hints). Tightening sets a change-required flag at next sign-in/unlock; a sign-in
+  password reset by an admin (or a new user's, when "must change" is ticked, the UI default) must
+  be changed at next sign-in (`403 password_change_required` on
+  every other route until then). AD/LDAP sign-in passwords are exempt. This replaces the fixed
+  Phase 1 strength check.
+- **Superuser.** Exactly one, an enabled local admin with an e-mail (sign-in by e-mail or
+  username). Admins cannot demote, disable, reset or change the superuser, and once a superuser
+  exists only they can create admins, change other admins or transfer the role (with password
+  re-authentication).
+- **Recovery codes.** 10 single-use codes, stored as HMAC-SHA-256 keyed with `auth.key`, shown
+  once; regeneration and authenticator replacement need the password plus a current TOTP code or
+  a recovery code. Sign-ins with a recovery code are audited (`login` with `recoveryCode: true`
+  and the codes left), as are regeneration and admin resets.
+- **E-mail reset (optional SMTP).** Offered only after a correct password (session in the MFA
+  step). Random 256-bit token, only its SHA-256 stored, single use, 15-minute expiry, at most 3 per
+  user per hour; the link only removes the authenticator and revokes all sessions (the password
+  is still needed). SMTP password sealed with `auth.key`; built-in client with STARTTLS/TLS 1.2+,
+  certificate verification on by default, CR/LF stripped from headers.
+- **Device allocation.** Operators and viewers only see devices granted to them or their user
+  groups (device, device group recursive, or all). Enforced server-side on device/group lists,
+  device and connection reads and writes, session creation (SSH, RDP/VNC/Telnet, web proxy),
+  services, recordings, the status WebSocket and import ownership. Hidden objects return `404`
+  and are audited as `access.denied`. Migration adds Everyone → All devices so upgrades change
+  nothing until an admin removes it.
+- **Never logged:** passwords, master passwords, temporary master passwords, recovery codes,
+  reset tokens, SMTP password, data keys. Audit entries carry only ids and outcomes.

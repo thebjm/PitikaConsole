@@ -11,6 +11,12 @@ import type {
 } from "@pitikaconsole/shared";
 import { Button, ErrorText, SelectField, TextArea, TextField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
+import {
+  MailSection,
+  PasswordPolicySection,
+  SharedMasterPasswordSection,
+  SuperuserSection,
+} from "./AccountSettings";
 
 const SECTION = "rounded-lg border border-slate-200 p-4 dark:border-slate-800";
 const HINT = "mt-1 text-xs text-slate-500 dark:text-slate-400";
@@ -119,10 +125,11 @@ export function VaultTimeoutSection() {
             </div>
           ) : null}
           <p className={HINT}>
-            In force now: {minutesLabel(data.security.vaultIdleMinutes)}. Changes apply at once,
-            without a restart. While locked, saved passwords cannot be used and nobody can connect
-            until an admin unlocks the vault. &quot;Never&quot; keeps the key in memory until the
-            server stops or someone locks it.
+            In force now: {minutesLabel(data.security.vaultIdleMinutes)}. Applies to each
+            person&apos;s browser session separately, at once and without a restart. A locked
+            session cannot use saved passwords until that person unlocks it with their own master
+            password. &quot;Never&quot; keeps their key in memory until they sign out, lock it or
+            the server stops.
           </p>
           <ErrorText error={save.error} />
         </>
@@ -796,9 +803,13 @@ export function ServerSettings() {
   return (
     <>
       <h2 className="pt-2 text-base font-semibold">Server (admins)</h2>
+      <SuperuserSection />
+      <SharedMasterPasswordSection />
+      <PasswordPolicySection />
       <VaultTimeoutSection />
       <LdapSection />
       <CertificateSection />
+      <MailSection />
     </>
   );
 }

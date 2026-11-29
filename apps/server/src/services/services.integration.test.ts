@@ -14,7 +14,7 @@ import type {
   ServiceLogServerMessage,
 } from "@pitikaconsole/shared";
 import type { TestClient } from "../test/helpers.js";
-import { FakeClock, login, setupAdmin, testApp } from "../test/helpers.js";
+import { FakeClock, login, setupAdmin, testApp, giveVaultAccess } from "../test/helpers.js";
 import { generateKeyPair, startTestSshServer } from "../test/ssh-server.js";
 import type { TestSshServer } from "../test/ssh-server.js";
 import {
@@ -484,12 +484,13 @@ describe("services: systemd over SSH", () => {
   it("enforces roles, the vault lock and trusted host keys", async () => {
     const h = await harness();
     const { ssh } = await addDevice(h);
-    await h.admin.post("/api/v1/users", {
+    const createdViewer = await h.admin.post("/api/v1/users", {
       username: "viewer1",
       password: "Viewer-Strong-Pass-42",
       role: "viewer",
     });
     const viewer = await login(h.app, "viewer1", "Viewer-Strong-Pass-42", h.clock);
+    await giveVaultAccess(h.admin, createdViewer.json<{ id: string }>().id, viewer);
     // Viewers may read the list and status, nothing else.
     expect((await viewer.get(`/api/v1/services/${ssh}`)).statusCode).toBe(200);
     expect((await viewer.get(`/api/v1/services/${ssh}/items/nginx.service`)).statusCode).toBe(200);

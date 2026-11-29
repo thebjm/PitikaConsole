@@ -12,6 +12,7 @@ import type {
   ServiceListResponse,
   ServiceLogTicketResponse,
 } from "@pitikaconsole/shared";
+import { assertConnectionAccess } from "../access/routes.js";
 import type { AppContext } from "../context.js";
 import { isOriginAllowed, parse, requireRole } from "../context.js";
 import { nowIso } from "../lib/ids.js";
@@ -48,6 +49,7 @@ export const serviceRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, {
     viewer,
     async (request): Promise<ServiceListResponse> => {
       const { connectionId } = parse(ConnectionParamsSchema, request.params);
+      assertConnectionAccess(ctx, request, connectionId);
       return services.list(connectionId);
     },
   );
@@ -57,6 +59,7 @@ export const serviceRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, {
     viewer,
     async (request): Promise<ServiceDetails> => {
       const { connectionId, name } = parse(ItemParamsSchema, request.params);
+      assertConnectionAccess(ctx, request, connectionId);
       return services.details(connectionId, name);
     },
   );
@@ -66,6 +69,7 @@ export const serviceRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, {
     operator,
     async (request): Promise<ServiceActionResponse> => {
       const { connectionId, name } = parse(ItemParamsSchema, request.params);
+      assertConnectionAccess(ctx, request, connectionId);
       // sudoPassword (optional) goes straight to the manager: it is never logged or audited.
       const { action, sudoPassword } = parse(ServiceActionRequestSchema, request.body);
       return services.action(actorOf(request), connectionId, name, action, sudoPassword);
@@ -77,6 +81,7 @@ export const serviceRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, {
     operator,
     (request, reply): ServiceLogTicketResponse => {
       const { connectionId, name } = parse(ItemParamsSchema, request.params);
+      assertConnectionAccess(ctx, request, connectionId);
       const { sudoPassword } = parse(ServiceLogTicketRequestSchema, request.body ?? {});
       const ticket = services.createLogTicket(actorOf(request), connectionId, name, sudoPassword);
       void reply.code(201);

@@ -8,6 +8,7 @@ export type PanelKind =
   | "devices"
   | "credentials"
   | "users"
+  | "access"
   | "audit"
   | "security"
   | "terminal"
