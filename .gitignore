@@ -29,6 +29,10 @@ data/
 # Anchored: a bare `recordings/` would also hide the recordings source folders.
 /recordings/
 deploy/data/
+deploy/archive/
+deploy/docker-compose.override.yml
+/backups/
+/pitika-root.crt
 
 # Test artifacts
 playwright-report/

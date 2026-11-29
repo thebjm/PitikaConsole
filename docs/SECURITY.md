@@ -219,3 +219,26 @@ Open a private security advisory on the GitHub repository rather than a public i
     and audited (`recording.transfer`), and admins can retry (`recording.transfer.retry`).
   - Deleting a recording (by hand or by retention) also deletes it at the target. If the remote
     delete fails, the row is kept so nothing is orphaned silently.
+
+## Docker Compose deployment
+
+See [DEPLOY.md](DEPLOY.md) for the steps. Security-relevant choices:
+
+- **Only Caddy publishes a port**, bound to `127.0.0.1` unless `PITIKA_BIND_ADDRESS` is changed in
+  `deploy/.env`. guacd and the server stay on private Docker networks.
+- **2FA for every account.** The server listens on the container network (`0.0.0.0` inside the
+  container), so the existing rule "non-loopback bind ⇒ MFA for all" applies in both the
+  localhost-only and the LAN mode.
+- **Server container:** runs as uid 1000, read-only root FS, `cap_drop: ALL`, `no-new-privileges`.
+  Writable places are the data volume, the shared recordings volume, the optional `/archive` bind
+  mount and tmpfs mounts (`/tmp` and Samba's lock/cache/state folders for `smbclient`).
+- **guacd:** uid 1000, `cap_drop: ALL`, `no-new-privileges`, never published.
+- **`init` helper:** the only container that starts as root. It has no network, a read-only root FS
+  and only `CHOWN`/`FOWNER`; it sets owner/mode on the volume roots (and on the archive folder only
+  if Docker created it as root), never on files inside, then exits.
+- **Build context:** `.dockerignore` excludes `data` folders, `.env`, `*.key`, SQLite side files and
+  recordings anywhere in the tree, and the build deletes `data/` and `recordings/` from the deployed
+  package, so a dev database or `auth.key` can never end up in the image.
+- **Backups** (`deploy/scripts/backup.sh`) hold the database and `auth.key` together and are written
+  with mode 600 in a mode-700 folder. They are still protected by the vault master password for
+  saved credentials, but treat them as secret.
