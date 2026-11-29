@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { POWERED_BY } from "@pitikaconsole/shared";
+import { DEFAULT_HOME_ICON, displayName, logoSrc, useBranding } from "../../lib/branding";
 import { apiClient, queryKeys } from "../../lib/api";
 import { useControlChannelStore } from "../../stores/controlChannel";
 
@@ -19,17 +21,29 @@ const PROTOCOLS = [
 ];
 
 export function WelcomePanel() {
+  const branding = useBranding();
+  const orgLogo = logoSrc(branding);
   return (
     <div className="h-full overflow-y-auto p-6 text-slate-700 dark:text-slate-300">
       <div className="flex items-center gap-3">
         <img
-          src="/brand/home-icon.png"
+          src={orgLogo ?? DEFAULT_HOME_ICON}
           alt=""
           width={56}
           height={56}
-          className="h-14 w-14 rounded-xl"
+          data-testid="welcome-logo"
+          className={
+            orgLogo === null ? "h-14 w-14 rounded-xl" : "h-14 w-auto max-w-[10rem] object-contain"
+          }
         />
-        <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">PitikaConsole</h1>
+        <div>
+          <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
+            {displayName(branding)}
+          </h1>
+          {branding.organizationName !== null ? (
+            <p className="text-xs text-slate-500">{POWERED_BY}</p>
+          ) : null}
+        </div>
       </div>
       <p className="mt-2 max-w-prose text-sm">
         One browser tab for every device you manage. Sessions open here as sub-tabs: drag a tab to

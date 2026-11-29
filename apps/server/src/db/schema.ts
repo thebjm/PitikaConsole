@@ -407,3 +407,22 @@ export const sessionRecordings = sqliteTable(
 );
 
 export type SessionRecordingRow = typeof sessionRecordings.$inferSelect;
+
+/**
+ * Organisation branding set by the superuser: one row (id "org") with the organisation name and
+ * logo. The logo is a validated PNG / JPEG / WebP of at most 1 MB; it is public (the sign-in screen
+ * shows it), so nothing secret belongs here.
+ */
+export const branding = sqliteTable("branding", {
+  id: text("id").primaryKey(),
+  organizationName: text("organization_name"),
+  logo: blob("logo", { mode: "buffer" }),
+  logoType: text("logo_type"),
+  logoSha256: text("logo_sha256"),
+  logoWidth: integer("logo_width"),
+  logoHeight: integer("logo_height"),
+  updatedAt: text("updated_at").notNull(),
+  updatedBy: text("updated_by"),
+});
+
+export type BrandingRow = typeof branding.$inferSelect;

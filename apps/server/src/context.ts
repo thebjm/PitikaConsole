@@ -30,6 +30,7 @@ import type { StorageDeps } from "./recordings/targets.js";
 import type { SettingsStore } from "./settings/store.js";
 import type { AccessService } from "./access/service.js";
 import type { MailService } from "./mail/service.js";
+import type { BrandingService } from "./branding/service.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -67,6 +68,8 @@ export interface AppContext {
   access: AccessService;
   /** Optional SMTP mail (authenticator reset links, test e-mails). */
   mail: MailService;
+  /** Organisation name + logo (superuser); the copyright notice itself is fixed in the code. */
+  branding: BrandingService;
   /** End open tunnels to devices their user may no longer access (after a grant is removed). */
   closeUnauthorizedSessions: () => void;
   cookieName: string;

@@ -14,7 +14,7 @@ import { SetupWizard } from "./SetupWizard";
 function Loading() {
   return (
     <div
-      className="flex min-h-dvh items-center justify-center text-sm text-slate-500"
+      className="flex min-h-full items-center justify-center text-sm text-slate-500"
       role="status"
     >
       Loading…

@@ -128,6 +128,13 @@ screen, newest first, up to 100,000 rows (XLSX: 50,000). The response headers
 | Syslog | `.log`    | RFC 5424 lines, facility authpriv, structured data `[pitika@32473 …]`         |
 | CEF    | `.cef`    | ArcSight Common Event Format, one event per line                              |
 
+## Organisation branding (superuser only)
+
+Organisation logo (PNG / JPEG / WebP, ≤ 1 MB, ≤ 4096 × 4096 px, no SVG) and name, shown in the
+header, on the sign-in screens, on the Welcome tab and as the browser tab icon; **Reset to
+default** goes back to PitikaConsole. Other admins see the section read-only. The copyright
+footer and Help → About are fixed. Details: [BRANDING.md](BRANDING.md).
+
 ## Superuser, password complexity, e-mail (SMTP), old shared master password
 
 These are described in [USERS_AND_ACCESS.md](USERS_AND_ACCESS.md):

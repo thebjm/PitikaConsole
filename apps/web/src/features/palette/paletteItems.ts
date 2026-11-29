@@ -18,6 +18,7 @@ export type PaletteAction =
   | { kind: "focus"; panelId: string }
   | { kind: "theme"; mode: ThemeMode }
   | { kind: "lock-vault" }
+  | { kind: "about" }
   | { kind: "sign-out" };
 
 export interface PaletteItem {
@@ -202,6 +203,13 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       action: { kind: "lock-vault" },
     });
   }
+  items.push({
+    id: "action:about",
+    group: "Actions",
+    label: "Help & About",
+    keywords: ["about", "version", "copyright", "licence", "license", "notices", "help"],
+    action: { kind: "about" },
+  });
   items.push({
     id: "action:sign-out",
     group: "Actions",

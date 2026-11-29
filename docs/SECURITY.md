@@ -329,3 +329,18 @@ Full description and upgrade steps: [USERS_AND_ACCESS.md](USERS_AND_ACCESS.md).
   nothing until an admin removes it.
 - **Never logged:** passwords, master passwords, temporary master passwords, recovery codes,
   reset tokens, SMTP password, data keys. Audit entries carry only ids and outcomes.
+
+## Organisation branding
+
+See [BRANDING.md](BRANDING.md).
+
+- `GET /branding` and `GET /branding/logo` are deliberately public (the sign-in screen and tab
+  icon need them); they expose only the organisation name, the logo and the server version.
+- Changes are superuser-only (`403 superuser_required`, audited `access.denied` for anyone else),
+  CSRF/Origin-checked like every write, and audited without the image bytes.
+- Logos are raster only (PNG / JPEG / WebP) checked by magic bytes against the declared type,
+  ≤ 1 MB, ≤ 4096 × 4096 px from the header. SVG is refused (scripts, external references). The
+  file is served with its checked type, `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox`, from the app's own origin, so the app's
+  `img-src 'self'` CSP is unchanged.
+- The copyright footer and About text are constants in the code; no setting changes them.

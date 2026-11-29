@@ -1,3 +1,4 @@
+import { useAboutStore } from "../../stores/about";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -112,6 +113,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         break;
       case "lock-vault":
         lock.mutate();
+        break;
+      case "about":
+        useAboutStore.getState().show();
         break;
       case "sign-out":
         logout.mutate();

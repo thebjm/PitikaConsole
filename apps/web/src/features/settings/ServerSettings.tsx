@@ -17,6 +17,7 @@ import {
   SharedMasterPasswordSection,
   SuperuserSection,
 } from "./AccountSettings";
+import { BrandingSection } from "./BrandingSection";
 
 const SECTION = "rounded-lg border border-slate-200 p-4 dark:border-slate-800";
 const HINT = "mt-1 text-xs text-slate-500 dark:text-slate-400";
@@ -804,6 +805,7 @@ export function ServerSettings() {
     <>
       <h2 className="pt-2 text-base font-semibold">Server (admins)</h2>
       <SuperuserSection />
+      <BrandingSection />
       <SharedMasterPasswordSection />
       <PasswordPolicySection />
       <VaultTimeoutSection />

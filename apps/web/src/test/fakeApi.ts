@@ -14,9 +14,23 @@ export const healthBody = {
   time: "2026-11-27T17:00:00.000Z",
 };
 
+export const brandingBody = {
+  organizationName: null,
+  logoUrl: null,
+  logoType: null,
+  logoWidth: null,
+  logoHeight: null,
+  updatedAt: null,
+  version: "0.1.0",
+};
+
 /** Replace fetch with a tiny router over JSON responses. Unknown routes answer 404. */
 export function mockApi(routes: Routes) {
-  const all: Routes = { "GET /api/v1/health": healthBody, ...routes };
+  const all: Routes = {
+    "GET /api/v1/health": healthBody,
+    "GET /api/v1/branding": brandingBody,
+    ...routes,
+  };
   const fetchMock = vi.fn<typeof fetch>().mockImplementation((input, init) => {
     const url = new URL(
       typeof input === "string" ? input : input instanceof URL ? input.href : input.url,

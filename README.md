@@ -10,6 +10,8 @@ PitikaConsole server to your devices.
 > **Only use PitikaConsole for devices you own or are authorized to manage.** See
 > [Authorized use](#authorized-use).
 
+© 2026 Bhaskar J Mudoi. All rights reserved.
+
 ## Status
 
 **Phase 1: auth, inventory and vault.** What works today:
@@ -237,6 +239,15 @@ PitikaConsole is a tool for administering **your own** infrastructure, or infras
 **explicit permission** to manage. Do not use it to access, scan or control systems without
 authorization. Discovery scans, remote sessions and service actions are logged to the audit log
 so you can review what was done and by whom.
+
+## Copyright and branding
+
+PitikaConsole © 2026 Bhaskar J Mudoi. All rights reserved.
+
+An organisation running PitikaConsole can show its own logo and name (Settings → Organisation
+branding, superuser only). The footer "Powered by PitikaConsole · © 2026 Bhaskar J Mudoi. All
+rights reserved." and Help → About stay on every screen and cannot be changed or hidden. See
+[docs/BRANDING.md](docs/BRANDING.md).
 
 ## Licence
 

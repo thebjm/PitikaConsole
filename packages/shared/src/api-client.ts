@@ -105,6 +105,8 @@ import type {
 } from "./ssh.js";
 import type { HealthResponse } from "./schemas.js";
 import { LdapSettingsResponseSchema, LdapTestResultSchema, TlsStatusSchema } from "./admin.js";
+import { BrandingSchema } from "./branding.js";
+import type { Branding, UpdateBrandingRequest } from "./branding.js";
 import type {
   AuditExportFormat,
   LdapSettingsResponse,
@@ -353,6 +355,15 @@ export interface ApiClient {
   useSelfSignedCertificate(): Promise<TlsStatus>;
   /** Public: the certificate (PEM) this server presents. */
   tlsCertificateDownloadUrl(): string;
+
+  /** Public: organisation name and logo URL (shown on the sign-in screen too). */
+  getBranding(signal?: AbortSignal): Promise<Branding>;
+  /** Superuser only: change the organisation name and/or logo. */
+  updateBranding(body: UpdateBrandingRequest): Promise<Branding>;
+  /** Superuser only: back to the default PitikaConsole logo and name. */
+  resetBranding(): Promise<Branding>;
+  /** Absolute URL for a same-origin path such as branding.logoUrl (native shells need it). */
+  resolveUrl(path: string): string;
 }
 
 export function normalizeBaseUrl(baseUrl: string): string {
@@ -719,6 +730,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     uploadCertificate: (body) => send("PUT", API_ROUTES.tlsCertificate, TlsStatusSchema, body),
     useSelfSignedCertificate: () => send("POST", API_ROUTES.tlsSelfSigned, TlsStatusSchema),
     tlsCertificateDownloadUrl: () => `${baseUrl}${API_ROUTES.tlsCertificateDownload}`,
+
+    getBranding: (signal) => get(API_ROUTES.branding, BrandingSchema, signal),
+    updateBranding: (body) => send("PUT", API_ROUTES.branding, BrandingSchema, body),
+    resetBranding: () => request("DELETE", API_ROUTES.branding, BrandingSchema),
+    resolveUrl: (path) => `${baseUrl}${path}`,
 
     trustRecordingStorageHostKey: async (connectionId, fingerprint) => {
       await send("POST", `${API_ROUTES.recordingStorage}/trust-host-key`, TrustOkSchema, {

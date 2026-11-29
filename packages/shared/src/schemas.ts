@@ -64,6 +64,10 @@ export const API_ROUTES = {
   userGroups: `${API_PREFIX}/user-groups`,
   accessGrants: `${API_PREFIX}/access-grants`,
   effectiveAccess: `${API_PREFIX}/access/users`,
+  /** Public: organisation name + logo URL (the sign-in screen needs them). Superuser: PUT/DELETE. */
+  branding: `${API_PREFIX}/branding`,
+  /** Public: the organisation logo file (add `?v=<hash>` from branding.logoUrl for caching). */
+  brandingLogo: `${API_PREFIX}/branding/logo`,
   /** Public: the certificate this server presents (to install it as trusted). */
   tlsCertificateDownload: `${API_PREFIX}/tls/certificate.pem`,
 } as const;
