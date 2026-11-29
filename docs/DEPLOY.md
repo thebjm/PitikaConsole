@@ -161,7 +161,7 @@ phone on your Wi-Fi cannot reach 192.168.77.129 directly. Pick one:
 ### Trust the certificate (once per device)
 
 PitikaConsole makes a self-signed certificate on first start (names: localhost, 127.0.0.1 and
-`PITIKA_TLS_SAN`). Get it from **Settings → HTTPS certificate → Download current certificate**
+`PITIKA_TLS_SAN`). Get it from **user menu → HTTPS certificate → Download current certificate**
 (after accepting the browser warning once), or from the host:
 
 ```bash
@@ -176,7 +176,7 @@ curl -k https://localhost:8443/api/v1/tls/certificate.pem -o pitikaconsole.crt
 - **Firefox** has its own store: Settings → Privacy & Security → Certificates → View Certificates →
   Authorities → Import.
 
-You can also upload a certificate from your own CA or a public one under Settings → HTTPS
+You can also upload a certificate from your own CA or a public one under user menu → HTTPS
 certificate (PEM or .pfx); it takes effect without a restart. Details: [SETTINGS.md](SETTINGS.md).
 
 Once the certificate is trusted, the app can be installed as a PWA (Chrome → Install).

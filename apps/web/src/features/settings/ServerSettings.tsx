@@ -183,7 +183,7 @@ function TestResult({ result }: { result: LdapTestResult | undefined }) {
   );
 }
 
-/** Settings → AD / LDAP sign-in (admins). The bind password is write-only. */
+/** User menu → Directory (AD / LDAP) (admins). The bind password is write-only. */
 export function LdapSection() {
   const query = useQuery({
     queryKey: ldapKey,
@@ -569,7 +569,7 @@ function readBase64(file: File): Promise<string> {
   });
 }
 
-/** Settings → HTTPS certificate (admins). Changes reach new connections without a restart. */
+/** User menu → HTTPS certificate (admins). Changes reach new connections without a restart. */
 export function CertificateSection() {
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -809,8 +809,6 @@ export function ServerSettings() {
       <SharedMasterPasswordSection />
       <PasswordPolicySection />
       <VaultTimeoutSection />
-      <LdapSection />
-      <CertificateSection />
       <MailSection />
     </>
   );

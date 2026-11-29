@@ -28,6 +28,8 @@ const PAGE_PANELS = new Set<string>([
   "security",
   "sessions",
   "settings",
+  "directory",
+  "certificate",
   "device",
   "discovery",
   "import",

@@ -20,6 +20,7 @@ import { RemotePanel } from "../remote/RemotePanel";
 import { ServicesPanel } from "../services/ServicesPanel";
 import { SessionsPanel } from "../ssh/SessionsPanel";
 import { SettingsPanel } from "../settings/SettingsPanel";
+import { CertificatePanel, DirectoryPanel } from "../settings/AdminPagePanels";
 import { SftpPanel } from "../ssh/SftpPanel";
 import { TerminalPanel } from "../ssh/TerminalPanel";
 import { WebPanel } from "../web/WebPanel";
@@ -50,6 +51,8 @@ const components: Record<
   sftp: SftpPanel,
   sessions: SessionsPanel,
   settings: SettingsPanel,
+  directory: DirectoryPanel,
+  certificate: CertificatePanel,
   services: ServicesPanel,
   discovery: DiscoveryPanel,
   import: ImportPanel,

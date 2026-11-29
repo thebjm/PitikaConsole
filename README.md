@@ -157,7 +157,7 @@ docker run -d --name pitikaconsole --restart unless-stopped \
 ```
 
 Open `https://<server-ip>:8443`, accept the self-signed certificate once, then trust it via
-Settings → HTTPS certificate → Download. Building, pushing to Docker Hub, multi-arch, upgrades and
+user menu → HTTPS certificate → Download. Building, pushing to Docker Hub, multi-arch, upgrades and
 backups: **[docs/DOCKER_IMAGE.md](docs/DOCKER_IMAGE.md)**.
 
 ## Quick start: Docker Compose
@@ -176,7 +176,7 @@ On Windows use Docker Desktop (WSL 2 backend) and the same commands in PowerShel
 <https://localhost:8443>. Stop with `docker compose -f deploy/docker-compose.yml down` (volumes are
 kept).
 
-Server settings for admins (vault auto-lock, AD/LDAP sign-in, HTTPS certificate) and the audit
+Server settings for admins (vault auto-lock, and the AD/LDAP sign-in and HTTPS certificate pages in the user menu) and the audit
 export formats are described in [docs/SETTINGS.md](docs/SETTINGS.md).
 
 ## Configuration

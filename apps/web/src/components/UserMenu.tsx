@@ -109,6 +109,20 @@ export function UserMenu() {
           {isAdmin
             ? item("Audit log", { id: "audit", component: "audit", title: "Audit log" })
             : null}
+          {isAdmin
+            ? item("Directory (AD / LDAP)", {
+                id: "directory",
+                component: "directory",
+                title: "Directory",
+              })
+            : null}
+          {isAdmin
+            ? item("HTTPS certificate", {
+                id: "certificate",
+                component: "certificate",
+                title: "HTTPS certificate",
+              })
+            : null}
           {item("Settings", { id: "settings", component: "settings", title: "Settings" })}
           {item("Account security", { id: "security", component: "security", title: "Security" })}
           {item("Server", { id: "server", component: "server", title: "Server" })}
