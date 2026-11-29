@@ -590,7 +590,7 @@ export function parsePuttyReg(file: ImportFile): ParseResult {
 
 // ───────────────────────────── Guacamole user-mapping.xml ─────────────────────────────
 
-const GUAC_PROTOCOLS = new Set(["rdp", "vnc", "ssh", "telnet"]);
+const MAPPING_PROTOCOLS = new Set(["rdp", "vnc", "ssh", "telnet"]);
 
 export function parseGuacamoleXml(file: ImportFile): ParseResult {
   const result = emptyResult();
@@ -622,7 +622,7 @@ export function parseGuacamoleXml(file: ImportFile): ParseResult {
     const errors: string[] = host === "" ? ["no hostname parameter"] : [];
     const warnings: string[] = [];
     const connections: ImportConnectionInput[] = [];
-    if (!GUAC_PROTOCOLS.has(protocol)) {
+    if (!MAPPING_PROTOCOLS.has(protocol)) {
       warnings.push(`protocol ${protocol || "?"} is not supported; the device has no connection`);
     } else {
       const options: Record<string, unknown> = {};

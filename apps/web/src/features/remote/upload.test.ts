@@ -1,9 +1,9 @@
-import Guacamole from "guacamole-common-js";
+import RemoteClient from "@pitikaconsole/remote-client";
 import { describe, expect, it, vi } from "vitest";
 import { sendFileOverStream } from "./upload";
 import type { UploadAckStatus, UploadWriter } from "./upload";
 
-/** guacd 1.6.0 rdp/upload.c answers: file → "OK (STREAM BEGIN)", blob → "OK (DATA RECEIVED)",
+/** engine 1.6.0 rdp/upload.c answers: file → "OK (STREAM BEGIN)", blob → "OK (DATA RECEIVED)",
  * end → "OK (STREAM END)", all with status 0. */
 const ok = (message: string): UploadAckStatus => ({ code: 0, message, isError: () => false });
 const fail = (code: number, message: string): UploadAckStatus => ({
@@ -29,8 +29,8 @@ class FakeWriter implements UploadWriter {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-describe("sendFileOverStream (guacd ack pattern)", () => {
-  it("waits for guacd to open the file, keeps one blob in flight and ends exactly once", async () => {
+describe("sendFileOverStream (engine ack pattern)", () => {
+  it("waits for engine to open the file, keeps one blob in flight and ends exactly once", async () => {
     const writer = new FakeWriter();
     const progress: number[] = [];
     const done = vi.fn();
@@ -59,7 +59,7 @@ describe("sendFileOverStream (guacd ack pattern)", () => {
     expect(writer.ends).toBe(1);
     expect(done).toHaveBeenCalledTimes(1);
     expect(progress.at(-1)).toBe(250);
-    // guacd's "STREAM END" ack (and anything later) is ignored.
+    // engine's "STREAM END" ack (and anything later) is ignored.
     writer.ack(ok("OK (STREAM END)"));
     writer.ack(ok("OK (DATA RECEIVED)"));
     await flush();
@@ -78,7 +78,7 @@ describe("sendFileOverStream (guacd ack pattern)", () => {
     expect(writer.blobs).toEqual([10]);
   });
 
-  it("stops on an error ack (server limit, drive off, guacd write failure) and closes the stream", async () => {
+  it("stops on an error ack (server limit, drive off, engine write failure) and closes the stream", async () => {
     const writer = new FakeWriter();
     const onError = vi.fn();
     sendFileOverStream(writer, new Blob([new Uint8Array(300)]), { onError }, { blobBytes: 100 });
@@ -96,7 +96,7 @@ describe("sendFileOverStream (guacd ack pattern)", () => {
     );
   });
 
-  it("sends an empty file as just an end, and gives up when guacd never answers", async () => {
+  it("sends an empty file as just an end, and gives up when engine never answers", async () => {
     const empty = new FakeWriter();
     const done = vi.fn();
     sendFileOverStream(empty, new Blob([]), { onDone: done });
@@ -125,8 +125,8 @@ describe("sendFileOverStream (guacd ack pattern)", () => {
   });
 });
 
-describe("why not Guacamole.BlobWriter", () => {
-  it("BlobWriter breaks on guacd's extra STREAM BEGIN ack: two reads on one FileReader", async () => {
+describe("why not RemoteClient.BlobWriter", () => {
+  it("BlobWriter breaks on engine's extra STREAM BEGIN ack: two reads on one FileReader", async () => {
     // A minimal output stream: BlobWriter → ArrayBufferWriter → stream.sendBlob/onack.
     const sent: string[] = [];
     const stream = {
@@ -136,12 +136,14 @@ describe("why not Guacamole.BlobWriter", () => {
       sendEnd: () => undefined,
     };
     // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- stub stream
-    const writer = new Guacamole.BlobWriter(stream);
+    const writer = new RemoteClient.BlobWriter(stream);
     writer.sendBlob(new Blob([new Uint8Array(3 * 6048)]));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(sent).toHaveLength(1);
-    const okStatus = new Guacamole.Status(0, "OK");
-    // guacd opened the file (STREAM BEGIN): BlobWriter takes it as "chunk 1 received" and
+    // The first chunk is read asynchronously; wait for it (generously, CI can be slow).
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(1);
+    }, 2000);
+    const okStatus = new RemoteClient.Status(0, "OK");
+    // engine opened the file (STREAM BEGIN): BlobWriter takes it as "chunk 1 received" and
     // starts reading chunk 2 ...
     stream.onack?.(okStatus);
     // ... then the real ack for chunk 1 arrives while that read is still running.

@@ -166,6 +166,9 @@ export function describeStorage(storage: RecordingStorage, connectionLabel?: str
   }
 }
 
+/** Longest selectable vault auto-lock timeout (7 days); "never" is 0. */
+export const VAULT_IDLE_MAX_MINUTES = 10_080;
+
 export const AppSettingsSchema = z.object({
   recordings: z.object({
     mode: RecordingModeSchema,
@@ -181,6 +184,13 @@ export const AppSettingsSchema = z.object({
     /** Allow scans of public (internet) IPv4 ranges. Off by default. */
     allowPublicRanges: z.boolean(),
   }),
+  security: z.object({
+    /**
+     * Vault auto-lock after this many idle minutes; 0 = never auto-lock; null = the server default
+     * (PITIKA_VAULT_IDLE_MINUTES).
+     */
+    vaultIdleMinutes: z.number().int().min(0).max(VAULT_IDLE_MAX_MINUTES).nullable(),
+  }),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 
@@ -193,16 +203,24 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     maxTotalMb: null,
   },
   discovery: { allowPublicRanges: false },
+  security: { vaultIdleMinutes: null },
 };
 
 export const UpdateAppSettingsRequestSchema = z
   .object({
     recordings: AppSettingsSchema.shape.recordings.partial().optional(),
     discovery: AppSettingsSchema.shape.discovery.partial().optional(),
+    security: AppSettingsSchema.shape.security.partial().optional(),
   })
-  .refine((value) => value.recordings !== undefined || value.discovery !== undefined, {
-    error: "Nothing to update",
-  });
+  .refine(
+    (value) =>
+      value.recordings !== undefined ||
+      value.discovery !== undefined ||
+      value.security !== undefined,
+    {
+      error: "Nothing to update",
+    },
+  );
 export type UpdateAppSettingsRequest = z.input<typeof UpdateAppSettingsRequestSchema>;
 
 /** Merge stored (possibly partial or outdated) settings over the defaults, field by field. */
@@ -212,6 +230,10 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
   const value = record(raw);
   const recordings = record(value.recordings);
   const discovery = record(value.discovery);
+  const security = record(value.security);
+  const vaultIdle = AppSettingsSchema.shape.security.shape.vaultIdleMinutes.safeParse(
+    security.vaultIdleMinutes,
+  );
   const shape = AppSettingsSchema.shape.recordings.shape;
   const mode = RecordingModeSchema.safeParse(recordings.mode);
   const days = shape.retentionDays.safeParse(recordings.retentionDays);
@@ -233,6 +255,7 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
           ? discovery.allowPublicRanges
           : DEFAULT_APP_SETTINGS.discovery.allowPublicRanges,
     },
+    security: { vaultIdleMinutes: vaultIdle.success ? vaultIdle.data : null },
   };
 }
 
@@ -241,8 +264,8 @@ export const AppSettingsResponseSchema = z.object({
   recording: z.object({
     /** A recordings folder is configured on the server (SSH recording works). */
     sshAvailable: z.boolean(),
-    /** guacd and the server share a recordings folder (RDP/VNC/Telnet recording works). */
-    guacAvailable: z.boolean(),
+    /** engine and the server share a recordings folder (RDP/VNC/Telnet recording works). */
+    remoteAvailable: z.boolean(),
     /** Why something is unavailable, for the UI. */
     hint: z.string().nullable(),
     /** Effective caps (panel value, else the server default). */
@@ -253,8 +276,8 @@ export const AppSettingsResponseSchema = z.object({
     defaultMaxTotalMb: z.number(),
     /** Where sessions are written first (SSH), as this server sees it. */
     stagingDir: z.string().nullable(),
-    /** Where guacd's recordings land on this server (RDP/VNC/Telnet), if configured. */
-    guacStagingDir: z.string().nullable(),
+    /** Where engine's recordings land on this server (RDP/VNC/Telnet), if configured. */
+    remoteStagingDir: z.string().nullable(),
     /** Whether Samba's smbclient is installed (needed for SMB storage). */
     smbAvailable: z.boolean(),
     smbHint: z.string().nullable(),
@@ -266,10 +289,16 @@ export const AppSettingsResponseSchema = z.object({
     maxHosts: z.number().int(),
     defaultPorts: z.array(z.number().int()),
   }),
+  security: z.object({
+    /** Auto-lock timeout in force now (minutes; 0 = never). */
+    vaultIdleMinutes: z.number().int().min(0),
+    /** Server default from PITIKA_VAULT_IDLE_MINUTES (used while the setting is null). */
+    defaultVaultIdleMinutes: z.number().int().min(0),
+  }),
 });
 export type AppSettingsResponse = z.infer<typeof AppSettingsResponseSchema>;
 
-export const RecordingFormatSchema = z.enum(["asciicast", "guac"]);
+export const RecordingFormatSchema = z.enum(["asciicast", "remote"]);
 export type RecordingFormat = z.infer<typeof RecordingFormatSchema>;
 
 export const RecordingStatusSchema = z.enum([

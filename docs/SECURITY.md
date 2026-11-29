@@ -10,9 +10,9 @@ server like a bastion host.
 | Rule                                                                                     | Status                                                                                                                                                                                                                                                                                                                                        |
 | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Default bind `127.0.0.1`; other addresses need an explicit opt-in                        | **Done (Phase 0)**: the server refuses to start on a non-loopback address unless `PITIKA_ALLOW_NON_LOOPBACK=true`                                                                                                                                                                                                                             |
-| Only Caddy is published, on `127.0.0.1` by default                                       | **Done (Phase 0)**: `deploy/docker-compose.yml`; enforced by `tests/deploy/deploy.test.ts`                                                                                                                                                                                                                                                    |
-| guacd reachable only on the internal Docker network                                      | **Done (Phase 0)**: guacd has no `ports:` and sits only on the `backend` network                                                                                                                                                                                                                                                              |
-| HTTPS everywhere                                                                         | **Done (Phase 0)**: Caddy `tls internal`; HSTS from Caddy and from the server in production                                                                                                                                                                                                                                                   |
+| Only the HTTPS port is published, on `127.0.0.1` by default                              | **Done**: `deploy/docker-compose.yml` publishes only 8443 (single image); enforced by `tests/deploy/deploy.test.ts`                                                                                                                                                                                                                           |
+| Remote engine reachable only from the server                                             | **Done**: the engine listens on `127.0.0.1:4822` inside the container (supervisor `-b 127.0.0.1`), no published port; tested in `tests/deploy`                                                                                                                                                                                                |
+| HTTPS everywhere                                                                         | **Done**: built-in HTTPS (`PITIKA_TLS=on` in the image; TLS 1.2+); self-signed or uploaded certificate; HSTS from the server in production. Dev mode is plain HTTP on 127.0.0.1 only                                                                                                                                                          |
 | Strict CSP for the app, security headers                                                 | **Done (Phase 0)**: helmet; `default-src 'self'`, no `unsafe-inline`, `frame-ancestors 'none'`; tested                                                                                                                                                                                                                                        |
 | WebSocket handshakes checked                                                             | **Done (Phase 0)**: Origin must match the host or `PITIKA_ALLOWED_ORIGINS`; 4 KiB frame cap                                                                                                                                                                                                                                                   |
 | Secrets never written to logs                                                            | **Done (Phase 0)**: pino redaction of auth/cookie headers and secret-named fields; query strings stripped from request logs; tested                                                                                                                                                                                                           |
@@ -23,8 +23,8 @@ server like a bastion host.
 | Credential secrets are write-only through the API                                        | **Done (Phase 1)**: `GET /credentials` returns metadata + `hasPassphrase` only; export and audit never contain secrets; tested                                                                                                                                                                                                                |
 | Control WebSocket needs a signed-in session                                              | **Done (Phase 1)**: single-use 30 s ticket from `POST /ws/ticket`; sockets closed (4401) on logout/disable/role change; tested                                                                                                                                                                                                                |
 | Append-only audit log                                                                    | **Done (Phase 1)**: no update/delete routes; SQLite triggers reject `UPDATE`/`DELETE` on `audit_log`; tested                                                                                                                                                                                                                                  |
-| Raw credentials never reach the frontend; protocol parameters built server-side          | **Done for SSH (Phase 2)**: secrets decrypted only at tunnel attach, never in responses/WS/logs/audit; tested. guacd (Phase 3) too                                                                                                                                                                                                            |
-| WebSocket tunnels need an authenticated, short-lived, single-use token                   | **Done for SSH (Phase 2)**: 30 s single-use token (hash stored), Origin check, closed (4401) on sign-out; tested. guacd (Phase 3) too                                                                                                                                                                                                         |
+| Raw credentials never reach the frontend; protocol parameters built server-side          | **Done for SSH (Phase 2)**: secrets decrypted only at tunnel attach, never in responses/WS/logs/audit; tested. remote engine (Phase 3) too                                                                                                                                                                                                    |
+| WebSocket tunnels need an authenticated, short-lived, single-use token                   | **Done for SSH (Phase 2)**: 30 s single-use token (hash stored), Origin check, closed (4401) on sign-out; tested. remote engine (Phase 3) too                                                                                                                                                                                                 |
 | SSH host keys verified                                                                   | **Done (Phase 2)**: trust on first use with a browser prompt, stored per `host:port`, mismatch refused before auth; tested                                                                                                                                                                                                                    |
 | Viewers cannot open sessions; SFTP writes and sessions audited                           | **Done (Phase 2)**: operator+ for sessions/SFTP, owner-only SFTP; `session.*`, `hostkey.*`, `sftp.*` audit entries; tested                                                                                                                                                                                                                    |
 | Reverse proxy serves only URLs saved in the inventory (no open proxy / SSRF)             | **Done (Phase 4)**: origin fixed to the saved URL, path tricks rejected, cross-origin redirects not followed; opaque-origin sandbox; tested                                                                                                                                                                                                   |
@@ -85,8 +85,9 @@ server like a bastion host.
 **Exposure**
 
 - Keep the default loopback binding. If you bind to a LAN address
-  (`PITIKA_ALLOW_NON_LOOPBACK=true`), MFA becomes mandatory for every user automatically; put
-  Caddy (HTTPS) in front so cookies are `Secure`.
+  (`PITIKA_ALLOW_NON_LOOPBACK=true`), MFA becomes mandatory for every user automatically; turn on
+  the built-in HTTPS (`PITIKA_TLS=on`, the image default) or put a TLS proxy in front so cookies
+  are `Secure`.
 
 ## Phase 2 SSH and SFTP
 
@@ -114,25 +115,25 @@ server like a bastion host.
 
 Open a private security advisory on the GitHub repository rather than a public issue.
 
-## Phase 3 guacd tunnel
+## Phase 3 remote engine tunnel
 
-- guacd parameters are built only by the server from an allowlist per protocol
-  (`apps/server/src/guac/params.ts`); every other guacd argument is sent empty. Recording,
+- remote engine parameters are built only by the server from an allowlist per protocol
+  (`apps/server/src/remote/params.ts`); every other remote engine argument is sent empty. Recording,
   typescript, SFTP, gateway, Wake-on-LAN, printing and `initial-program` are never set. The RDP
-  drive path is always `<PITIKA_GUACD_DRIVE_ROOT>/pitika-<session id>`; the root is validated
+  drive path is always `<PITIKA_ENGINE_DRIVE_ROOT>/pitika-<session id>`; the root is validated
   at start-up (absolute, no `..`, no control characters).
-- The saved password only appears in the `connect` instruction to guacd; it is never sent to
+- The saved password only appears in the `connect` instruction to remote engine; it is never sent to
   the browser, logged or audited. Login prompts answered in the tab (`argv`) are forwarded and
   not stored.
-- The browser cannot drive guacd directly: after the handshake only input, size, clipboard (if
+- The browser cannot drive remote engine directly: after the handshake only input, size, clipboard (if
   enabled), file streams into the session drive (with a size limit, if enabled) and `argv` for
   username/password/domain are forwarded. Another `select`/`connect`, `put` or `get` is dropped.
 - "Ignore the server certificate" is a per-connection opt-in with a warning in the form; the
   default verifies the certificate.
 - Same token, Origin, role, vault and limit rules as SSH; sign-out, user disable, role change and
-  admin end close the guacd connection. Audit records open/close/terminate and file transfers,
+  admin end close the remote engine connection. Audit records open/close/terminate and file transfers,
   never keystrokes or clipboard contents.
-- CSP: `img-src` allows `blob:` for guacamole-common-js image decoding; scripts stay `'self'`.
+- CSP: `img-src` allows `blob:` for the browser remote client image decoding; scripts stay `'self'`.
 
 ## Phase 6 UI polish (part A)
 
@@ -156,7 +157,7 @@ Open a private security advisory on the GitHub repository rather than a public i
   assets are `immutable`.
 - **CSP unchanged**: `worker-src 'self'` and `manifest-src 'self'` were already set; accent
   presets are plain CSS (no inline styles), swatches and the terminal preview are inline SVG.
-- **Installing needs a secure context**: HTTPS (Caddy) or `http://localhost`. A LAN IP over plain
+- **Installing needs a secure context**: HTTPS (built-in) or `http://localhost`. A LAN IP over plain
   HTTP can use the app but can't install it or register the worker — keep it that way rather
   than weakening TLS.
 
@@ -181,14 +182,14 @@ Open a private security advisory on the GitHub repository rather than a public i
   only admins may set; others get 403 and an `access.denied` audit). Users see a REC badge while
   recording.
   - SSH recordings hold terminal output only. **Keystrokes are never written**, because they
-    include passwords typed at prompts. guacd is never sent `recording-include-keys`.
-  - Files are named `<uuid>.cast` or `<uuid>.guac` by the server; no path comes from a request.
+    include passwords typed at prompts. remote engine is never sent `recording-include-keys`.
+  - Files are named `<uuid>.cast` or `<uuid>.remote` by the server; no path comes from a request.
     SSH files are written 0600.
   - Listing and playback: admins see everything, operators their own, viewers nothing. Another
     user's recording answers 404 to operators. Each file download is audited (`recording.view`).
     Delete is admin-only and audited.
   - Retention (default 30 days) and per-file and total size caps limit what is kept.
-  - Recordings are not encrypted at rest. Protect `PITIKA_RECORDING_DIR` and the guacd shared
+  - Recordings are not encrypted at rest. Protect `PITIKA_RECORDING_DIR` and the remote engine shared
     folder like the database.
 - **Recording storage** (admins only; every route below answers 403 to operators and viewers):
   - Settings → `recordings.storage` holds only the location: a folder path, an inventory SSH
@@ -197,7 +198,7 @@ Open a private security advisory on the GitHub repository rather than a public i
     a file is moved, so moves wait (without using up retries) while the vault is locked.
   - Paths are validated on both sides: local folders must be absolute with no `.`/`..`,
     control characters, quotes or `;`. SMB host, share and folder use strict character sets.
-    File names are always the server's `<uuid>.cast|.guac`.
+    File names are always the server's `<uuid>.cast|.remote`.
   - **Folder browser** (`POST /recording-storage/browse`) lists folder names only (no files, no
     dotfiles, at most 500) and is admin-only and read-only. **Create folder** is `mkdir -p` with
     mode 0700, audited `recording.storage.mkdir`. PitikaConsole never uses sudo; a permission
@@ -220,19 +221,24 @@ Open a private security advisory on the GitHub repository rather than a public i
   - Deleting a recording (by hand or by retention) also deletes it at the target. If the remote
     delete fails, the row is kept so nothing is orphaned silently.
 
-## Docker Compose deployment
+## Docker image and Compose deployment
 
-See [DEPLOY.md](DEPLOY.md) for the steps. Security-relevant choices:
+See [DOCKER_IMAGE.md](DOCKER_IMAGE.md) and [DEPLOY.md](DEPLOY.md) for the steps. Security-relevant
+choices:
 
-- **Only Caddy publishes a port**, bound to `127.0.0.1` unless `PITIKA_BIND_ADDRESS` is changed in
-  `deploy/.env`. guacd and the server stay on private Docker networks.
-- **2FA for every account.** The server listens on the container network (`0.0.0.0` inside the
-  container), so the existing rule "non-loopback bind ⇒ MFA for all" applies in both the
-  localhost-only and the LAN mode.
-- **Server container:** runs as uid 1000, read-only root FS, `cap_drop: ALL`, `no-new-privileges`.
-  Writable places are the data volume, the shared recordings volume, the optional `/archive` bind
-  mount and tmpfs mounts (`/tmp` and Samba's lock/cache/state folders for `smbclient`).
-- **guacd:** uid 1000, `cap_drop: ALL`, `no-new-privileges`, never published.
+- **Only the HTTPS port is published**, bound to `127.0.0.1` in Compose unless
+  `PITIKA_BIND_ADDRESS` is changed in `deploy/.env`. With plain `docker run -p 8443:8443` it is
+  reachable from the LAN: that is the point, and 2FA is then required for everyone.
+- **2FA for every account.** The server listens on `0.0.0.0` inside the container, so the existing
+  rule "non-loopback bind ⇒ MFA for all" applies in every mode.
+- **One container, two processes.** tini is PID 1; a small Node supervisor starts the remote engine
+  (bound to `127.0.0.1` only, with a minimal environment that carries none of the server's settings)
+  and the server, and restarts either on a crash with backoff. Both run as uid 1000 (`node`), never
+  root. The engine runs with its own copy of the exact libraries from the official upstream image
+  (see the Dockerfile header), so a library mismatch fails the build rather than the session.
+- **Compose hardening:** read-only root FS, `cap_drop: ALL`, `no-new-privileges`. Writable places
+  are `/data`, the recordings volume, the optional `/archive` bind mount and tmpfs mounts (`/tmp`
+  for RDP drives and the font cache, Samba's lock/cache/state folders for `smbclient`).
 - **`init` helper:** the only container that starts as root. It has no network, a read-only root FS
   and only `CHOWN`/`FOWNER`; it sets owner/mode on the volume roots (and on the archive folder only
   if Docker created it as root), never on files inside, then exits.
@@ -242,3 +248,36 @@ See [DEPLOY.md](DEPLOY.md) for the steps. Security-relevant choices:
 - **Backups** (`deploy/scripts/backup.sh`) hold the database and `auth.key` together and are written
   with mode 600 in a mode-700 folder. They are still protected by the vault master password for
   saved credentials, but treat them as secret.
+
+## Settings: vault auto-lock, AD/LDAP, HTTPS certificate, audit export
+
+Details and admin steps: [SETTINGS.md](SETTINGS.md).
+
+- **What `auth.key` protects now.** `auth.key` (32 random bytes in `PITIKA_DATA_DIR`, mode 600)
+  already sealed TOTP secrets. It now also seals the **LDAP bind password**
+  (context `ldap:bind-password`) and the **HTTPS private key** (context `tls:certificate`), with
+  XChaCha20-Poly1305 and a per-purpose context so one sealed value can't be swapped for another.
+  These are not in the vault on purpose: the vault is locked after every restart and after the
+  idle timeout, and sign-in and HTTPS must work while it is locked. The vault master password still
+  protects every device credential. Back up `pitikaconsole.db` and `auth.key` together and keep
+  both private: whoever has both can read the bind password and the certificate key.
+- **Write-only secrets.** The bind password, private keys and `.pfx` passwords are never returned
+  by the API or written to logs or the audit log (only "changed" is recorded).
+- **Vault auto-lock** (Settings, admins): 1 minute … 7 days, or never; applies at once; every change
+  is audited (`settings.update`). "Never" keeps the vault key in memory until someone locks it or
+  the server stops; pick it only on a host you trust.
+- **AD / LDAP**: passwords go only over LDAPS or StartTLS; plain `ldap://` is allowed for labs but
+  the Settings page warns. The server certificate is verified unless an admin turns that off (an
+  extra CA can be pasted). Typed usernames are escaped per RFC 4515 before going into the filter.
+  Directory users are refused if disabled in AD (`userAccountControl` bit 2, or bind errors 533 /
+  775). A directory entry can never take over an existing local username; local accounts never
+  ask the directory. The role is re-read at every sign-in; a changed role revokes the user's other
+  sessions. Login rate limits, lockout and 2FA rules are the same as for local accounts. The
+  "last local admin" can't be demoted or disabled, so a broken directory can't lock everyone out.
+- **HTTPS certificate**: uploads must contain a private key that matches the certificate
+  (checked before anything is saved); the self-signed certificate is EC P-256, 825 days, and is
+  renewed automatically 30 days before expiry or when `PITIKA_TLS_SAN` changes. The download
+  button only ever serves the public certificate.
+- **Audit export** (admins): all rows that match the filters, streamed (capped at 100,000;
+  XLSX 50,000). CSV and XLSX cells starting with `= + - @`, tab or CR get a leading `'` so a
+  spreadsheet never runs them as formulas. Each export is itself audited (`audit.export`).

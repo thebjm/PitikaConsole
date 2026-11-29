@@ -1,12 +1,17 @@
 import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import type { AuditResult } from "@pitikaconsole/shared";
+import {
+  AUDIT_EXPORT_FORMATS,
+  AUDIT_EXPORT_LABELS,
+  AUDIT_EXPORT_MAX_ROWS,
+} from "@pitikaconsole/shared";
+import type { AuditExportFormat, AuditResult } from "@pitikaconsole/shared";
 import { Button, ErrorText, SelectField, TextField } from "../../components/ui";
 import type { Recording } from "@pitikaconsole/shared";
 import { apiClient, queryKeys } from "../../lib/api";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { recordingIdOf, recordingPanelRequest } from "../recordings/links";
-import { auditToCsv, localToIso } from "./auditCsv";
+import { localToIso } from "./auditCsv";
 
 const PAGE_SIZE = 50;
 
@@ -27,20 +32,9 @@ const ACTION_PRESETS = [
   ["discovery.*", "Discovery scans"],
   ["inventory.import", "Imports"],
   ["recording.*", "Recordings (views, deletes, cleanup)"],
+  ["settings.*", "Server settings (vault lock, AD/LDAP, HTTPS)"],
+  ["audit.export", "Audit exports"],
 ] as const;
-
-function download(name: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1000);
-}
 
 /** Read-only, newest-first view of the append-only audit log (admins). */
 export function AuditPanel() {
@@ -51,6 +45,7 @@ export function AuditPanel() {
   const [result, setResult] = useState<AuditResult | "">("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [exportFormat, setExportFormat] = useState<AuditExportFormat>("csv");
 
   const users = useQuery({
     queryKey: queryKeys.users,
@@ -107,18 +102,28 @@ export function AuditPanel() {
           >
             Refresh
           </Button>
-          <Button
-            disabled={entries.length === 0}
-            title="Exports the entries loaded below (use Load older entries for more)"
-            onClick={() => {
-              download(
-                `pitikaconsole-audit-${new Date().toISOString().slice(0, 19).replace(/:/g, "")}.csv`,
-                auditToCsv(entries, deviceName),
-              );
+          <select
+            aria-label="Export format"
+            className="rounded-md border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-700"
+            value={exportFormat}
+            onChange={(event) => {
+              setExportFormat(event.target.value as AuditExportFormat);
             }}
           >
-            Export CSV
-          </Button>
+            {AUDIT_EXPORT_FORMATS.map((format) => (
+              <option key={format} value={format}>
+                {AUDIT_EXPORT_LABELS[format]}
+              </option>
+            ))}
+          </select>
+          <a
+            className="inline-flex items-center rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            href={apiClient.auditExportUrl(exportFormat, filter)}
+            download
+            title={`Exports every entry matching the filters (up to ${AUDIT_EXPORT_MAX_ROWS.toLocaleString()}), not just the loaded ones`}
+          >
+            Export
+          </a>
         </div>
       </div>
       <fieldset

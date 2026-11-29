@@ -33,7 +33,7 @@ describe("service names", () => {
     expect(isValidServiceName("windows", "MSSQL$SQLEXPRESS")).toBe(true);
     expect(isValidServiceName("windows", "Some Service")).toBe(true);
     expect(isValidServiceName("windows", "x'y")).toBe(false);
-    expect(isValidServiceName("docker", "pitika-guacd")).toBe(true);
+    expect(isValidServiceName("docker", "pitika-engine")).toBe(true);
     expect(isValidServiceName("docker", "a".repeat(64))).toBe(true);
     expect(isValidServiceName("docker", "../x")).toBe(false);
   });

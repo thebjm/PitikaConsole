@@ -18,7 +18,7 @@ import {
   tunnelData,
 } from "./remote";
 
-// --- A small stand-in for guacamole-common-js (jsdom has no canvas). ---------------------------
+// --- A small stand-in for @pitikaconsole/remote-client (jsdom has no canvas). ---------------------------
 
 interface FakeStatus {
   code: number;
@@ -155,7 +155,7 @@ const fake = vi.hoisted(() => {
     keyboards: [] as FakeKeyboard[],
     stringWriters: [] as FakeStringWriter[],
     bufferWriters: [] as FakeArrayBufferWriter[],
-    Guacamole: {
+    RemoteClient: {
       WebSocketTunnel: FakeTunnel,
       Client: FakeClient,
       Mouse,
@@ -166,8 +166,8 @@ const fake = vi.hoisted(() => {
   };
 });
 
-vi.mock("./loadGuacamole", () => ({
-  loadGuacamole: () => Promise.resolve(fake.Guacamole),
+vi.mock("./loadRemoteClient", () => ({
+  loadRemoteClient: () => Promise.resolve(fake.RemoteClient),
 }));
 
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";
@@ -238,8 +238,8 @@ describe("RemotePanel", () => {
     mockApi({
       "POST /api/v1/sessions": () => ({ status: 201, body: createdSession }),
       [`DELETE /api/v1/sessions/${SESSION_ID}`]: closeSpy,
-      "GET /api/v1/guac/info": {
-        guacd: "127.0.0.1:4822",
+      "GET /api/v1/remote/info": {
+        engine: "127.0.0.1:4822",
         maxUploadBytes: 1024,
         maxDownloadBytes: 2048,
         driveAvailable: true,
@@ -255,7 +255,7 @@ describe("RemotePanel", () => {
     });
     const posts = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
     expect(posts).toHaveLength(1);
-    expect(fake.tunnels[0]?.url).toMatch(/^ws:\/\/[^/]+\/api\/v1\/tunnels\/guac$/);
+    expect(fake.tunnels[0]?.url).toMatch(/^ws:\/\/[^/]+\/api\/v1\/tunnels\/remote$/);
     const client = fake.clients[0];
     if (!client) throw new Error("no client");
     const data = new URLSearchParams(client.connectedWith ?? "");
@@ -293,7 +293,7 @@ describe("RemotePanel", () => {
     expect(useTerminalsStore.getState().byPanel).toEqual({});
   });
 
-  it("shows a readable error and offers Reconnect when guacd refuses", async () => {
+  it("shows a readable error and offers Reconnect when engine refuses", async () => {
     mockApi({ "POST /api/v1/sessions": () => ({ status: 201, body: createdSession }) });
     renderWorkspace();
     await waitFor(() => {
@@ -306,7 +306,7 @@ describe("RemotePanel", () => {
     act(() => {
       fake.clients[0]?.onerror?.({ code: 0x0208, message: "520" });
     });
-    expect(await screen.findByText(/is guacd running/)).toHaveAttribute("role", "alert");
+    expect(await screen.findByText(/is engine running/)).toHaveAttribute("role", "alert");
     await userEvent.click(screen.getByRole("button", { name: "Reconnect" }));
     await waitFor(() => {
       expect(fake.clients).toHaveLength(2);
@@ -331,8 +331,8 @@ describe("RemotePanel", () => {
   });
 });
 
-const guacInfo = {
-  guacd: "127.0.0.1:4822",
+const remoteInfo = {
+  engine: "127.0.0.1:4822",
   maxUploadBytes: 10_000_000,
   maxDownloadBytes: 10_000_000,
   driveAvailable: true,
@@ -343,7 +343,7 @@ async function connected() {
   mockApi({
     "POST /api/v1/sessions": () => ({ status: 201, body: createdSession }),
     [`DELETE /api/v1/sessions/${SESSION_ID}`]: () => ({ status: 204 }),
-    "GET /api/v1/guac/info": guacInfo,
+    "GET /api/v1/remote/info": remoteInfo,
   });
   renderWorkspace();
   await waitFor(() => {
@@ -369,8 +369,8 @@ async function connected() {
 describe("RemotePanel: freezes after clipboard / upload (Phase 3 follow-up)", () => {
   it("notices a dead tunnel instead of showing Connected over a frozen picture", async () => {
     const { tunnel } = await connected();
-    // guacamole-common-js closes the tunnel itself when a handler throws (the BlobWriter bug),
-    // and Guacamole.Client never reports it: the panel has to watch the tunnel.
+    // @pitikaconsole/remote-client closes the tunnel itself when a handler throws (the BlobWriter bug),
+    // and RemoteClient.Client never reports it: the panel has to watch the tunnel.
     expect(tunnel.onerror).toBeTypeOf("function");
     act(() => {
       tunnel.onstatechange?.(3);
@@ -413,7 +413,7 @@ describe("RemotePanel: freezes after clipboard / upload (Phase 3 follow-up)", ()
     });
   });
 
-  it("uploads one blob per guacd ack, starting after guacd opened the file", async () => {
+  it("uploads one blob per engine ack, starting after engine opened the file", async () => {
     const { client } = await connected();
     const file = new File([new Uint8Array(7000)], "notes.bin");
     await userEvent.upload(screen.getByTestId("remote-upload"), file);

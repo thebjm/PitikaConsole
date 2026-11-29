@@ -402,7 +402,7 @@ export function ProtocolOptionsFields({
       <TextField
         label="Username prompt regex"
         value={str("usernameRegex")}
-        placeholder="guacd default"
+        placeholder="Remote engine default"
         onChange={(e) => {
           set("usernameRegex", e.target.value === "" ? undefined : e.target.value);
         }}
@@ -410,7 +410,7 @@ export function ProtocolOptionsFields({
       <TextField
         label="Password prompt regex"
         value={str("passwordRegex")}
-        placeholder="guacd default"
+        placeholder="Remote engine default"
         onChange={(e) => {
           set("passwordRegex", e.target.value === "" ? undefined : e.target.value);
         }}

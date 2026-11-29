@@ -76,8 +76,7 @@ export class AuditLog {
       .run();
   }
 
-  /** Newest first. IDs are UUID v7, so ordering by id is ordering by time. */
-  list(filter: AuditFilter): AuditPage {
+  private conditions(filter: Omit<AuditFilter, "limit">): SQL[] {
     const conditions: SQL[] = [];
     if (filter.cursor !== undefined) conditions.push(lt(auditLog.id, filter.cursor));
     if (filter.user !== undefined) conditions.push(eq(auditLog.userId, filter.user));
@@ -100,6 +99,44 @@ export class AuditLog {
     if (filter.to !== undefined) {
       conditions.push(lt(auditLog.ts, new Date(filter.to).toISOString()));
     }
+    return conditions;
+  }
+
+  /** How many entries match (for export headers and the "capped" notice). */
+  count(filter: Omit<AuditFilter, "limit" | "cursor">): number {
+    const conditions = this.conditions(filter);
+    return (
+      this.db
+        .select({ count: sql<number>`count(*)` })
+        .from(auditLog)
+        .where(conditions.length > 0 ? and(...conditions) : undefined)
+        .get()?.count ?? 0
+    );
+  }
+
+  /**
+   * Every matching entry, newest first, read in pages so an export never loads the whole log at
+   * once. Stops after `max` entries.
+   */
+  *iterate(
+    filter: Omit<AuditFilter, "limit" | "cursor">,
+    max: number,
+    pageSize = 1000,
+  ): Generator<AuditEntry> {
+    let cursor: string | undefined;
+    let sent = 0;
+    while (sent < max) {
+      const page = this.list({ ...filter, cursor, limit: Math.min(pageSize, max - sent) });
+      for (const entry of page.items) yield entry;
+      sent += page.items.length;
+      if (page.nextCursor === null) return;
+      cursor = page.nextCursor;
+    }
+  }
+
+  /** Newest first. IDs are UUID v7, so ordering by id is ordering by time. */
+  list(filter: AuditFilter): AuditPage {
+    const conditions = this.conditions(filter);
     const rows = this.db
       .select()
       .from(auditLog)

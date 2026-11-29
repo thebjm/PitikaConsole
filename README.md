@@ -34,8 +34,8 @@ with a clear mismatch error; jump host (ProxyJump); SFTP browser (upload, downlo
 rename, delete) with size limits; sessions and host keys page; everything audited. Details:
 [docs/PHASE_2.md](docs/PHASE_2.md).
 
-**Phase 3: RDP, VNC and Telnet.** Remote desktop and Telnet sub-tabs through guacd
-(guacamole-common-js in the browser, the server does the guacd handshake with vault
+**Phase 3: RDP, VNC and Telnet.** Remote desktop and Telnet sub-tabs through remote engine
+(the browser remote client in the browser, the server does the remote engine handshake with vault
 credentials): scaling and RDP auto-resize, special keys bar and touch keyboard, text clipboard
 both ways, RDP drive file transfer with limits, reconnect, per-protocol options in the device
 form. Details: [docs/PHASE_3.md](docs/PHASE_3.md).
@@ -74,24 +74,25 @@ CSV, OpenSSH config, mRemoteNG, Remmina, PuTTY (.reg export) and Guacamole user-
 with a preview, dedupe and dry run; passwords are never imported. CSV export of the inventory.
 Session recording, off unless an admin turns it on (globally or per connection), with a REC
 badge in the tab. SSH sessions are recorded as asciicast (output only, never keystrokes) and
-RDP/VNC/Telnet by guacd into a shared folder. In-app playback, role-checked and audited, with
+RDP/VNC/Telnet by remote engine into a shared folder. In-app playback, role-checked and audited, with
 retention and size caps. Details: [docs/PHASE_6.md](docs/PHASE_6.md#phase-6-part-b-discovery-importers-session-recording).
 
 Phase 0 still applies:
 single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 [docs/PHASE_1.md](docs/PHASE_1.md).
 
-| Phase | Scope                                                             | State       |
-| ----- | ----------------------------------------------------------------- | ----------- |
-| 0     | Scaffold, shell, Compose, CI                                      | done        |
-| 1     | Auth (Argon2id, TOTP, roles), inventory (SQLite/Drizzle), vault   | done        |
-| 2     | SSH tabs (xterm.js ↔ ssh2), key auth, jump host, SFTP             | done        |
-| 3     | guacd: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | done        |
-| 4     | Web tabs through the built-in reverse proxy                       | done        |
-| 5     | Services: systemd, Windows services, Docker, audit log viewer     | done        |
-| 6A    | Command palette, tab restore, themes, mobile layout, PWA          | done        |
-| 6B    | Discovery scan, importers, session recording playback             | done (PR)   |
-| 7     | Native apps (Tauri v2): only when explicitly requested            | not started |
+| Phase | Scope                                                                     | State       |
+| ----- | ------------------------------------------------------------------------- | ----------- |
+| 0     | Scaffold, shell, Compose, CI                                              | done        |
+| 1     | Auth (Argon2id, TOTP, roles), inventory (SQLite/Drizzle), vault           | done        |
+| 2     | SSH tabs (xterm.js ↔ ssh2), key auth, jump host, SFTP                     | done        |
+| 3     | Remote engine: RDP, VNC, Telnet, clipboard, file transfer, touch keyboard | done        |
+| 4     | Web tabs through the built-in reverse proxy                               | done        |
+| 5     | Services: systemd, Windows services, Docker, audit log viewer             | done        |
+| 6A    | Command palette, tab restore, themes, mobile layout, PWA                  | done        |
+| 6B    | Discovery scan, importers, session recording playback                     | done        |
+| —     | Server settings (vault lock, AD/LDAP, HTTPS), audit export, single image  | PR          |
+| 7     | Native apps (Tauri v2): only when explicitly requested                    | not started |
 
 ## Requirements
 
@@ -117,7 +118,7 @@ Authenticator, Aegis, 1Password, …) and enter a code. After every server resta
 unlock the vault from the yellow banner before adding or changing credential secrets.
 
 Data lives in `apps/server/data/` when started with `pnpm dev`/`pnpm start` (set
-`PITIKA_DATA_DIR` to move it): `pitikaconsole.db` (SQLite) and `auth.key` (encrypts 2FA secrets).
+`PITIKA_DATA_DIR` to move it): `pitikaconsole.db` (SQLite) and `auth.key` (encrypts 2FA secrets, the LDAP bind password and the HTTPS key).
 Back up **both** files together; the folder is git-ignored. There is no way to recover a lost
 vault master password.
 
@@ -139,86 +140,87 @@ Other scripts:
 | `pnpm start`      | Runs the built server (set `PITIKA_WEB_DIST_DIR=../web/dist` to serve the UI too) |
 | `pnpm audit:deps` | `pnpm audit --audit-level=high`                                                   |
 
-## Quick start: Docker Compose (server + guacd + Caddy)
+## Quick start: one Docker image
 
-**Full step-by-step guide: [docs/DEPLOY.md](docs/DEPLOY.md)** — localhost-only or LAN mode,
-trusting the certificate on Windows/Android, moving data from a dev install, backup/restore,
-updates and troubleshooting. Settings live in `deploy/.env` (copy `deploy/.env.example`).
-
-### Linux
+Everything (web app, API server, remote engine for RDP/VNC/Telnet, built-in HTTPS) is in one image
+built from the root `Dockerfile`:
 
 ```bash
 git clone https://github.com/thebjm/PitikaConsole.git
 cd PitikaConsole
+docker build -t <dockerhub-user>/pitikaconsole:0.1.0 .
+docker run -d --name pitikaconsole --restart unless-stopped \
+  -p 8443:8443 -v pitika-data:/data -e PITIKA_TLS_SAN=<server-ip> \
+  <dockerhub-user>/pitikaconsole:0.1.0
+```
+
+Open `https://<server-ip>:8443`, accept the self-signed certificate once, then trust it via
+Settings → HTTPS certificate → Download. Building, pushing to Docker Hub, multi-arch, upgrades and
+backups: **[docs/DOCKER_IMAGE.md](docs/DOCKER_IMAGE.md)**.
+
+## Quick start: Docker Compose
+
+The same image with hardening, localhost-only by default, backup/restore scripts and a dev-data
+importer. **Step-by-step guide: [docs/DEPLOY.md](docs/DEPLOY.md)** (localhost or LAN mode,
+trusting the certificate on Windows/Android, moving data from a dev install, troubleshooting).
+
+```bash
+cp deploy/.env.example deploy/.env
 docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml ps
 ```
 
-### Windows (Docker Desktop)
+On Windows use Docker Desktop (WSL 2 backend) and the same commands in PowerShell. Open
+<https://localhost:8443>. Stop with `docker compose -f deploy/docker-compose.yml down` (volumes are
+kept).
 
-1. Install Docker Desktop with the WSL 2 backend and start it.
-2. In PowerShell:
-
-   ```powershell
-   git clone https://github.com/thebjm/PitikaConsole.git
-   cd PitikaConsole
-   docker compose -f deploy/docker-compose.yml up -d --build
-   docker compose -f deploy/docker-compose.yml ps
-   ```
-
-### Then
-
-Open <https://localhost:8443>. Caddy uses its own local certificate authority, so the browser will
-warn until you trust Caddy's root certificate:
-
-```bash
-docker compose -f deploy/docker-compose.yml cp caddy:/data/caddy/pki/authorities/local/root.crt ./pitika-root.crt
-```
-
-Import `pitika-root.crt` into your OS or browser trust store (Windows: double-click →
-Install Certificate → Local Machine → Trusted Root Certification Authorities).
-
-Stop the stack with `docker compose -f deploy/docker-compose.yml down`.
-
-Compose settings live in `deploy/.env` (copy `deploy/.env.example`); defaults keep everything on
-loopback. See [docs/DEPLOY.md](docs/DEPLOY.md) for LAN access.
+Server settings for admins (vault auto-lock, AD/LDAP sign-in, HTTPS certificate) and the audit
+export formats are described in [docs/SETTINGS.md](docs/SETTINGS.md).
 
 ## Configuration
 
-| Variable                                | Default              | Meaning                                                                         |
-| --------------------------------------- | -------------------- | ------------------------------------------------------------------------------- |
-| `PITIKA_HOST`                           | `127.0.0.1`          | Server bind address                                                             |
-| `PITIKA_PORT`                           | `8080`               | Server port                                                                     |
-| `PITIKA_ALLOW_NON_LOOPBACK`             | `false`              | Required to bind anything other than loopback                                   |
-| `PITIKA_LOG_LEVEL`                      | `info`               | `fatal`…`trace`, `silent`                                                       |
-| `PITIKA_ALLOWED_ORIGINS`                | (empty)              | Extra origins allowed to open WebSockets, comma-separated                       |
-| `PITIKA_TRUST_PROXY`                    | `false`              | Trust `X-Forwarded-*` (set by Compose because Caddy is in front)                |
-| `PITIKA_WEB_DIST_DIR`                   | (empty)              | Built web app to serve; empty = API only                                        |
-| `PITIKA_DATA_DIR`                       | `./data`             | SQLite database and `auth.key` (relative to the server's folder)                |
-| `PITIKA_COOKIE_SECURE`                  | `auto`               | `auto` = Secure cookies when `NODE_ENV=production`; `true/false`                |
-| `PITIKA_SESSION_TTL_HOURS`              | `12`                 | Absolute session lifetime                                                       |
-| `PITIKA_SESSION_IDLE_MINUTES`           | `120`                | Sign out after this long without requests                                       |
-| `PITIKA_VAULT_IDLE_MINUTES`             | `15`                 | Lock the vault after this long unused; `0` = never                              |
-| `PITIKA_REQUIRE_MFA_FOR_ALL`            | `false`              | Require 2FA for every user (forced on for non-loopback binds)                   |
-| `PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE`    | `10`                 | Per-IP limit on setup/login/2FA/unlock requests                                 |
-| `PITIKA_STATUS_INTERVAL_SECONDS`        | `30`                 | Device reachability check interval; `0` = off                                   |
-| `PITIKA_STATUS_TIMEOUT_MS`              | `3000`               | TCP connect timeout for the reachability check                                  |
-| `PITIKA_DATABASE_URL`                   | (empty)              | Reserved for PostgreSQL (planned); setting it is rejected today                 |
-| `PITIKA_GUACD_HOST` / `_PORT`           | `127.0.0.1` / `4822` | guacd address (Compose: `guacd`); see docs/PHASE_3.md for the rest              |
-| `PITIKA_WEB_MAX_SESSIONS_PER_USER`      | `10`                 | Open web tabs per user; see docs/PHASE_4.md for the other limits                |
-| `PITIKA_RECORDING_DIR`                  | `<data>/recordings`  | SSH session recordings (asciicast files)                                        |
-| `PITIKA_RECORDING_MAX_MB` / `_TOTAL_MB` | `100` / `10240`      | Size cap per recording / for all recordings                                     |
-| `PITIKA_GUACD_RECORDING_DIR`            | (empty)              | RDP/VNC/Telnet recordings: folder as guacd sees it (shared volume)              |
-| `PITIKA_RECORDING_LOCAL_DIR`            | (empty)              | The same folder as the server sees it; both needed for guacd                    |
-| `PITIKA_DISCOVERY_MAX_HOSTS`            | `1024`               | Largest scan; also `_CONCURRENCY` 64, `_TIMEOUT_MS` 800, `_RATE_PER_SECOND` 400 |
-| `PITIKA_HTTPS_PORT`                     | `8443`               | Compose: host port for Caddy                                                    |
-| `PITIKA_BIND_ADDRESS`                   | `127.0.0.1`          | Compose: host interface for Caddy                                               |
-| `PITIKA_SITE_ADDRESS`                   | `localhost`          | Compose: hostname Caddy serves                                                  |
+| Variable                                | Default              | Meaning                                                                                         |
+| --------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
+| `PITIKA_HOST`                           | `127.0.0.1`          | Server bind address                                                                             |
+| `PITIKA_PORT`                           | `8080`               | Server port                                                                                     |
+| `PITIKA_ALLOW_NON_LOOPBACK`             | `false`              | Required to bind anything other than loopback                                                   |
+| `PITIKA_LOG_LEVEL`                      | `info`               | `fatal`…`trace`, `silent`                                                                       |
+| `PITIKA_ALLOWED_ORIGINS`                | (empty)              | Extra origins allowed to open WebSockets, comma-separated                                       |
+| `PITIKA_TRUST_PROXY`                    | `false`              | Trust `X-Forwarded-*` (only behind your own reverse proxy)                                      |
+| `PITIKA_WEB_DIST_DIR`                   | (empty)              | Built web app to serve; empty = API only                                                        |
+| `PITIKA_DATA_DIR`                       | `./data`             | SQLite database and `auth.key` (relative to the server's folder)                                |
+| `PITIKA_COOKIE_SECURE`                  | `auto`               | `auto` = Secure cookies when `NODE_ENV=production`; `true/false`                                |
+| `PITIKA_SESSION_TTL_HOURS`              | `12`                 | Absolute session lifetime                                                                       |
+| `PITIKA_SESSION_IDLE_MINUTES`           | `120`                | Sign out after this long without requests                                                       |
+| `PITIKA_VAULT_IDLE_MINUTES`             | `15`                 | Default vault auto-lock; `0` = never (admins can override it in Settings)                       |
+| `PITIKA_REQUIRE_MFA_FOR_ALL`            | `false`              | Require 2FA for every user (forced on for non-loopback binds)                                   |
+| `PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE`    | `10`                 | Per-IP limit on setup/login/2FA/unlock requests                                                 |
+| `PITIKA_STATUS_INTERVAL_SECONDS`        | `30`                 | Device reachability check interval; `0` = off                                                   |
+| `PITIKA_STATUS_TIMEOUT_MS`              | `3000`               | TCP connect timeout for the reachability check                                                  |
+| `PITIKA_DATABASE_URL`                   | (empty)              | Reserved for PostgreSQL (planned); setting it is rejected today                                 |
+| `PITIKA_ENGINE_HOST` / `_PORT`          | `127.0.0.1` / `4822` | Remote engine address (inside the image: its own engine); old `PITIKA_GUACD_*` names still work |
+| `PITIKA_WEB_MAX_SESSIONS_PER_USER`      | `10`                 | Open web tabs per user; see docs/PHASE_4.md for the other limits                                |
+| `PITIKA_RECORDING_DIR`                  | `<data>/recordings`  | SSH session recordings (asciicast files)                                                        |
+| `PITIKA_RECORDING_MAX_MB` / `_TOTAL_MB` | `100` / `10240`      | Size cap per recording / for all recordings                                                     |
+| `PITIKA_ENGINE_RECORDING_DIR`           | (empty)              | RDP/VNC/Telnet recordings: folder as the remote engine sees it                                  |
+| `PITIKA_RECORDING_LOCAL_DIR`            | (empty)              | The same folder as the server sees it; both needed for engine recordings                        |
+| `PITIKA_DISCOVERY_MAX_HOSTS`            | `1024`               | Largest scan; also `_CONCURRENCY` 64, `_TIMEOUT_MS` 800, `_RATE_PER_SECOND` 400                 |
+| `PITIKA_HTTPS_PORT`                     | `8443`               | Compose: host port for HTTPS                                                                    |
+| `PITIKA_BIND_ADDRESS`                   | `127.0.0.1`          | Compose: host interface for HTTPS                                                               |
+| `PITIKA_TLS`                            | `off` (image: `on`)  | Serve HTTPS directly; certificate from Settings or self-signed                                  |
+| `PITIKA_TLS_SAN`                        | (empty)              | Extra names/IPs for the self-signed certificate, comma-separated                                |
+| `PITIKA_HTTP_REDIRECT_PORT`             | (empty)              | Optional plain-HTTP port that redirects to HTTPS                                                |
+| `PITIKA_TLS_PUBLIC_PORT`                | (= port)             | HTTPS port used in redirects when Docker maps it differently                                    |
+| `PITIKA_LDAP_TIMEOUT_SECONDS`           | `10`                 | Time limit for each AD/LDAP step                                                                |
 
 ## Documentation
 
 - [Architecture, data model and API outline](docs/ARCHITECTURE.md)
 - [Security](docs/SECURITY.md)
+- [Server settings: vault lock, AD/LDAP, HTTPS, audit export](docs/SETTINGS.md)
+- [Docker image: build, run, push](docs/DOCKER_IMAGE.md)
+- [Docker Compose deployment](docs/DEPLOY.md)
+- [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Protocols](docs/PROTOCOLS.md)
 - [Native apps plan (not started)](docs/NATIVE_APPS.md)
 - [Phase 0 report](docs/PHASE_0.md)
@@ -235,6 +237,18 @@ PitikaConsole is a tool for administering **your own** infrastructure, or infras
 **explicit permission** to manage. Do not use it to access, scan or control systems without
 authorization. Discovery scans, remote sessions and service actions are logged to the audit log
 so you can review what was done and by whom.
+
+## Licence
+
+_The licence for PitikaConsole's own code has not been chosen yet; the project owner will add it
+here (and as a `LICENSE` file). Until then, all rights are reserved by the owner._
+
+PitikaConsole includes and runs third-party software under its own licences, which stay in force
+and are not claimed as part of PitikaConsole: the bundled remote-client library
+(`packages/remote-client`, Apache-2.0 with its NOTICE), the remote engine in the Docker image
+(Apache-2.0, with FreeRDP, libvncclient (GPL-2.0+), libssh2 and others), Node.js, Alpine Linux and
+the npm packages. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the Docker image carries the
+same file in `/licenses`.
 
 ## Logo
 

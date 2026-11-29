@@ -24,6 +24,7 @@
     "better-sqlite3": "13.2.0",
     "drizzle-orm": "0.45.4",
     "fastify": "5.12.8",
+    "ldapts": "9.3.6",
     "libsodium-wrappers-sumo": "0.8.4",
     "qrcode": "1.5.4",
     "ssh2": "1.17.0",

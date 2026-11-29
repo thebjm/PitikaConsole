@@ -1,3 +1,5 @@
+import type { DirectoryService } from "./auth/ldap.js";
+import type { TlsManager } from "./tls/manager.js";
 import type {
   FastifyInstance,
   FastifyReply,
@@ -15,7 +17,7 @@ import type { EventHub, WsTicketStore } from "./events/hub.js";
 import type { InventoryRepository } from "./inventory/repository.js";
 import { HttpError, badRequest, forbidden, unauthorized } from "./lib/errors.js";
 import { safeEqual } from "./lib/ids.js";
-import type { GuacSessionManager } from "./guac/session-manager.js";
+import type { RemoteSessionManager } from "./remote/session-manager.js";
 import type { WebSessionManager } from "./proxy/session-manager.js";
 import type { HostKeyStore } from "./ssh/host-keys.js";
 import type { ServiceManager } from "./services/manager.js";
@@ -47,7 +49,7 @@ export interface AppContext {
   monitor: StatusMonitor;
   hostKeys: HostKeyStore;
   ssh: SshSessionManager;
-  guac: GuacSessionManager;
+  remote: RemoteSessionManager;
   web: WebSessionManager;
   services: ServiceManager;
   settings: SettingsStore;
@@ -55,6 +57,10 @@ export interface AppContext {
   /** Builds recording storage adapters (folder / SFTP / SMB). */
   storageDeps: StorageDeps;
   discovery: DiscoveryManager;
+  /** AD / LDAP sign-in settings and directory checks. */
+  directory: DirectoryService;
+  /** The HTTPS certificate (built-in TLS). */
+  tls: TlsManager;
   cookieName: string;
 }
 

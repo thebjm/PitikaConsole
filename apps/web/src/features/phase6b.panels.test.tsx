@@ -44,23 +44,25 @@ const settingsBody = {
       maxTotalMb: null,
     },
     discovery: { allowPublicRanges: false },
+    security: { vaultIdleMinutes: null },
   },
   recording: {
     sshAvailable: true,
-    guacAvailable: false,
-    hint: "Set PITIKA_GUACD_RECORDING_DIR and PITIKA_RECORDING_LOCAL_DIR to record RDP/VNC/Telnet.",
+    remoteAvailable: false,
+    hint: "Set PITIKA_ENGINE_RECORDING_DIR and PITIKA_RECORDING_LOCAL_DIR to record RDP/VNC/Telnet.",
     maxRecordingMb: 100,
     maxTotalMb: 10240,
     defaultMaxRecordingMb: 100,
     defaultMaxTotalMb: 10240,
     stagingDir: "/srv/pitika/data/recordings",
-    guacStagingDir: null,
+    remoteStagingDir: null,
     smbAvailable: false,
     smbHint: "Install once on the server: sudo apt install smbclient",
     pendingTransfers: 0,
     failedTransfers: 0,
   },
   discovery: { maxHosts: 1024, defaultPorts: [22, 80, 3389] },
+  security: { vaultIdleMinutes: 15, defaultVaultIdleMinutes: 15 },
 };
 
 const doneScan: Scan = {
@@ -358,7 +360,7 @@ describe("Recordings panel", () => {
     const { unmount } = renderWith(<RecordingsPanel />, "admin");
     await screen.findByText("nmsserver");
     expect(screen.getByRole("region", { name: "Recording settings" })).toBeInTheDocument();
-    expect(screen.getByText(/PITIKA_GUACD_RECORDING_DIR/)).toBeInTheDocument();
+    expect(screen.getByText(/PITIKA_ENGINE_RECORDING_DIR/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => {
       expect(deleted).toEqual([REC]);

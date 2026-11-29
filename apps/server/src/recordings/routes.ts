@@ -78,7 +78,7 @@ export const recordingRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
         storage: row.storageLabel,
       },
     });
-    const extension = row.format === "asciicast" ? "cast" : "guac";
+    const extension = row.format === "asciicast" ? "cast" : "remote";
     return reply
       .header("cache-control", "no-store")
       .header("x-content-type-options", "nosniff")

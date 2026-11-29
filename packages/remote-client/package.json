@@ -1,0 +1,21 @@
+{
+  "name": "@pitikaconsole/remote-client",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Browser client for the PitikaConsole Remote Engine (vendored third-party code, Apache-2.0; see README.md, LICENSE and NOTICE).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ]
+}

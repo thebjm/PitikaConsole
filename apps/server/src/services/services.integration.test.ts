@@ -685,7 +685,7 @@ describe("services: Docker over SSH", () => {
     expect(list.statusCode, list.body).toBe(200);
     const body = list.json<ServiceListResponse>();
     expect(body.kind).toBe("docker");
-    expect(body.items.map((i) => i.name)).toEqual(["pitika-guacd", "pitika-nginx"]);
+    expect(body.items.map((i) => i.name)).toEqual(["pitika-engine", "pitika-nginx"]);
     expect(body.items[0]).toMatchObject({ status: "running", health: "healthy" });
     expect(body.items[1]).toMatchObject({
       status: "stopped",
@@ -728,7 +728,7 @@ describe("services: Docker over SSH", () => {
     if (typeof logs === "number") throw new Error(String(logs));
     await logs.until(() => logs.lines.length >= 2, "docker log lines");
     expect(logs.lines[1]).toBe(
-      "2026-11-28T10:00:01Z guacd[1]: Listening on host 0.0.0.0, port 4822",
+      "2026-11-28T10:00:01Z engine[1]: Listening on host 0.0.0.0, port 4822",
     );
     expect(h.docker.openLogs.size).toBe(1);
     logs.socket.close();

@@ -1,4 +1,4 @@
-import { SERVICE_KIND_LABELS, isGuacProtocol, resolveWebTarget } from "@pitikaconsole/shared";
+import { SERVICE_KIND_LABELS, isRemoteProtocol, resolveWebTarget } from "@pitikaconsole/shared";
 import type { Device, Protocol, ServiceKind } from "@pitikaconsole/shared";
 import type { OpenPanelRequest } from "../stores/workspace";
 import { connectionLabel } from "./inventory";
@@ -66,7 +66,7 @@ export function sshPanelRequest(device: Device, connection: Connection): OpenPan
   };
 }
 
-/** Panel request for a new RDP/VNC/Telnet sub-tab (guacd) on this connection. */
+/** Panel request for a new RDP/VNC/Telnet sub-tab (engine) on this connection. */
 export function remotePanelRequest(device: Device, connection: Connection): OpenPanelRequest {
   return {
     id: `remote:${connection.id}:${String(Date.now())}`,
@@ -97,7 +97,7 @@ export function connectPanelRequest(
 ): OpenPanelRequest | null {
   if (!isProtocolAvailable(connection.protocol)) return null;
   if (connection.protocol === "ssh") return sshPanelRequest(device, connection);
-  if (isGuacProtocol(connection.protocol)) return remotePanelRequest(device, connection);
+  if (isRemoteProtocol(connection.protocol)) return remotePanelRequest(device, connection);
   if (connection.protocol === "web") return webPanelRequest(device, connection);
   if (connection.protocol === "docker")
     return servicesPanelRequest(device, connection.id, "docker");

@@ -2,6 +2,8 @@ import { ACCENTS, TERMINAL_FONT_SIZE, TERMINAL_THEMES, THEME_MODES } from "@piti
 import type { TerminalTheme } from "@pitikaconsole/shared";
 import { ACCENT_LABELS, THEME_MODE_LABELS } from "./labels";
 import { Button, SelectField } from "../../components/ui";
+import { ServerSettings } from "./ServerSettings";
+import { useHasRole } from "../../lib/session";
 import { TERMINAL_THEME_LABELS, terminalTheme } from "../../lib/terminalThemes";
 import { usePreferencesStore } from "../../stores/preferences";
 import { useThemeStore } from "../../stores/theme";
@@ -28,6 +30,7 @@ export function SettingsPanel() {
   const status = usePreferencesStore((s) => s.status);
   const update = usePreferencesStore((s) => s.update);
   const saveLayout = usePreferencesStore((s) => s.saveLayout);
+  const isAdmin = useHasRole("admin");
   const preview = terminalTheme(prefs.terminal.theme, appTheme);
 
   return (
@@ -207,6 +210,7 @@ export function SettingsPanel() {
             Forget saved tabs
           </Button>
         </section>
+        {isAdmin ? <ServerSettings /> : null}
       </div>
     </div>
   );

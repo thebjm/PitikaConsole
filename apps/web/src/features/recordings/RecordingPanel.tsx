@@ -9,7 +9,7 @@ import { apiClient, queryKeys } from "../../lib/api";
 import { terminalTheme } from "../../lib/terminalThemes";
 import { usePreferencesStore } from "../../stores/preferences";
 import { useThemeStore } from "../../stores/theme";
-import { loadGuacamole } from "../remote/loadGuacamole";
+import { loadRemoteClient } from "../remote/loadRemoteClient";
 import { bridgeInlineStyles } from "../ssh/cspStyleBridge";
 import { CastPlayback, formatBytes, formatClock } from "./castPlayback";
 import type { PlaybackState } from "./castPlayback";
@@ -195,8 +195,8 @@ function CastPlayer({ recording }: { recording: Recording }) {
   );
 }
 
-/** RDP/VNC/Telnet recordings made by guacd, played with Guacamole.SessionRecording. */
-function GuacPlayer({ recording }: { recording: Recording }) {
+/** RDP/VNC/Telnet recordings made by engine, played with RemoteClient.SessionRecording. */
+function RemotePlayer({ recording }: { recording: Recording }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<{ play(): void; pause(): void; seek(ms: number): void } | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -214,13 +214,13 @@ function GuacPlayer({ recording }: { recording: Recording }) {
     let cleanupPlayer = (): void => undefined;
     void (async () => {
       try {
-        const [Guacamole, response] = await Promise.all([
-          loadGuacamole(),
+        const [RemoteClient, response] = await Promise.all([
+          loadRemoteClient(),
           fetchRecording(recording.id, controller.signal),
         ]);
         const blob = await response.blob();
         if (disposedNow()) return;
-        const player = new Guacamole.SessionRecording(blob);
+        const player = new RemoteClient.SessionRecording(blob);
         const display = player.getDisplay();
         const element = display.getElement();
         host.replaceChildren(element);
@@ -301,7 +301,7 @@ function GuacPlayer({ recording }: { recording: Recording }) {
       {loading && error === null ? <p className="p-3 text-slate-500">Loading recording…</p> : null}
       <div
         ref={hostRef}
-        data-testid="guac-player"
+        data-testid="remote-player"
         className="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black"
       />
       {!loading && error === null ? (
@@ -349,20 +349,20 @@ export function RecordingPanel({ params }: IDockviewPanelProps<RecordingPanelPar
         ) : null}
       </div>
       <ErrorText error={recording.error} />
-      {r && r.status === "recording" && r.format === "guac" ? (
+      {r && r.status === "recording" && r.format === "remote" ? (
         <p className="p-3 text-slate-500">
           RDP/VNC/Telnet recordings can be played once the session has ended.
         </p>
       ) : r && r.status === "missing" ? (
         <p className="p-3 text-slate-500">
-          guacd did not leave a file for this session. Check the shared recordings folder (see
-          docs/PHASE_6.md).
+          The remote engine did not leave a file for this session. Check the shared recordings
+          folder (see docs/PHASE_6.md).
         </p>
       ) : r ? (
         r.format === "asciicast" ? (
           <CastPlayer recording={r} />
         ) : (
-          <GuacPlayer recording={r} />
+          <RemotePlayer recording={r} />
         )
       ) : null}
     </div>

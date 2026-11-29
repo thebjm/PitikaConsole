@@ -10,7 +10,7 @@ export const TunnelSessionStateSchema = z.enum(["pending", "connecting", "ready"
 export type TunnelSessionState = z.infer<typeof TunnelSessionStateSchema>;
 
 /**
- * Protocols that open a session sub-tab: SSH directly, RDP/VNC/Telnet through guacd, and web
+ * Protocols that open a session sub-tab: SSH directly, RDP/VNC/Telnet through engine, and web
  * UIs through the built-in reverse proxy.
  */
 export const SessionProtocolSchema = z.enum(["ssh", "rdp", "vnc", "telnet", "web"]);
@@ -53,7 +53,7 @@ export const CreateSessionResponseSchema = z.object({
   session: TunnelSessionSchema,
   /** Present for web sessions only. */
   web: WebSessionInfoSchema.optional(),
-  /** Single-use, short-lived token for `WS /tunnels/ssh?token=` or `WS /tunnels/guac?token=`. */
+  /** Single-use, short-lived token for `WS /tunnels/ssh?token=` or `WS /tunnels/remote?token=`. */
   token: z.string().min(32),
   expiresAt: TimestampSchema,
 });

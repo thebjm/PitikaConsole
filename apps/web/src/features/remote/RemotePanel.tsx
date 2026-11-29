@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
 import { API_ROUTES } from "@pitikaconsole/shared";
 import type { Protocol } from "@pitikaconsole/shared";
-import type GuacamoleNs from "guacamole-common-js";
+import type RemoteClientNs from "@pitikaconsole/remote-client";
 import { Button, Dialog } from "../../components/ui";
 import { apiClient } from "../../lib/api";
 import { platform } from "../../platform";
@@ -10,7 +10,7 @@ import { useTerminalsStore } from "../../stores/terminals";
 import type { TunnelPhase } from "../ssh/tunnel";
 import { SessionFloatingBar, SessionViewButtons } from "../session-view/SessionView";
 import { useSessionView } from "../session-view/useSessionView";
-import { loadGuacamole } from "./loadGuacamole";
+import { loadRemoteClient } from "./loadRemoteClient";
 import {
   KEYSYM,
   KEY_ACTIONS,
@@ -26,10 +26,10 @@ import type { RemoteSize } from "./remote";
 import { sendFileOverStream } from "./upload";
 import { RecBadge } from "../recordings/RecBadge";
 
-type Client = GuacamoleNs.Client;
-type Tunnel = GuacamoleNs.WebSocketTunnel;
+type Client = RemoteClientNs.Client;
+type Tunnel = RemoteClientNs.WebSocketTunnel;
 
-/** Guacamole.Tunnel.State values. */
+/** RemoteClient.Tunnel.State values. */
 const TUNNEL_OPEN = 1;
 const TUNNEL_CLOSED = 2;
 const TUNNEL_UNSTABLE = 3;
@@ -66,8 +66,8 @@ interface Transfer {
 }
 
 /**
- * An RDP, VNC or Telnet sub-tab. guacamole-common-js draws the remote screen and sends input;
- * the server holds the credentials and talks to guacd, so the browser only ever gets a
+ * An RDP, VNC or Telnet sub-tab. @pitikaconsole/remote-client draws the remote screen and sends input;
+ * the server holds the credentials and talks to engine, so the browser only ever gets a
  * single-use tunnel token.
  */
 export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelParams>) {
@@ -89,8 +89,8 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
   const uploadQueue = useRef<Promise<void>>(Promise.resolve());
   /** Stops the running/queued uploads when the connection goes away. */
   const uploadAborts = useRef(new Set<() => void>());
-  const guacRef = useRef<typeof GuacamoleNs | null>(null);
-  const keyboardRef = useRef<GuacamoleNs.Keyboard | null>(null);
+  const remoteRef = useRef<typeof RemoteClientNs | null>(null);
+  const keyboardRef = useRef<RemoteClientNs.Keyboard | null>(null);
   const generation = useRef(0);
   const disposed = useRef(false);
   const wasReady = useRef(false);
@@ -181,11 +181,11 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     setRequired(null);
     setPhase("requesting");
     let created;
-    let Guacamole: typeof GuacamoleNs;
+    let RemoteClient: typeof RemoteClientNs;
     try {
-      [created, Guacamole] = await Promise.all([
+      [created, RemoteClient] = await Promise.all([
         apiClient.createSession(connectionId),
-        guacRef.current ? Promise.resolve(guacRef.current) : loadGuacamole(),
+        remoteRef.current ? Promise.resolve(remoteRef.current) : loadRemoteClient(),
       ]);
     } catch (err) {
       if (stale()) return;
@@ -193,7 +193,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
       setError(err instanceof Error ? err.message : "Could not start the session");
       return;
     }
-    guacRef.current = Guacamole;
+    remoteRef.current = RemoteClient;
     if (stale()) {
       // The tab closed (or StrictMode's throw-away mount ended) while the request was in flight.
       void apiClient.closeSession(created.session.id).catch(() => undefined);
@@ -203,10 +203,10 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     setRecording(created.session.recording === true);
     setPhase("connecting");
 
-    const tunnel = new Guacamole.WebSocketTunnel(
-      apiClient.wsUrl(API_ROUTES.guacTunnel, platform.getPageOrigin()),
+    const tunnel = new RemoteClient.WebSocketTunnel(
+      apiClient.wsUrl(API_ROUTES.remoteTunnel, platform.getPageOrigin()),
     );
-    const client = new Guacamole.Client(tunnel);
+    const client = new RemoteClient.Client(tunnel);
     clientRef.current = client;
     tunnelRef.current = tunnel;
     const display = client.getDisplay();
@@ -214,18 +214,18 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     displayRef.current?.replaceChildren(element);
 
     // Mouse and touch on the display; keyboard on the focusable viewport.
-    const mouse = new Guacamole.Mouse(element);
+    const mouse = new RemoteClient.Mouse(element);
     mouse.onEach(["mousedown", "mousemove", "mouseup"], (event) => {
       if (clientRef.current === client) client.sendMouseState(event.state, true);
     });
-    const touch = new Guacamole.Mouse.Touchscreen(element);
+    const touch = new RemoteClient.Mouse.Touchscreen(element);
     touch.onEach(["mousedown", "mousemove", "mouseup"], (event) => {
       if (clientRef.current === client) client.sendMouseState(event.state, true);
     });
     const keyboard = keyboardRef.current;
     if (keyboard) {
       keyboard.onkeydown = (keysym) => {
-        const mods = keyboard.modifiers as GuacamoleNs.Keyboard.ModifierState | undefined;
+        const mods = keyboard.modifiers as RemoteClientNs.Keyboard.ModifierState | undefined;
         if (keysym === KEYSYM.enter && mods?.ctrl === true && mods.alt) {
           // Ctrl+Alt+Enter toggles Focus mode. Ctrl and Alt already went to the remote
           // computer, so let go of them there too.
@@ -282,7 +282,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     };
     client.onstatechange = (state) => {
       if (stale()) return;
-      // 3 CONNECTED, 5 DISCONNECTED (Guacamole.Client.State).
+      // 3 CONNECTED, 5 DISCONNECTED (RemoteClient.Client.State).
       if (state === 3) {
         wasReady.current = true;
         attempts.current = 0;
@@ -297,8 +297,8 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     client.onerror = (status) => {
       failed(status.code, status.message);
     };
-    // Guacamole.Client never looks at its tunnel's health: without these, a dropped WebSocket
-    // (server restart, network, guacd crash) left the tab saying "Connected" over a frozen
+    // RemoteClient.Client never looks at its tunnel's health: without these, a dropped WebSocket
+    // (server restart, network, engine crash) left the tab saying "Connected" over a frozen
     // picture.
     tunnel.onerror = (status) => {
       failed(status.code, status.message);
@@ -318,7 +318,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
         stream.sendAck("Only text is supported", 0x0100);
         return;
       }
-      const reader = new Guacamole.StringReader(stream);
+      const reader = new RemoteClient.StringReader(stream);
       let text = "";
       reader.ontext = (chunk) => {
         text += chunk;
@@ -335,7 +335,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
         ...list,
         { id, name: filename, direction: "down", bytes: 0, total: null, state: "running" },
       ]);
-      const reader = new Guacamole.BlobReader(stream, mimetype);
+      const reader = new RemoteClient.BlobReader(stream, mimetype);
       reader.onprogress = () => {
         updateTransfer(id, { bytes: reader.getLength() });
       };
@@ -352,7 +352,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
           URL.revokeObjectURL(url);
         }, 30_000);
       };
-      // guacd sends the first block only after this acknowledgement.
+      // engine sends the first block only after this acknowledgement.
       stream.sendAck("Ready", 0);
     };
 
@@ -383,11 +383,11 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     let releaseKeys: () => void = () => undefined;
     const kickoff = setTimeout(() => {
-      void loadGuacamole()
-        .then((Guacamole) => {
+      void loadRemoteClient()
+        .then((RemoteClient) => {
           if (disposed.current || !viewport) return;
-          guacRef.current = Guacamole;
-          keyboardRef.current = new Guacamole.Keyboard(viewport);
+          remoteRef.current = RemoteClient;
+          keyboardRef.current = new RemoteClient.Keyboard(viewport);
           // Keys held while focus leaves the session would stay "down" on the remote side.
           const release = () => {
             keyboardRef.current?.reset();
@@ -441,7 +441,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
 
   useEffect(() => {
     void apiClient
-      .guacInfo()
+      .remoteInfo()
       .then((info) => {
         setMaxUpload(info.maxUploadBytes);
       })
@@ -491,9 +491,9 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
 
   const sendClipboard = (text: string) => {
     const client = clientRef.current;
-    const Guacamole = guacRef.current;
-    if (!client || !Guacamole) return;
-    const writer = new Guacamole.StringWriter(client.createClipboardStream("text/plain"));
+    const RemoteClient = remoteRef.current;
+    if (!client || !RemoteClient) return;
+    const writer = new RemoteClient.StringWriter(client.createClipboardStream("text/plain"));
     writer.sendText(text);
     writer.sendEnd();
     setNotice("Clipboard sent to the remote computer. Paste there with Ctrl+V.");
@@ -516,14 +516,14 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
   const uploadOne = (file: File, id: number): Promise<void> =>
     new Promise((resolve) => {
       const client = clientRef.current;
-      const Guacamole = guacRef.current;
-      if (!client || !Guacamole) {
+      const RemoteClient = remoteRef.current;
+      if (!client || !RemoteClient) {
         updateTransfer(id, { state: "failed", message: "Not connected" });
         resolve();
         return;
       }
       const stream = client.createFileStream(file.type || "application/octet-stream", file.name);
-      const writer = new Guacamole.ArrayBufferWriter(stream);
+      const writer = new RemoteClient.ArrayBufferWriter(stream);
       const settle = (patch: Partial<Transfer>) => {
         uploadAborts.current.delete(abort);
         updateTransfer(id, patch);
@@ -556,7 +556,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     });
 
   const upload = (files: FileList | null) => {
-    if (!files || !clientRef.current || !guacRef.current) return;
+    if (!files || !clientRef.current || !remoteRef.current) return;
     for (const file of Array.from(files)) {
       const id = ++transferSeq.current;
       if (maxUpload !== null && file.size > maxUpload) {
@@ -594,10 +594,10 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
 
   const submitRequired = () => {
     const client = clientRef.current;
-    const Guacamole = guacRef.current;
-    if (!client || !Guacamole || !required) return;
+    const RemoteClient = remoteRef.current;
+    if (!client || !RemoteClient || !required) return;
     for (const name of required) {
-      const writer = new Guacamole.StringWriter(
+      const writer = new RemoteClient.StringWriter(
         client.createArgumentValueStream("text/plain", name),
       );
       writer.sendText(answers[name] ?? "");

@@ -28,8 +28,8 @@ export const API_ROUTES = {
   export: `${API_PREFIX}/export`,
   sessions: `${API_PREFIX}/sessions`,
   sshTunnel: `${API_PREFIX}/tunnels/ssh`,
-  guacTunnel: `${API_PREFIX}/tunnels/guac`,
-  guacInfo: `${API_PREFIX}/guac/info`,
+  remoteTunnel: `${API_PREFIX}/tunnels/remote`,
+  remoteInfo: `${API_PREFIX}/remote/info`,
   sftp: `${API_PREFIX}/sftp`,
   hostKeys: `${API_PREFIX}/host-keys`,
   services: `${API_PREFIX}/services`,
@@ -41,6 +41,15 @@ export const API_ROUTES = {
   importCommit: `${API_PREFIX}/import/commit`,
   recordings: `${API_PREFIX}/recordings`,
   recordingStorage: `${API_PREFIX}/recording-storage`,
+  auditExport: `${API_PREFIX}/audit/export`,
+  ldap: `${API_PREFIX}/settings/ldap`,
+  ldapTest: `${API_PREFIX}/settings/ldap/test`,
+  ldapTestUser: `${API_PREFIX}/settings/ldap/test-user`,
+  tls: `${API_PREFIX}/settings/tls`,
+  tlsCertificate: `${API_PREFIX}/settings/tls/certificate`,
+  tlsSelfSigned: `${API_PREFIX}/settings/tls/self-signed`,
+  /** Public: the certificate this server presents (to install it as trusted). */
+  tlsCertificateDownload: `${API_PREFIX}/tls/certificate.pem`,
 } as const;
 
 /** Web tabs: the reverse proxy lives outside the API prefix, at `/proxy/<connectionId>/<token>/`. */

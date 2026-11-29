@@ -9,6 +9,7 @@ import { nowIso, randomToken, sha256Hex, uuidv7 } from "../lib/ids.js";
 import type { AuthKey } from "./auth-key.js";
 import type { PasswordHasher } from "./password.js";
 import { generateTotpSecret, otpauthUri, verifyTotp } from "./totp.js";
+import type { DirectoryLogin } from "./ldap.js";
 
 export interface AuthPolicy {
   /** Absolute session lifetime. */
@@ -47,8 +48,23 @@ export interface ResolvedSession {
 }
 
 export type LoginOutcome =
-  | { ok: true; token: string; state: SessionState; user: UserRow }
-  | { ok: false; reason: "invalid" | "locked" | "disabled"; user: UserRow | undefined };
+  | { ok: true; token: string; state: SessionState; user: UserRow; via: "local" | "ldap" }
+  | {
+      ok: false;
+      reason: "invalid" | "locked" | "disabled" | "no_role" | "unavailable";
+      user: UserRow | undefined;
+      /** Directory error text for the audit log (never shown to the person signing in). */
+      detail?: string;
+    };
+
+/** What the login flow needs from AD / LDAP (see ldap.ts). */
+export interface DirectoryAuthenticator {
+  enabled(): boolean;
+  authenticate(username: string, password: string): Promise<DirectoryLogin>;
+}
+
+/** Stored in password_hash for directory users: not a valid Argon2 hash, so never matches. */
+export const DIRECTORY_PASSWORD_MARKER = "!directory";
 
 export type CodeOutcome =
   | { ok: true; token: string; state: SessionState }
@@ -58,6 +74,9 @@ export type CodeOutcome =
 const LAST_SEEN_WRITE_INTERVAL_MS = 60_000;
 
 export class AuthService {
+  /** AD / LDAP sign-in, when configured. Local accounts never depend on it. */
+  directory: DirectoryAuthenticator | null = null;
+
   constructor(
     private readonly db: Db,
     private readonly hasher: PasswordHasher,
@@ -79,6 +98,7 @@ export class AuthService {
       role: row.role,
       mfaEnabled: row.totpSecret !== null,
       disabled: row.disabled,
+      source: row.source,
       createdAt: row.createdAt,
       lastLoginAt: row.lastLoginAt,
     };
@@ -122,6 +142,8 @@ export class AuthService {
       username: input.username,
       passwordHash: await this.hasher.hash(input.password),
       role: input.role,
+      source: "local",
+      externalDn: null,
       totpSecret: null,
       totpPending: null,
       totpLastStep: null,
@@ -139,6 +161,23 @@ export class AuthService {
   /** Remove a user that was created moments ago (first-run setup rollback only). */
   discardUser(id: string): void {
     this.db.delete(users).where(eq(users.id, id)).run();
+  }
+
+  /** Enabled local (non-directory) admins: the break-glass accounts that must never all go. */
+  countActiveLocalAdmins(excludingUserId?: string): number {
+    const conditions = [
+      eq(users.role, "admin"),
+      eq(users.disabled, false),
+      eq(users.source, "local"),
+    ];
+    if (excludingUserId !== undefined) conditions.push(ne(users.id, excludingUserId));
+    return (
+      this.db
+        .select({ count: sql<number>`count(*)` })
+        .from(users)
+        .where(and(...conditions))
+        .get()?.count ?? 0
+    );
   }
 
   countActiveAdmins(excludingUserId?: string): number {
@@ -169,6 +208,24 @@ export class AuthService {
     if (user.role === "admin" && !user.disabled && losesAdmin && this.countActiveAdmins(id) === 0) {
       throw conflict("At least one active admin must remain", "last_admin");
     }
+    if (
+      user.source === "local" &&
+      user.role === "admin" &&
+      !user.disabled &&
+      losesAdmin &&
+      this.countActiveLocalAdmins(id) === 0
+    ) {
+      throw conflict(
+        "At least one active local admin must remain, so you can still sign in if AD/LDAP is down",
+        "last_local_admin",
+      );
+    }
+    if (user.source === "ldap" && changes.password !== undefined) {
+      throw badRequest(
+        "This user signs in with their AD/LDAP password; change it in the directory",
+        "directory_user",
+      );
+    }
     const patch: Partial<UserRow> = { updatedAt: nowIso(this.now()) };
     if (changes.role !== undefined) patch.role = changes.role;
     if (changes.disabled !== undefined) patch.disabled = changes.disabled;
@@ -195,9 +252,13 @@ export class AuthService {
 
   async login(username: string, password: string, client: ClientInfo): Promise<LoginOutcome> {
     const user = this.findUserByName(username);
-    if (user === undefined) {
+    // Local accounts always sign in locally, whatever the directory says (break-glass).
+    if (user === undefined || user.source === "ldap") {
+      if (this.directory?.enabled() === true) {
+        return this.directoryLogin(username, password, client, user);
+      }
       await this.hasher.verifyDummy(password);
-      return { ok: false, reason: "invalid", user: undefined };
+      return { ok: false, reason: "invalid", user };
     }
     const now = this.now();
     if (user.lockedUntil !== null && Date.parse(user.lockedUntil) > now) {
@@ -205,16 +266,7 @@ export class AuthService {
     }
     const valid = await this.hasher.verify(user.passwordHash, password);
     if (!valid) {
-      const failures = user.failedLogins + 1;
-      const lock = failures >= this.policy.maxLoginFailures;
-      this.db
-        .update(users)
-        .set({
-          failedLogins: lock ? 0 : failures,
-          lockedUntil: lock ? nowIso(now + this.policy.lockoutMs) : user.lockedUntil,
-        })
-        .where(eq(users.id, user.id))
-        .run();
+      const lock = this.recordFailure(user);
       return { ok: false, reason: lock ? "locked" : "invalid", user };
     }
     if (user.disabled) return { ok: false, reason: "disabled", user };
@@ -224,6 +276,10 @@ export class AuthService {
       .set({ failedLogins: 0, lockedUntil: null })
       .where(eq(users.id, user.id))
       .run();
+    return this.startSession(user, client, "local");
+  }
+
+  private startSession(user: UserRow, client: ClientInfo, via: "local" | "ldap"): LoginOutcome {
     const state: SessionState =
       user.totpSecret !== null
         ? "mfa_pending"
@@ -232,7 +288,103 @@ export class AuthService {
           : "authenticated";
     if (state !== "mfa_pending") this.markLoggedIn(user.id);
     const token = this.createSession(user.id, state, client);
-    return { ok: true, token, state, user };
+    return { ok: true, token, state, user, via };
+  }
+
+  private recordFailure(user: UserRow): boolean {
+    const failures = user.failedLogins + 1;
+    const lock = failures >= this.policy.maxLoginFailures;
+    this.db
+      .update(users)
+      .set({
+        failedLogins: lock ? 0 : failures,
+        lockedUntil: lock ? nowIso(this.now() + this.policy.lockoutMs) : user.lockedUntil,
+      })
+      .where(eq(users.id, user.id))
+      .run();
+    return lock;
+  }
+
+  /**
+   * AD / LDAP sign-in. The directory checks the password; the user row is created on the first
+   * sign-in (source "ldap", no usable local password) and its role is re-synced every time.
+   * Same lockout, MFA and session rules as local accounts.
+   */
+  private async directoryLogin(
+    typed: string,
+    password: string,
+    client: ClientInfo,
+    existing: UserRow | undefined,
+  ): Promise<LoginOutcome> {
+    const directory = this.directory;
+    if (directory === null) return { ok: false, reason: "invalid", user: existing };
+    if (existing?.lockedUntil != null && Date.parse(existing.lockedUntil) > this.now()) {
+      return { ok: false, reason: "locked", user: existing };
+    }
+    const result = await directory.authenticate(typed, password);
+    if (!result.ok) {
+      if (result.reason === "invalid" && existing !== undefined) {
+        const locked = this.recordFailure(existing);
+        return {
+          ok: false,
+          reason: locked ? "locked" : "invalid",
+          user: existing,
+          detail: result.message,
+        };
+      }
+      return { ok: false, reason: result.reason, user: existing, detail: result.message };
+    }
+    let user = existing ?? this.findUserByName(result.username);
+    if (user !== undefined && user.source === "local") {
+      // A local account already has the directory name: never let the directory take it over.
+      return {
+        ok: false,
+        reason: "invalid",
+        user,
+        detail: "A local account with this username exists",
+      };
+    }
+    const now = nowIso(this.now());
+    if (user === undefined) {
+      const row: UserRow = {
+        id: uuidv7(this.now()),
+        username: result.username,
+        passwordHash: DIRECTORY_PASSWORD_MARKER,
+        role: result.role,
+        source: "ldap",
+        externalDn: result.dn,
+        totpSecret: null,
+        totpPending: null,
+        totpLastStep: null,
+        disabled: false,
+        failedLogins: 0,
+        lockedUntil: null,
+        lastLoginAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.db.insert(users).values(row).run();
+      user = row;
+    } else {
+      if (user.disabled) return { ok: false, reason: "disabled", user };
+      if (user.role !== result.role || user.externalDn !== result.dn) {
+        this.db
+          .update(users)
+          .set({ role: result.role, externalDn: result.dn, updatedAt: now })
+          .where(eq(users.id, user.id))
+          .run();
+        if (user.role !== result.role) this.revokeUserSessions(user.id);
+      }
+      this.db
+        .update(users)
+        .set({ failedLogins: 0, lockedUntil: null })
+        .where(eq(users.id, user.id))
+        .run();
+      const refreshed = this.findUser(user.id);
+      if (refreshed === undefined) throw new Error("user vanished during sign-in");
+      user = refreshed;
+    }
+    return this.startSession(user, client, "ldap");
   }
 
   /** Second login step: TOTP code for a `mfa_pending` session. Rotates the session token. */

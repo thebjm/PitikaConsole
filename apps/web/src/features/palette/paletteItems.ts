@@ -1,4 +1,4 @@
-import { isGuacProtocol, serviceSources } from "@pitikaconsole/shared";
+import { isRemoteProtocol, serviceSources } from "@pitikaconsole/shared";
 import type { Device, ThemeMode } from "@pitikaconsole/shared";
 import {
   PROTOCOL_LABELS,
@@ -95,7 +95,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
           device.host,
           connection.protocol,
           ...device.tags,
-          ...(isGuacProtocol(connection.protocol) ? ["remote desktop"] : []),
+          ...(isRemoteProtocol(connection.protocol) ? ["remote desktop"] : []),
         ],
         disabledReason: reason ?? (request === null ? "Not available" : null),
         action: request

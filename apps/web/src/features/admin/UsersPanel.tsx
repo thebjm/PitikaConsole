@@ -89,6 +89,14 @@ function UserRow({ user, isSelf }: { user: User; isSelf: boolean }) {
       <td className="py-2 pr-3 font-medium">
         {user.username}
         {isSelf ? " (you)" : ""}
+        {user.source === "ldap" ? (
+          <span
+            title="Signs in through AD / LDAP; the role follows directory groups at each sign-in"
+            className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold uppercase dark:bg-slate-800"
+          >
+            LDAP
+          </span>
+        ) : null}
       </td>
       <td className="py-2 pr-3">
         <select
@@ -139,15 +147,17 @@ function UserRow({ user, isSelf }: { user: User; isSelf: boolean }) {
               Reset MFA
             </Button>
           ) : null}
-          <Button
-            variant="ghost"
-            onClick={() => {
-              const password = window.prompt(`New password for ${user.username}`);
-              if (password) update.mutate({ password });
-            }}
-          >
-            Set password
-          </Button>
+          {user.source === "ldap" ? null : (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                const password = window.prompt(`New password for ${user.username}`);
+                if (password) update.mutate({ password });
+              }}
+            >
+              Set password
+            </Button>
+          )}
         </div>
         <ErrorText error={update.error} />
       </td>

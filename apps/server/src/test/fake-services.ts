@@ -331,8 +331,8 @@ export async function startFakeDocker(): Promise<FakeDocker> {
   const containers: FakeContainer[] = [
     {
       Id: "a".repeat(64),
-      Name: "pitika-guacd",
-      Image: "guacamole/guacd:1.6.0",
+      Name: "pitika-engine",
+      Image: "nginx:1.27-alpine",
       State: "running",
       Status: "Up 2 hours (healthy)",
       Tty: false,
@@ -422,8 +422,8 @@ export async function startFakeDocker(): Promise<FakeDocker> {
     openLogs.add(res);
     res.on("close", () => openLogs.delete(res));
     const lines = [
-      "2026-11-28T10:00:00Z guacd[1]: Guacamole proxy daemon (guacd) version 1.6.0 started\n",
-      "2026-11-28T10:00:01Z guacd[1]: Listening on host 0.0.0.0, port 4822\n",
+      "2026-11-28T10:00:00Z engine[1]: remote engine version 1.6.0 started\n",
+      "2026-11-28T10:00:01Z engine[1]: Listening on host 0.0.0.0, port 4822\n",
     ];
     for (const [index, line] of lines.entries()) {
       res.write(container.Tty ? Buffer.from(line) : frame(index === 0 ? 1 : 2, line));
