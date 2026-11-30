@@ -134,9 +134,16 @@ LABEL org.opencontainers.image.title="PitikaConsole" \
       org.opencontainers.image.url="https://github.com/thebjm/PitikaConsole" \
       org.opencontainers.image.source="https://github.com/thebjm/PitikaConsole"
 
+# Security fixes: `apk upgrade` pulls Alpine's patched packages (OpenSSL, musl, zlib, ...) that
+# are newer than the base image. npm, npx, corepack and yarn are removed: the app runs with plain
+# `node`, and the npm copy bundled in the Node image carries its own vulnerable dependencies.
 # tini: PID 1 (reaps zombies, forwards signals). samba-client: SMB recording storage.
 # Samba's lock/cache/state folders are created owned by `node` so a read-only root FS works.
-RUN apk add --no-cache tini samba-client ca-certificates \
+RUN apk upgrade --no-cache \
+ && apk add --no-cache tini samba-client ca-certificates \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
  && smbclient --version \
  && mkdir -p /etc/samba /var/cache/samba /var/lib/samba/private /run/samba \
  && { test -f /etc/samba/smb.conf || printf '[global]\n' > /etc/samba/smb.conf; } \

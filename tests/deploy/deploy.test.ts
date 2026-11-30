@@ -173,6 +173,8 @@ describe("Dockerfile (all-in-one image)", () => {
     expect(runtime).toMatch(/^USER node$/m);
     expect(runtime).toContain("apk add --no-cache tini samba-client");
     expect(runtime).toContain("smbclient --version");
+    expect(runtime).toContain("apk upgrade --no-cache");
+    expect(runtime).toContain("rm -rf /usr/local/lib/node_modules/npm");
     expect(runtime).toContain('ENTRYPOINT ["/sbin/tini", "--"]');
     expect(runtime).toContain('CMD ["node", "/usr/local/lib/pitikaconsole/healthcheck.mjs"]');
     expect(runtime).toContain('CMD ["node", "/usr/local/lib/pitikaconsole/supervisor.mjs"]');
