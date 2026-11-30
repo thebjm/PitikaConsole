@@ -148,23 +148,36 @@ Other scripts:
 | `pnpm start`      | Runs the built server (set `PITIKA_WEB_DIST_DIR=../web/dist` to serve the UI too) |
 | `pnpm audit:deps` | `pnpm audit --audit-level=high`                                                   |
 
-## Quick start: one Docker image
+## Quick start: run the published image
 
-Everything (web app, API server, remote engine for RDP/VNC/Telnet, built-in HTTPS) is in one image
-built from the root `Dockerfile`:
+The official image is on Docker Hub as **[theebjm/pitikaconsole](https://hub.docker.com/r/theebjm/pitikaconsole)**
+(web app, API server, remote engine for RDP/VNC/Telnet and built-in HTTPS in one container):
+
+```bash
+docker run -d --name pitikaconsole --restart unless-stopped \
+  -p 8443:8443 -v pitika-data:/data -e PITIKA_TLS_SAN=<server-ip> \
+  theebjm/pitikaconsole:latest
+```
+
+Open `https://<server-ip>:8443`, accept the self-signed certificate once, then trust it via
+user menu → HTTPS certificate → Download. The first visit starts the setup wizard.
+
+## Quick start: build the image yourself
+
+The same image, built from the root `Dockerfile`:
 
 ```bash
 git clone https://github.com/thebjm/PitikaConsole.git
 cd PitikaConsole
-docker build -t <dockerhub-user>/pitikaconsole:0.1.0 .
+docker build -t pitikaconsole:0.1.0 .
 docker run -d --name pitikaconsole --restart unless-stopped \
   -p 8443:8443 -v pitika-data:/data -e PITIKA_TLS_SAN=<server-ip> \
-  <dockerhub-user>/pitikaconsole:0.1.0
+  pitikaconsole:0.1.0
 ```
 
-Open `https://<server-ip>:8443`, accept the self-signed certificate once, then trust it via
-user menu → HTTPS certificate → Download. Building, pushing to Docker Hub, multi-arch, upgrades and
-backups: **[docs/DOCKER_IMAGE.md](docs/DOCKER_IMAGE.md)**.
+Building, publishing to Docker Hub, multi-arch, upgrades and backups:
+**[docs/DOCKER_IMAGE.md](docs/DOCKER_IMAGE.md)**. The Docker Hub page text is kept in
+[docs/DOCKERHUB.md](docs/DOCKERHUB.md).
 
 ## Quick start: Docker Compose
 
@@ -227,6 +240,7 @@ export formats are described in [docs/SETTINGS.md](docs/SETTINGS.md).
 - [Security](docs/SECURITY.md)
 - [Server settings: vault lock, AD/LDAP, HTTPS, audit export](docs/SETTINGS.md)
 - [Docker image: build, run, push](docs/DOCKER_IMAGE.md)
+- [Docker Hub page text](docs/DOCKERHUB.md)
 - [Docker Compose deployment](docs/DEPLOY.md)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Protocols](docs/PROTOCOLS.md)

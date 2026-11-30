@@ -1,8 +1,10 @@
 # The all-in-one Docker image
 
 One image holds the PitikaConsole web app and API server, the remote engine for RDP/VNC/Telnet and
-the built-in HTTPS server. It is built from the root `Dockerfile`, and you push it to your own
-Docker Hub account.
+the built-in HTTPS server. It is built from the root `Dockerfile`. The official image is published on Docker Hub as
+**`theebjm/pitikaconsole`** (tags `0.1.0` and `latest`); the commands below are what the publisher
+runs. To publish your own build, replace `theebjm` with your Docker Hub username. The Docker Hub
+page text (short description and overview) lives in [DOCKERHUB.md](DOCKERHUB.md).
 
 > **Status:** the Dockerfile, supervisor and health check have only been checked statically
 > (tests in `tests/deploy`). The first real `docker build` / `docker run` on a real Docker host is the real
@@ -37,15 +39,15 @@ On the Docker host (amd64), in the repository:
 
 ```bash
 cd ~/projects/PitikaConsole
-git fetch && git checkout settings-ldap-tls-single-image && git pull
-docker build -t <dockerhub-user>/pitikaconsole:0.1.0 --build-arg VERSION=0.1.0 .
+git checkout main && git pull
+docker build -t theebjm/pitikaconsole:0.1.0 --build-arg VERSION=0.1.0 .
 ```
 
 The build needs about 2 GB of free disk space and a few minutes. If Docker Hub pulls fail with
 `tls: bad record MAC` (seen on this VM before), use Google's mirror for both base images:
 
 ```bash
-docker build -t <dockerhub-user>/pitikaconsole:0.1.0 \
+docker build -t theebjm/pitikaconsole:0.1.0 \
   --build-arg NODE_IMAGE=mirror.gcr.io/library/node:22.22.2-alpine \
   --build-arg ENGINE_IMAGE=mirror.gcr.io/guacamole/guacd:1.6.0 .
 ```
@@ -65,7 +67,7 @@ docker run -d --name pitikaconsole --restart unless-stopped \
   -p 8443:8443 \
   -v pitika-data:/data \
   -e PITIKA_TLS_SAN=192.168.1.129 \
-  <dockerhub-user>/pitikaconsole:0.1.0
+  theebjm/pitikaconsole:0.1.0
 
 docker logs -f pitikaconsole         # "HTTPS on port 8443" and "Listening on host 127.0.0.1, port 4822"
 docker ps                            # STATUS shows (healthy) after ~20 s
@@ -96,10 +98,10 @@ loopback).
 ## Push to Docker Hub
 
 ```bash
-docker login -u <dockerhub-user>         # use an access token from hub.docker.com → Account settings → Personal access tokens
-docker tag <dockerhub-user>/pitikaconsole:0.1.0 <dockerhub-user>/pitikaconsole:latest
-docker push <dockerhub-user>/pitikaconsole:0.1.0
-docker push <dockerhub-user>/pitikaconsole:latest
+docker login -u theebjm         # use an access token from hub.docker.com → Account settings → Personal access tokens
+docker tag theebjm/pitikaconsole:0.1.0 theebjm/pitikaconsole:latest
+docker push theebjm/pitikaconsole:0.1.0
+docker push theebjm/pitikaconsole:latest
 ```
 
 Before making the repository public:
@@ -121,7 +123,7 @@ platforms with buildx and push in one go:
 ```bash
 docker buildx create --name pitika --use        # once
 docker buildx build --platform linux/amd64,linux/arm64 \
-  -t <dockerhub-user>/pitikaconsole:0.1.0 -t <dockerhub-user>/pitikaconsole:latest --push .
+  -t theebjm/pitikaconsole:0.1.0 -t theebjm/pitikaconsole:latest --push .
 ```
 
 On an amd64 host the arm64 half runs under QEMU emulation (install it once with
@@ -130,9 +132,9 @@ On an amd64 host the arm64 half runs under QEMU emulation (install it once with
 ## Upgrade
 
 ```bash
-docker pull <dockerhub-user>/pitikaconsole:0.2.0       # or build the new version
+docker pull theebjm/pitikaconsole:0.2.0       # or build the new version
 docker stop pitikaconsole && docker rm pitikaconsole
-docker run -d --name pitikaconsole ... <dockerhub-user>/pitikaconsole:0.2.0   # same options as before
+docker run -d --name pitikaconsole ... theebjm/pitikaconsole:0.2.0   # same options as before
 ```
 
 Everything lives on the `pitika-data` volume; database migrations run on start. Unlock the vault

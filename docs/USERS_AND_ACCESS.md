@@ -145,7 +145,7 @@ The database migration (`0007_users_vault_access`) runs automatically at start. 
 
 ```bash
 cd ~/projects/PitikaConsole
-git fetch && git checkout users-vault-access && git pull
+git checkout main && git pull
 docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml ps   # pitikaconsole should be "healthy" / "running"
 ```
