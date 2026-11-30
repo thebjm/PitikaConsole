@@ -5,7 +5,7 @@
 #
 #   docker build -t <dockerhub-user>/pitikaconsole:0.1.0 .
 #   docker run -d --name pitikaconsole -p 8443:8443 -v pitika-data:/data \
-#     -e PITIKA_TLS_SAN=192.168.77.129 <dockerhub-user>/pitikaconsole:0.1.0
+#     -e PITIKA_TLS_SAN=192.168.1.129 <dockerhub-user>/pitikaconsole:0.1.0
 #   open https://<host>:8443
 #
 # Full guide (tags, push to Docker Hub, arm64, upgrade, backup): docs/DOCKER_IMAGE.md

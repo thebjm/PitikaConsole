@@ -53,13 +53,13 @@ describe("self-signed certificate generation (Node crypto only)", () => {
   it("builds a valid X.509 v3 certificate with DNS and IP SANs", () => {
     const now = new Date(Date.UTC(2026, 10, 29));
     const { certPem, keyPem } = generateSelfSigned({
-      names: ["localhost", "127.0.0.1", "::1", "192.168.77.129", "pitika.home.arpa"],
+      names: ["localhost", "127.0.0.1", "::1", "192.168.1.129", "pitika.home.arpa"],
       now,
       days: 825,
     });
     const cert = new X509Certificate(certPem);
     expect(cert.subjectAltName).toBe(
-      "DNS:localhost, IP Address:127.0.0.1, IP Address:0:0:0:0:0:0:0:1, IP Address:192.168.77.129, DNS:pitika.home.arpa",
+      "DNS:localhost, IP Address:127.0.0.1, IP Address:0:0:0:0:0:0:0:1, IP Address:192.168.1.129, DNS:pitika.home.arpa",
     );
     expect(cert.ca).toBe(true);
     expect(cert.keyUsage).toEqual(["1.3.6.1.5.5.7.3.1"]);
@@ -67,7 +67,7 @@ describe("self-signed certificate generation (Node crypto only)", () => {
     expect(new Date(cert.validTo).getTime()).toBe(now.getTime() + 825 * 86_400_000);
     expect(keyPem).toContain("BEGIN PRIVATE KEY");
     expect(cert.checkHost("pitika.home.arpa")).toBe("pitika.home.arpa");
-    expect(cert.checkIP("192.168.77.129")).toBe("192.168.77.129");
+    expect(cert.checkIP("192.168.1.129")).toBe("192.168.1.129");
   });
 
   it("encodes IPv6 addresses", () => {
@@ -153,14 +153,14 @@ describe("TlsManager storage", () => {
     const more = new TlsManager({
       db: database.db,
       authKey,
-      extraSans: ["192.168.77.129"],
+      extraSans: ["192.168.1.129"],
       enabled: true,
       httpRedirectPort: null,
       now: clock.now,
     });
     more.init();
     expect(more.info()?.fingerprintSha256).not.toBe(fp1);
-    expect(more.info()?.sans).toContain("192.168.77.129");
+    expect(more.info()?.sans).toContain("192.168.1.129");
     database.close();
   });
 });
@@ -263,8 +263,8 @@ describe("built-in HTTPS server", () => {
 
 describe("HTTP → HTTPS redirect", () => {
   it("builds safe locations", () => {
-    expect(redirectLocation("192.168.77.129:8080", "/login?x=1", 8443)).toBe(
-      "https://192.168.77.129:8443/login?x=1",
+    expect(redirectLocation("192.168.1.129:8080", "/login?x=1", 8443)).toBe(
+      "https://192.168.1.129:8443/login?x=1",
     );
     expect(redirectLocation("pitika.lan", "/", 443)).toBe("https://pitika.lan/");
     expect(redirectLocation("[fe80::1]:80", "//evil.example/", 8443)).toBe(

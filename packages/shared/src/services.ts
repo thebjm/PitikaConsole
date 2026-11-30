@@ -137,7 +137,7 @@ export const ServiceListResponseSchema = z.object({
   kind: ServiceKindSchema,
   connectionId: IdSchema,
   deviceId: IdSchema,
-  /** e.g. "nmsserver (192.168.77.129:22)" or "docker over SSH". */
+  /** e.g. "pitika-host (192.168.1.129:22)" or "docker over SSH". */
   target: z.string(),
   items: z.array(ServiceItemSchema),
   /** True when the list was cut at the server's limit. */
@@ -201,7 +201,7 @@ export type ServiceLogTicketResponse = z.infer<typeof ServiceLogTicketResponseSc
 /** Result of a connection's Test button (WinRM): who answered, in one line. */
 export const ServiceTestResponseSchema = z.object({
   ok: z.literal(true),
-  /** e.g. "winpc (192.168.77.20:5986, WinRM HTTPS)". */
+  /** e.g. "winpc (192.168.1.20:5986, WinRM HTTPS)". */
   target: z.string(),
   /** e.g. "WINPC · Microsoft Windows 11 Pro · PowerShell 5.1.22621.4391 · 287 services". */
   message: z.string(),

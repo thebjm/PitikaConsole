@@ -110,7 +110,7 @@ async function remoteDevice(
 ): Promise<string> {
   const response = await client.post("/api/v1/devices", {
     name: `${protocol}-box`,
-    host: "192.168.77.50",
+    host: "192.168.1.50",
     osType: protocol === "rdp" ? "windows" : "linux",
     connections: [{ protocol, credentialId, options }],
   });
@@ -204,7 +204,7 @@ describe("engine tunnel: handshake and relay", () => {
     expect(engine.handshake[5]?.args).toEqual(["admin"]);
     expect(engine.handshake.at(-1)?.args[0]).toBe("VERSION_1_5_0");
     expect(Object.fromEntries(engine.params)).toMatchObject({
-      hostname: "192.168.77.50",
+      hostname: "192.168.1.50",
       port: "3389",
       username: "Administrator",
       password: PASSWORD,
@@ -275,7 +275,7 @@ describe("engine tunnel: handshake and relay", () => {
     const a = await connectReady(h, h.admin, vnc);
     expect(a.engine.protocol).toBe("vnc");
     expect(Object.fromEntries(a.engine.params)).toMatchObject({
-      hostname: "192.168.77.50",
+      hostname: "192.168.1.50",
       port: "5900",
       username: "pi",
       password: PASSWORD,

@@ -37,7 +37,7 @@ const TUNNEL_UNSTABLE = 3;
 export interface RemotePanelParams {
   connectionId: string;
   protocol: Protocol;
-  /** e.g. "win11 (192.168.77.50:3389)". */
+  /** e.g. "win11 (192.168.1.50:3389)". */
   label?: string;
 }
 

@@ -67,7 +67,7 @@ const scan = (extra: Partial<VulnScan> = {}): VulnScan => ({
   includeIntrusive: false,
   rateLimit: 50,
   concurrency: 10,
-  targets: [{ label: "192.168.77.1", deviceId: null, address: "192.168.77.1", ports: [80] }],
+  targets: [{ label: "192.168.1.1", deviceId: null, address: "192.168.1.1", ports: [80] }],
   state: "done",
   phase: "done",
   percent: 100,
@@ -93,9 +93,9 @@ const detail: VulnScanDetail = {
       templateId: "CVE-2021-41773",
       name: "Apache 2.4.49 - Path Traversal",
       type: "http",
-      host: "192.168.77.1",
+      host: "192.168.1.1",
       port: 80,
-      matchedAt: "http://192.168.77.1/cgi-bin/x",
+      matchedAt: "http://192.168.1.1/cgi-bin/x",
       matcherName: null,
       cveIds: ["CVE-2021-41773"],
       cweIds: ["CWE-22"],
@@ -146,8 +146,8 @@ describe("Vulnerability scan panel", () => {
         items: [
           {
             id: DEVICE,
-            name: "nmsserver",
-            host: "192.168.77.129",
+            name: "pitika-host",
+            host: "192.168.1.129",
             tags: [],
             groupId: null,
             osType: "linux",
@@ -165,12 +165,12 @@ describe("Vulnerability scan panel", () => {
       },
       [`GET /api/v1/vulnscan/scans/${VSCAN}`]: detail,
     });
-    useVulnDraftStore.getState().setAddresses([{ host: "192.168.77.1", ports: [80] }]);
+    useVulnDraftStore.getState().setAddresses([{ host: "192.168.1.1", ports: [80] }]);
     renderWith(<VulnScanPanel />, "operator");
     expect(await screen.findByTestId("vuln-engine")).toHaveTextContent("nuclei-templates 10.5.3");
     const addresses = screen.getByRole("list", { name: "Addresses to scan" });
-    expect(within(addresses).getByText("192.168.77.1")).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole("checkbox", { name: /nmsserver/ }));
+    expect(within(addresses).getByText("192.168.1.1")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("checkbox", { name: /pitika-host/ }));
     const start = screen.getByRole("button", { name: "Start scan of 2 targets" });
     expect(start).toBeDisabled();
     await userEvent.click(screen.getByRole("checkbox", { name: /authorised to test/ }));
@@ -180,7 +180,7 @@ describe("Vulnerability scan panel", () => {
       expect(startBody).toMatchObject({
         targets: [
           { kind: "device", deviceId: DEVICE },
-          { kind: "address", host: "192.168.77.1", ports: [80] },
+          { kind: "address", host: "192.168.1.1", ports: [80] },
         ],
         profile: "quick",
         includeIntrusive: false,
@@ -222,7 +222,7 @@ describe("Vulnerability scan panel", () => {
     await waitFor(() => {
       expect(within(section).getByRole("button", { name: "Update checks" })).toBeEnabled();
     });
-    expect(screen.getByRole("region", { name: "Scan history" })).toHaveTextContent("192.168.77.1");
+    expect(screen.getByRole("region", { name: "Scan history" })).toHaveTextContent("192.168.1.1");
   });
 
   it("uploads a templates archive through a Choose file button, then an explicit Upload", async () => {
@@ -278,9 +278,9 @@ describe("Vulnerability scan panel", () => {
 
   it("opens a finished scan from History in its own results tab (button and row)", async () => {
     const many = Array.from({ length: 25 }, (_, i) => ({
-      label: `192.168.77.${String(i + 10)}`,
+      label: `192.168.1.${String(i + 10)}`,
       deviceId: null,
-      address: `192.168.77.${String(i + 10)}`,
+      address: `192.168.1.${String(i + 10)}`,
       ports: [80],
     }));
     mockApi({
@@ -293,15 +293,15 @@ describe("Vulnerability scan panel", () => {
     renderWith(<VulnScanPanel />, "operator");
     const history = await screen.findByRole("region", { name: "Scan history" });
     // Long target lists are shortened, with the full list in the tooltip.
-    const cell = await within(history).findByText("192.168.77.10, 192.168.77.11 +23 more");
-    expect(cell).toHaveAttribute("title", expect.stringContaining("192.168.77.34"));
+    const cell = await within(history).findByText("192.168.1.10, 192.168.1.11 +23 more");
+    expect(cell).toHaveAttribute("title", expect.stringContaining("192.168.1.34"));
     const open = within(history).getByRole("button", { name: /Open results of/ });
     await userEvent.click(open);
     expect(openPanel).toHaveBeenCalledWith({
       id: `vulnscan-result:${VSCAN}`,
       component: "vulnscanResult",
-      title: "Scan results · 192.168.77.10, 192.168.77.11 +23 more",
-      params: { scanId: VSCAN, label: "192.168.77.10, 192.168.77.11 +23 more" },
+      title: "Scan results · 192.168.1.10, 192.168.1.11 +23 more",
+      params: { scanId: VSCAN, label: "192.168.1.10, 192.168.1.11 +23 more" },
     });
     openPanel.mockClear();
     await userEvent.click(within(history).getByText("quick"));
@@ -335,7 +335,7 @@ describe("Discovery → vulnerability scan hand-over", () => {
   it("passes the selected hosts and their open ports and opens the tab", async () => {
     const doneScan: Scan = {
       id: "0190a0a0-0000-7000-8000-000000000a01",
-      target: "192.168.77.0/30",
+      target: "192.168.1.0/30",
       ports: [22, 80],
       state: "done",
       phase: "done",
@@ -348,7 +348,7 @@ describe("Discovery → vulnerability scan hand-over", () => {
       error: null,
       hosts: [
         {
-          ip: "192.168.77.1",
+          ip: "192.168.1.1",
           hostname: null,
           openPorts: [22, 80],
           alive: true,
@@ -405,15 +405,15 @@ describe("Discovery → vulnerability scan hand-over", () => {
     const openPanel = vi.fn();
     useWorkspaceStore.setState({ openPanel });
     renderWith(<DiscoveryPanel />, "operator");
-    await userEvent.type(await screen.findByLabelText("Range"), "192.168.77.0/30");
+    await userEvent.type(await screen.findByLabelText("Range"), "192.168.1.0/30");
     await userEvent.click(screen.getByRole("button", { name: "Scan" }));
     const results = await screen.findByRole("region", { name: "Scan results" });
-    await userEvent.click(within(results).getByRole("checkbox", { name: "Select 192.168.77.1" }));
+    await userEvent.click(within(results).getByRole("checkbox", { name: "Select 192.168.1.1" }));
     await userEvent.click(
       within(results).getByRole("button", { name: "Vulnerability scan 1 selected" }),
     );
     expect(useVulnDraftStore.getState().addresses).toEqual([
-      { host: "192.168.77.1", ports: [22, 80] },
+      { host: "192.168.1.1", ports: [22, 80] },
     ]);
     expect(openPanel).toHaveBeenCalledWith(expect.objectContaining({ component: "vulnscan" }));
   });

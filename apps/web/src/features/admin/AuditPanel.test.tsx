@@ -32,13 +32,13 @@ describe("audit CSV", () => {
   it("quotes cells and neutralises formulas", () => {
     const csv = auditToCsv(
       [entry("1", "service.restart", { target: '=HYPERLINK("x")', detail: null })],
-      () => "nmsserver",
+      () => "pitika-host",
     );
     const lines = csv.trim().split("\r\n");
     expect(lines[0]).toBe(
       '"time","user","action","result","device","protocol","target","detail","client_ip"',
     );
-    expect(lines[1]).toContain('"nmsserver"');
+    expect(lines[1]).toContain('"pitika-host"');
     expect(lines[1]).toContain(`"'=HYPERLINK(""x"")"`);
   });
 
@@ -69,8 +69,8 @@ describe("Audit panel", () => {
         items: [
           {
             id: DEVICE,
-            name: "nmsserver",
-            host: "192.168.77.129",
+            name: "pitika-host",
+            host: "192.168.1.129",
             tags: [],
             groupId: null,
             osType: "linux",
@@ -92,7 +92,7 @@ describe("Audit panel", () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText("service.restart")).toBeInTheDocument();
-    expect(await screen.findAllByText("nmsserver")).not.toHaveLength(0);
+    expect(await screen.findAllByText("pitika-host")).not.toHaveLength(0);
 
     await userEvent.selectOptions(await screen.findByLabelText("User"), USER);
     await userEvent.selectOptions(screen.getByLabelText("Device"), DEVICE);

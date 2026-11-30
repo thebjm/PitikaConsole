@@ -81,7 +81,7 @@ frame-ancestors 'self'` and the iframe has the same `sandbox` list. Without
 
 **Device form**
 
-- Web connection address, split so the port is typed once (follow-up after nmsserver testing):
+- Web connection address, split so the port is typed once (follow-up after pitika-host testing):
   **Scheme** (http/https), the normal **Port** field (empty = 80/443 for the scheme; switching
   scheme moves a default port, a chosen one stays), **Host (optional)** (empty = the device's
   host) and **Start page** (a path on the device with optional `?query` and `#hash`, e.g.
@@ -159,7 +159,7 @@ start page with `?query#hash`, old single-URL record converted, off-device start
 rejected, PATCH replaces options, status target and start-up fix), web 84 (+3: paste URL fills
 fields, scheme switch moves the default port, old record opens split), deploy 10.
 
-## Test on nmsserver
+## Test on pitika-host
 
 ```bash
 cd ~/projects/PitikaConsole
@@ -173,10 +173,10 @@ pnpm --filter @pitikaconsole/server dev
 cd apps/web && pnpm exec vite --port 5174 --force
 ```
 
-From FOX-PC: `ssh -L 5174:localhost:5174 nmsadmin@192.168.77.129` (or the VM's current IP),
+From your PC: `ssh -L 5174:localhost:5174 admin@192.168.1.129` (or the VM's current IP),
 then open exactly `http://localhost:5174`. No new environment variables are needed.
 
-A test web UI on nmsserver: `docker run -d --name pitika-nginx -p 8081:80 nginx`. In
+A test web UI on pitika-host: `docker run -d --name pitika-nginx -p 8081:80 nginx`. In
 PitikaConsole add (or edit) a device, add a **Web** connection: Scheme `http`, Port `8081`, Host empty
 (or `127.0.0.1` — the server makes the request itself and is not in a container in dev, so
 loopback works), or simply paste `http://127.0.0.1:8081/` into **Or paste a full URL**. Try a

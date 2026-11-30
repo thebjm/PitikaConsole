@@ -142,13 +142,13 @@ describe("full flow: setup → login → MFA → unlock → CRUD → audit", () 
     const groupId = group.json<{ id: string }>().id;
     const created = await client.post("/api/v1/devices", {
       name: "pve-01",
-      host: "192.168.77.10",
+      host: "192.168.1.10",
       tags: ["Proxmox", "lab"],
       groupId,
       osType: "linux",
       connections: [
         { protocol: "ssh", credentialId },
-        { protocol: "web", options: { url: "https://192.168.77.10:8006/" } },
+        { protocol: "web", options: { url: "https://192.168.1.10:8006/" } },
       ],
     });
     expect(created.statusCode).toBe(201);

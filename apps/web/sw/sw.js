@@ -17,7 +17,7 @@ const SHELL_CACHE = "pitika-shell-" + VERSION;
 const SHELL_URL = "/index.html";
 
 /** Static files refreshed in the background (fixed names, may change between versions). */
-const REVALIDATE = ["/brand/", "/manifest.webmanifest", "/favicon.ico", "/icon.svg"];
+const REVALIDATE = ["/brand/", "/manifest.webmanifest", "/favicon.ico"];
 
 /**
  * How a request is handled: "network" (left to the browser, never cached), "navigate"

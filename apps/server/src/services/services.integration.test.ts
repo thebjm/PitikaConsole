@@ -91,7 +91,7 @@ async function addDevice(
     connections.push({ protocol: "docker", options: options.docker });
   }
   const response = await h.admin.post("/api/v1/devices", {
-    name: "nmsserver",
+    name: "pitika-host",
     host: "127.0.0.1",
     osType: options.osType ?? "linux",
     connections,

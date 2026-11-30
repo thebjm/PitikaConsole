@@ -5,7 +5,7 @@ the built-in HTTPS server. It is built from the root `Dockerfile`, and you push 
 Docker Hub account.
 
 > **Status:** the Dockerfile, supervisor and health check have only been checked statically
-> (tests in `tests/deploy`). The first real `docker build` / `docker run` on nmsserver is the real
+> (tests in `tests/deploy`). The first real `docker build` / `docker run` on a real Docker host is the real
 > test. Please send the output if any step fails.
 
 ## What's inside
@@ -33,7 +33,7 @@ engine from source on the runtime's Alpine; please send the build log first.
 
 ## Build
 
-On nmsserver (amd64), in the repository:
+On the Docker host (amd64), in the repository:
 
 ```bash
 cd ~/projects/PitikaConsole
@@ -64,14 +64,14 @@ engine image has (about +100 MB; only needed for CJK text in Telnet sessions).
 docker run -d --name pitikaconsole --restart unless-stopped \
   -p 8443:8443 \
   -v pitika-data:/data \
-  -e PITIKA_TLS_SAN=192.168.77.129 \
+  -e PITIKA_TLS_SAN=192.168.1.129 \
   <dockerhub-user>/pitikaconsole:0.1.0
 
 docker logs -f pitikaconsole         # "HTTPS on port 8443" and "Listening on host 127.0.0.1, port 4822"
 docker ps                            # STATUS shows (healthy) after ~20 s
 ```
 
-Open `https://192.168.77.129:8443` (or `https://localhost:8443` through the SSH tunnel). The browser
+Open `https://192.168.1.129:8443` (or `https://localhost:8443` through the SSH tunnel). The browser
 warns about the self-signed certificate until you trust it: user menu → HTTPS certificate →
 **Download current certificate**, then follow the steps in [SETTINGS.md](SETTINGS.md). A fresh
 volume starts the first-run wizard (admin account, 2FA, vault password).
@@ -85,7 +85,7 @@ Useful options:
 | `-e PITIKA_HTTP_REDIRECT_PORT=8080 -p 8080:8080`                                                                                                                         | plain HTTP that redirects to HTTPS                         |
 | `-e PITIKA_TLS_PUBLIC_PORT=443 -p 443:8443`                                                                                                                              | when the outside port isn't 8443                           |
 | `-e PITIKA_VAULT_IDLE_MINUTES=30`                                                                                                                                        | default vault auto-lock (admins can change it in Settings) |
-| `-v /home/nmsadmin/pitika-archive:/archive`                                                                                                                              | "Folder on this server" recording storage                  |
+| `-v /srv/pitika-archive:/archive`                                                                                                                                        | "Folder on this server" recording storage                  |
 | `--add-host host.docker.internal:host-gateway`                                                                                                                           | reach services on the Docker host itself                   |
 | `--read-only --tmpfs /tmp --tmpfs /var/cache/samba:uid=1000 --tmpfs /var/lib/samba:uid=1000 --tmpfs /run/samba:uid=1000 --cap-drop ALL --security-opt no-new-privileges` | hardening (what Compose uses)                              |
 

@@ -38,7 +38,7 @@ describe("DeviceForm", () => {
     render(<DeviceForm groups={groups} credentials={credentials} onSubmit={onSubmit} />);
 
     await userEvent.type(screen.getByLabelText("Name"), "pve-01");
-    await userEvent.type(screen.getByLabelText("Host"), "192.168.77.10");
+    await userEvent.type(screen.getByLabelText("Host"), "192.168.1.10");
     await userEvent.selectOptions(screen.getByLabelText("Group"), "Homelab / Rack 1");
     await userEvent.type(screen.getByLabelText(/Tags/), "Proxmox, lab");
     await userEvent.click(screen.getByLabelText("Favorite"));
@@ -51,7 +51,7 @@ describe("DeviceForm", () => {
     expect(onSubmit).toHaveBeenCalledWith({
       fields: {
         name: "pve-01",
-        host: "192.168.77.10",
+        host: "192.168.1.10",
         tags: ["proxmox", "lab"],
         groupId: "0190a0a0-0000-7000-8000-000000000102",
         osType: "linux",
@@ -342,7 +342,7 @@ describe("DeviceForm", () => {
     const onSubmit = vi.fn();
     render(<DeviceForm groups={[]} credentials={[]} onSubmit={onSubmit} />);
     await userEvent.type(screen.getByLabelText("Name"), "win11");
-    await userEvent.type(screen.getByLabelText("Host"), "192.168.77.50");
+    await userEvent.type(screen.getByLabelText("Host"), "192.168.1.50");
     const row = screen.getByTestId("connection-row");
     await userEvent.selectOptions(within(row).getByLabelText("Protocol 1"), "rdp");
     await userEvent.type(within(row).getByLabelText("Domain"), "CORP");

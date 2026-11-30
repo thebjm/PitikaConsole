@@ -145,7 +145,7 @@
 
 ## Follow-up (2026-11-28): "the remote window freezes after Upload or sending the clipboard"
 
-Reported on nmsserver with the real remote engine 1.6.0 and a Windows 11 PC: after **Send** on the
+Found during real-host testing with the real remote engine 1.6.0 and a Windows 11 PC: after **Send** on the
 clipboard (the "Clipboard sent…" notice appeared) or an **Upload**, the picture stopped
 updating while the status still said Connected.
 
@@ -196,7 +196,7 @@ now say Disconnected (with the reason) instead of freezing; check
 `docker logs pitika-engine` and the audit log's `session.close` reason, and try Resize = "Keep
 the first size and scale" on the connection.
 
-## Testing on nmsserver
+## Testing on pitika-host
 
 remote engine is already running there (`pitika-engine`, `127.0.0.1:4822`), which matches the defaults,
 so no env vars are needed.
@@ -212,12 +212,12 @@ pnpm --filter @pitikaconsole/server dev     # terminal 1 (restart it)
 cd apps/web && pnpm exec vite --port 5174 --force   # terminal 2 (restart with --force once)
 ```
 
-From FOX-PC keep the SSH tunnel (`ssh -L 5174:127.0.0.1:5174 nmsadmin@192.168.77.129`) and
+From your PC keep the SSH tunnel (`ssh -L 5174:127.0.0.1:5174 admin@192.168.1.129`) and
 open <http://localhost:5174>. Unlock the vault if the connection uses a saved credential.
 
 Check remote engine first: `docker ps --filter name=pitika-engine` should show it Up with
 `127.0.0.1:4822->4822/tcp`. remote engine connects to the targets itself, so the targets must be
-reachable **from inside the container** (a LAN IP such as `192.168.77.x` is fine; `127.0.0.1`
+reachable **from inside the container** (a LAN IP such as `192.168.1.x` is fine; `127.0.0.1`
 would mean the container itself).
 
 **RDP to a Windows PC**
@@ -240,7 +240,7 @@ would mean the container itself).
    **Download** folder to get it in the browser. The screen should keep updating meanwhile.
 7. Sessions page: the RDP session is listed; **End** closes it with a message in the tab.
 
-**VNC** (for example on nmsserver itself or another Linux VM)
+**VNC** (for example on pitika-host itself or another Linux VM)
 
 ```bash
 sudo apt install x11vnc xvfb
@@ -248,8 +248,8 @@ x11vnc -create -forever -passwd 'choose-one' -rfbport 5900   # or TigerVNC / a N
 ```
 
 Add a **VNC** connection on port 5900 with a credential whose password is the VNC password
-(username only if the server asks for one). If the target is nmsserver itself, use its LAN IP
-`192.168.77.129`, not 127.0.0.1.
+(username only if the server asks for one). If the target is pitika-host itself, use its LAN IP
+`192.168.1.129`, not 127.0.0.1.
 
 **Telnet** — a switch/router/old device, or a throw-away test server:
 `sudo apt install busybox && sudo busybox telnetd -F -p 2323 -l /bin/login` (stop it with Ctrl+C
@@ -258,7 +258,7 @@ the login is typed automatically when the prompts match the default regexes.
 
 **Docker Compose** (optional, the full stack): `cd deploy && docker compose up -d --build`.
 The server then talks to `remote engine:4822` inside the network and drives use the remote engine tmpfs. On
-nmsserver stop the stand-alone `pitika-engine` first only if you want to avoid two remote engine
+pitika-host stop the stand-alone `pitika-engine` first only if you want to avoid two remote engine
 containers (they do not conflict: the Compose one has no published port).
 
 ## Results (2026-11-28, Node 24, pnpm 12.23.0)
@@ -294,7 +294,7 @@ containers (they do not conflict: the Compose one has no published port).
 ## Not verified here (no Docker, remote engine or remote targets on the build machine)
 
 - A real remote engine 1.6.0 handshake. The fake remote engine follows the 1.6.0 source (`VERSION_1_5_0`,
-  `select`/`args`/`connect`/`ready`), but real remote engine behaviour still needs the nmsserver test.
+  `select`/`args`/`connect`/`ready`), but real remote engine behaviour still needs the pitika-host test.
 - Actual RDP/VNC/Telnet sessions: NLA/TLS negotiation, ignore-cert, display-update resizing,
   colour depth, keyboard layouts, audio, the admin console session.
 - Drawing and input in a real browser (jsdom has no canvas): scaling, mouse/touch, on-screen

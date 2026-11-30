@@ -71,7 +71,7 @@ const settingsBody = {
 
 const doneScan: Scan = {
   id: SCAN,
-  target: "192.168.77.0/30",
+  target: "192.168.1.0/30",
   ports: [22, 80, 3389],
   state: "done",
   phase: "done",
@@ -84,7 +84,7 @@ const doneScan: Scan = {
   error: null,
   hosts: [
     {
-      ip: "192.168.77.1",
+      ip: "192.168.1.1",
       hostname: null,
       openPorts: [80],
       alive: true,
@@ -97,8 +97,8 @@ const doneScan: Scan = {
       existingDevices: [],
     },
     {
-      ip: "192.168.77.2",
-      hostname: "nmsserver.lan",
+      ip: "192.168.1.2",
+      hostname: "pitika-host.lan",
       openPorts: [22],
       alive: true,
       sshBanner: "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13",
@@ -107,7 +107,7 @@ const doneScan: Scan = {
       httpScheme: null,
       httpPort: null,
       osGuess: "linux",
-      existingDevices: [{ id: DEVICE, name: "nmsserver" }],
+      existingDevices: [{ id: DEVICE, name: "pitika-host" }],
     },
   ],
 };
@@ -120,9 +120,9 @@ const recording = (extra: Partial<Recording> = {}): Recording => ({
   userId: USER,
   username: "operator",
   deviceId: DEVICE,
-  deviceName: "nmsserver",
+  deviceName: "pitika-host",
   connectionId: null,
-  host: "192.168.77.129",
+  host: "192.168.1.129",
   startedAt: "2026-11-29T09:00:00.000Z",
   endedAt: "2026-11-29T09:01:00.000Z",
   sizeBytes: 2048,
@@ -157,7 +157,7 @@ describe("Discovery panel", () => {
         return {
           body: {
             dryRun: false,
-            created: [{ id: DEVICE, name: "192.168.77.1", host: "192.168.77.1" }],
+            created: [{ id: DEVICE, name: "192.168.1.1", host: "192.168.1.1" }],
             skipped: [],
             groupsCreated: ["Discovered"],
           },
@@ -168,16 +168,16 @@ describe("Discovery panel", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Ports")).toHaveValue("22, 80, 3389");
     });
-    await userEvent.type(screen.getByLabelText("Range"), "192.168.77.0/30");
+    await userEvent.type(screen.getByLabelText("Range"), "192.168.1.0/30");
     await userEvent.click(screen.getByRole("button", { name: "Scan" }));
     const results = await screen.findByRole("region", { name: "Scan results" });
-    expect(startBody).toMatchObject({ target: "192.168.77.0/30", reverseDns: true, hints: true });
+    expect(startBody).toMatchObject({ target: "192.168.1.0/30", reverseDns: true, hints: true });
     // Default ports are the server's; they are not sent back.
     expect(startBody).not.toHaveProperty("ports");
     expect(within(results).getByText(/Router/)).toBeInTheDocument();
     expect(within(results).getByText(/In inventory/)).toBeInTheDocument();
 
-    await userEvent.click(within(results).getByRole("checkbox", { name: "Select 192.168.77.1" }));
+    await userEvent.click(within(results).getByRole("checkbox", { name: "Select 192.168.1.1" }));
     await userEvent.click(within(results).getByRole("button", { name: "Add 1 as devices" }));
     await screen.findByText(/Added 1 device/);
     expect(commitBody).toMatchObject({
@@ -185,8 +185,8 @@ describe("Discovery panel", () => {
       skipDuplicates: true,
       devices: [
         {
-          name: "192.168.77.1",
-          host: "192.168.77.1",
+          name: "192.168.1.1",
+          host: "192.168.1.1",
           group: "Discovered",
           connections: [{ protocol: "web", port: 80 }],
         },
@@ -213,7 +213,7 @@ describe("Import panel", () => {
           {
             id: CRED,
             label: "nms login",
-            username: "nmsadmin",
+            username: "admin",
             secretType: "password",
             hasPassphrase: false,
             createdAt: "2026-11-28T10:00:00.000Z",
@@ -232,7 +232,7 @@ describe("Import panel", () => {
               {
                 key: "r1",
                 name: "nms",
-                host: "192.168.77.129",
+                host: "192.168.1.129",
                 group: null,
                 osType: "linux",
                 tags: [],
@@ -244,7 +244,7 @@ describe("Import panel", () => {
                     protocol: "ssh",
                     port: 22,
                     options: {},
-                    username: "nmsadmin",
+                    username: "admin",
                     credentialId: null,
                   },
                 ],
@@ -279,7 +279,7 @@ describe("Import panel", () => {
         return {
           body: {
             dryRun,
-            created: [{ id: dryRun ? null : DEVICE, name: "nms", host: "192.168.77.129" }],
+            created: [{ id: dryRun ? null : DEVICE, name: "nms", host: "192.168.1.129" }],
             skipped: [],
             groupsCreated: [],
           },
@@ -300,7 +300,7 @@ describe("Import panel", () => {
     expect(screen.getByText(/wildcard Host/)).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: "nms login (nmsadmin)" })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: "nms login (admin)" })).toBeInTheDocument();
     });
     await userEvent.selectOptions(
       screen.getByRole("combobox", { name: "Credential for nms ssh" }),
@@ -319,7 +319,7 @@ describe("Import panel", () => {
     expect(device).not.toHaveProperty("errors");
     expect(device).not.toHaveProperty("duplicateOf");
     expect(device.connections).toEqual([
-      { protocol: "ssh", port: 22, options: {}, username: "nmsadmin", credentialId: CRED },
+      { protocol: "ssh", port: 22, options: {}, username: "admin", credentialId: CRED },
     ]);
   });
 
@@ -362,7 +362,7 @@ describe("Recordings panel", () => {
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const { unmount } = renderWith(<RecordingsPanel />, "admin");
-    await screen.findByText("nmsserver");
+    await screen.findByText("pitika-host");
     expect(screen.getByRole("region", { name: "Recording settings" })).toBeInTheDocument();
     expect(screen.getByText(/PITIKA_ENGINE_RECORDING_DIR/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
@@ -372,7 +372,7 @@ describe("Recordings panel", () => {
     unmount();
 
     renderWith(<RecordingsPanel />, "operator");
-    await screen.findByText("nmsserver");
+    await screen.findByText("pitika-host");
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Recording settings" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute(
@@ -441,7 +441,7 @@ describe("Recordings panel", () => {
       },
     });
     renderWith(<RecordingsPanel />, "admin");
-    await screen.findByText("nmsserver");
+    await screen.findByText("pitika-host");
     const section = screen.getByRole("region", { name: "Recording storage" });
     expect(within(section).getByText(/sudo apt install smbclient/)).toBeInTheDocument();
     expect(screen.getByText(/move failed: The SMB server refused the login/)).toBeInTheDocument();
@@ -482,7 +482,7 @@ describe("Recordings panel", () => {
           {
             id: DEVICE,
             name: "backup",
-            host: "192.168.77.30",
+            host: "192.168.1.30",
             osType: "linux",
             groupId: null,
             tags: [],
@@ -518,7 +518,7 @@ describe("Recordings panel", () => {
                   code: "hostkey_unknown",
                   location: "SFTP backup:/srv/rec",
                   hostKey: {
-                    host: "192.168.77.30",
+                    host: "192.168.1.30",
                     port: 22,
                     algorithm: "ssh-ed25519",
                     fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG",
@@ -661,7 +661,7 @@ describe("StrictMode", () => {
       </StrictMode>,
       "admin",
     );
-    await screen.findByText("nmsserver");
+    await screen.findByText("pitika-host");
     expect(screen.getByRole("heading", { name: "Network discovery" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Import devices" })).toBeInTheDocument();
     expect(errors).not.toHaveBeenCalled();

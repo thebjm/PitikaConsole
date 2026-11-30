@@ -21,7 +21,7 @@ import type { TunnelState } from "./tunnel";
 
 export interface TerminalPanelParams {
   connectionId: string;
-  /** Shown in the toolbar and the Files tab title, e.g. "pve-01 (192.168.77.10:22)". */
+  /** Shown in the toolbar and the Files tab title, e.g. "pve-01 (192.168.1.10:22)". */
   label?: string;
 }
 

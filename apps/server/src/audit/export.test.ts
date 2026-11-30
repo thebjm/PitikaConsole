@@ -49,7 +49,7 @@ const entry = (overrides: Partial<AuditEntry> = {}): AuditEntry => ({
   result: "success",
   target: null,
   detail: null,
-  clientIp: "192.168.77.1",
+  clientIp: "192.168.1.1",
   ...overrides,
 });
 

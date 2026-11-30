@@ -23,7 +23,9 @@ coverage/
 *.sqlite3
 
 # Vault data, session recordings, runtime data
-data/
+# Anchored: a bare `data/` would also hide any source folder named data.
+/data/
+/apps/server/data/
 /vault/
 *.vault
 # Anchored: a bare `recordings/` would also hide the recordings source folders.

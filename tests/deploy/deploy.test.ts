@@ -296,7 +296,7 @@ describe("deploy/.env.example", () => {
       expect(example.split("\n")).toContain(key);
     }
     expect(example).toMatch(/^# PITIKA_BIND_ADDRESS=0\.0\.0\.0$/m);
-    expect(example).toMatch(/^# PITIKA_TLS_SAN=192\.168\.77\.129$/m);
+    expect(example).toMatch(/^# PITIKA_TLS_SAN=192\.168\.1\.129$/m);
   });
 
   it("covers every ${VAR} the compose file interpolates", () => {
@@ -337,12 +337,15 @@ describe(".gitignore", () => {
       "*.sqlite",
       "/vault/",
       "/recordings/",
+      "/data/",
+      "/apps/server/data/",
       "node_modules/",
     ]) {
       expect(gitignore.split("\n")).toContain(pattern);
     }
-    // Bare "vault/" or "recordings/" would also ignore the source folders with those names.
+    // Bare "vault/", "recordings/" or "data/" would also ignore source folders with those names.
     expect(gitignore.split("\n")).not.toContain("vault/");
     expect(gitignore.split("\n")).not.toContain("recordings/");
+    expect(gitignore.split("\n")).not.toContain("data/");
   });
 });

@@ -55,7 +55,7 @@ describe("WinRM test button", () => {
           ? {
               body: {
                 ok: true,
-                target: "winpc (192.168.77.20:5986, WinRM HTTPS)",
+                target: "winpc (192.168.1.20:5986, WinRM HTTPS)",
                 message: "WINPC · Windows 11 Pro · PowerShell 5.1 · 287 services",
               },
             }

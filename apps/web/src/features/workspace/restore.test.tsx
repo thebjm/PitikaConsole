@@ -20,7 +20,7 @@ const RDP_ID = "0190a0a0-0000-7000-8000-000000000302";
 const device = {
   id: DEVICE_ID,
   name: "nas",
-  host: "192.168.77.10",
+  host: "192.168.1.10",
   tags: [],
   groupId: null,
   osType: "linux",

@@ -32,7 +32,7 @@ const LIST = {
   kind: "systemd",
   connectionId: CONN,
   deviceId: DEVICE,
-  target: "nmsadmin@192.168.77.129:22",
+  target: "admin@192.168.1.129:22",
   items: [
     item("nginx.service", "running", "active"),
     item("cron.service", "stopped", "inactive"),
@@ -67,7 +67,7 @@ const viewer: MeResponse = {
 
 function renderPanel(session: MeResponse = adminSession) {
   const props = {
-    params: { connectionId: CONN, kind: "systemd", label: "Services (systemd) · nmsserver" },
+    params: { connectionId: CONN, kind: "systemd", label: "Services (systemd) · pitika-host" },
   } as unknown as IDockviewPanelProps<ServicesPanelParams>;
   const view = render(
     <StrictMode>

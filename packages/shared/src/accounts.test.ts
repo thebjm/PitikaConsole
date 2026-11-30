@@ -37,8 +37,8 @@ describe("password policies", () => {
   it("rejects common passwords and the username on Moderate and Strong", () => {
     expect(isCommonPassword("Password123")).toBe(true);
     expect(ok("Password123", "moderate")).toBe(false);
-    expect(ok("Nmsadmin-2026!", "strong", "nmsadmin")).toBe(false);
-    expect(ok("Nmsadmin-2026!", "strong", "other")).toBe(true);
+    expect(ok("Opsadmin-2026!", "strong", "opsadmin")).toBe(false);
+    expect(ok("Opsadmin-2026!", "strong", "other")).toBe(true);
     // E-mail sign-in: the local part counts as the username.
     expect(ok("Bhaskar-2026-xyz!", "strong", "bhaskar@example.test")).toBe(false);
   });

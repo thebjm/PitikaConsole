@@ -95,7 +95,7 @@ The Docker image (and any server started with `PITIKA_TLS=on`) serves HTTPS itse
 
 - **First start:** a self-signed certificate (EC P-256, valid 825 days) is created for
   `localhost`, `127.0.0.1`, `::1` and every name/IP in `PITIKA_TLS_SAN` (comma-separated, e.g.
-  `192.168.77.129,pitika.lan`). It is renewed by itself 30 days before it expires and whenever
+  `192.168.1.129,pitika.lan`). It is renewed by itself 30 days before it expires and whenever
   `PITIKA_TLS_SAN` changes.
 - **Download current certificate** gives you the public certificate (`pitikaconsole.crt`) to trust
   on each device:

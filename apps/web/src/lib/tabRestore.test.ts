@@ -180,8 +180,8 @@ describe("sanitizeLayout: scan results tabs", () => {
         "vulnscan-result:v1": {
           id: "vulnscan-result:v1",
           contentComponent: "vulnscanResult",
-          title: "Scan results · 192.168.77.1",
-          params: { scanId: "v1", label: "192.168.77.1", secret: "drop-me" },
+          title: "Scan results · 192.168.1.1",
+          params: { scanId: "v1", label: "192.168.1.1", secret: "drop-me" },
         },
       },
     };
@@ -190,7 +190,7 @@ describe("sanitizeLayout: scan results tabs", () => {
       { contentComponent: string; params: Record<string, string> }
     >;
     expect(panels["vulnscan-result:v1"]?.contentComponent).toBe("vulnscanResult");
-    expect(panels["vulnscan-result:v1"]?.params).toEqual({ scanId: "v1", label: "192.168.77.1" });
+    expect(panels["vulnscan-result:v1"]?.params).toEqual({ scanId: "v1", label: "192.168.1.1" });
   });
 });
 
