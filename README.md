@@ -169,10 +169,10 @@ The same image, built from the root `Dockerfile`:
 ```bash
 git clone https://github.com/thebjm/PitikaConsole.git
 cd PitikaConsole
-docker build -t pitikaconsole:0.1.0 .
+docker build -t pitikaconsole:1.0.0 .
 docker run -d --name pitikaconsole --restart unless-stopped \
   -p 8443:8443 -v pitika-data:/data -e PITIKA_TLS_SAN=<server-ip> \
-  pitikaconsole:0.1.0
+  pitikaconsole:1.0.0
 ```
 
 Building, publishing to Docker Hub, multi-arch, upgrades and backups:

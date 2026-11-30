@@ -3,9 +3,9 @@
 # PitikaConsole all-in-one image: web app + API server + remote engine (RDP/VNC/Telnet) + built-in
 # HTTPS + vulnerability scanning (Nuclei), in one container.
 #
-#   docker build -t <dockerhub-user>/pitikaconsole:0.1.0 .
+#   docker build -t <dockerhub-user>/pitikaconsole:1.0.0 .
 #   docker run -d --name pitikaconsole -p 8443:8443 -v pitika-data:/data \
-#     -e PITIKA_TLS_SAN=192.168.1.129 <dockerhub-user>/pitikaconsole:0.1.0
+#     -e PITIKA_TLS_SAN=192.168.1.129 <dockerhub-user>/pitikaconsole:1.0.0
 #   open https://<host>:8443
 #
 # Full guide (tags, push to Docker Hub, arm64, upgrade, backup): docs/DOCKER_IMAGE.md
@@ -125,7 +125,7 @@ RUN set -eu; \
 
 # ─────────────────────────────── 4. runtime ───────────────────────────────
 FROM ${NODE_IMAGE} AS runtime
-ARG VERSION=0.1.0
+ARG VERSION=1.0.0
 LABEL org.opencontainers.image.title="PitikaConsole" \
       org.opencontainers.image.description="Self-hosted remote access hub: SSH, RDP, VNC, Telnet, web UIs and services in one browser tab" \
       org.opencontainers.image.version="${VERSION}" \
