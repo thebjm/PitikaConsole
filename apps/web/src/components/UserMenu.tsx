@@ -93,6 +93,13 @@ export function UserMenu() {
               })
             : null}
           {isOperator
+            ? item("Vulnerability scan", {
+                id: "vulnscan",
+                component: "vulnscan",
+                title: "Vulnerability scan",
+              })
+            : null}
+          {isOperator
             ? item("Import devices", { id: "import", component: "import", title: "Import" })
             : null}
           {isOperator

@@ -148,6 +148,14 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       page("discovery", "Discovery", "Network discovery", ["scan", "find hosts", "ports"]),
     );
     items.push(
+      page("vulnscan", "Vulnerability scan", "Vulnerability scan", [
+        "nuclei",
+        "cve",
+        "vulnerability",
+        "security scan",
+      ]),
+    );
+    items.push(
       page("import", "Import", "Import devices", [
         "csv",
         "ssh config",

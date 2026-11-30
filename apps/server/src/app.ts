@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import type http from "node:http";
 import https from "node:https";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import Fastify from "fastify";
 import type { FastifyError, FastifyInstance, FastifyServerOptions } from "fastify";
 import cookie from "@fastify/cookie";
@@ -56,6 +56,10 @@ import { brandingRoutes } from "./branding/routes.js";
 import { preferenceRoutes } from "./auth/preference-routes.js";
 import { DiscoveryManager } from "./discovery/manager.js";
 import { discoveryRoutes } from "./discovery/routes.js";
+import { VulnScanService } from "./vulnscan/service.js";
+import { vulnScanRoutes } from "./vulnscan/routes.js";
+import type { NucleiSpawner } from "./vulnscan/nuclei.js";
+import type { HostResolver } from "./vulnscan/targets.js";
 import type { HintProbes } from "./discovery/hints.js";
 import type { TcpProbe } from "./discovery/scanner.js";
 import { importRoutes } from "./import/routes.js";
@@ -85,6 +89,9 @@ export interface BuildAppOptions {
   /** Test hooks for discovery: a fake TCP probe and fake banner / DNS probes. */
   discoveryProbe?: TcpProbe;
   discoveryHints?: HintProbes;
+  /** Test hooks for vulnerability scans: a fake engine launcher and a fake DNS resolver. */
+  nucleiSpawner?: NucleiSpawner;
+  vulnResolver?: HostResolver;
   /** Test hook: a fake LDAP client. */
   ldapClientFactory?: LdapClientFactory;
   /** Test hook: extra CA (PEM) trusted for SMTP, for an in-process fake mail server. */
@@ -335,6 +342,19 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     ...(options.discoveryHints === undefined ? {} : { hints: options.discoveryHints }),
     now,
   });
+  const vulnscan = new VulnScanService({
+    db: database.db,
+    audit: (event) => {
+      audit.record(event);
+    },
+    allowPublic: () => settings.get().discovery.allowPublicRanges,
+    nucleiPath: config.nucleiPath,
+    bundledTemplatesDir: config.nucleiTemplatesDir,
+    workDir: config.dataDir === ":memory:" ? null : join(config.dataDir, "vulnscan"),
+    ...(options.nucleiSpawner === undefined ? {} : { spawner: options.nucleiSpawner }),
+    ...(options.vulnResolver === undefined ? {} : { resolver: options.vulnResolver }),
+    now,
+  });
   const ssh = new SshSessionManager({
     inventory,
     readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
@@ -444,6 +464,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     recordings,
     storageDeps,
     discovery,
+    vulnscan,
     directory,
     tls,
     access,
@@ -473,6 +494,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     services.start();
     recordings.start();
     discovery.start();
+    vulnscan.start();
     if (config.requireMfaForAll) {
       app.log.info("MFA is required for every account on this server");
     }
@@ -487,6 +509,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     services.stop();
     recordings.stop();
     discovery.stop();
+    vulnscan.stop();
     vault.stop();
     hub.closeAll();
     database.close();
@@ -589,6 +612,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(settingsRoutes, { ctx });
   await app.register(adminSettingsRoutes, { ctx });
   await app.register(discoveryRoutes, { ctx });
+  await app.register(vulnScanRoutes, { ctx });
   await app.register(importRoutes, { ctx });
   await app.register(recordingRoutes, { ctx });
   await app.register(recordingStorageRoutes, { ctx });

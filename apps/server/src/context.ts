@@ -25,6 +25,7 @@ import type { SshSessionManager } from "./ssh/session-manager.js";
 import type { StatusMonitor } from "./status/monitor.js";
 import type { Vault } from "./vault/vault.js";
 import type { DiscoveryManager } from "./discovery/manager.js";
+import type { VulnScanService } from "./vulnscan/service.js";
 import type { RecordingService } from "./recordings/service.js";
 import type { StorageDeps } from "./recordings/targets.js";
 import type { SettingsStore } from "./settings/store.js";
@@ -60,6 +61,8 @@ export interface AppContext {
   /** Builds recording storage adapters (folder / SFTP / SMB). */
   storageDeps: StorageDeps;
   discovery: DiscoveryManager;
+  /** Vulnerability scans (Nuclei). */
+  vulnscan: VulnScanService;
   /** AD / LDAP sign-in settings and directory checks. */
   directory: DirectoryService;
   /** The HTTPS certificate (built-in TLS). */

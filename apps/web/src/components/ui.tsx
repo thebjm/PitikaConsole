@@ -202,3 +202,82 @@ export function Dialog({
     </dialog>
   );
 }
+
+/**
+ * A themed "Choose file…" button in place of the browser's bare file input, which renders
+ * as unstyled text ("Choose File No file chosen") and is hard to see in dark mode. The real
+ * input stays in the page (hidden) so `aria-label` lookups and uploads keep working; the
+ * button is the keyboard and screen-reader entry point.
+ */
+export function FilePicker({
+  label,
+  inputLabel,
+  buttonLabel = "Choose file…",
+  accept,
+  multiple = false,
+  disabled = false,
+  selected,
+  onFiles,
+  className = "",
+  testId,
+}: {
+  /** Visible caption above the button (optional). */
+  label?: string;
+  /** Accessible name of the hidden input and the button's description. */
+  inputLabel: string;
+  buttonLabel?: string;
+  accept?: string | undefined;
+  multiple?: boolean;
+  disabled?: boolean;
+  /** Text shown next to the button; null/undefined shows "No file chosen". */
+  selected?: string | null | undefined;
+  onFiles: (files: File[]) => void;
+  className?: string;
+  testId?: string;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const statusId = useId();
+  return (
+    <div className={className}>
+      {label ? (
+        <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+          {label}
+        </span>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          disabled={disabled}
+          aria-describedby={statusId}
+          aria-label={`${buttonLabel.replace(/…$/, "")}: ${inputLabel}`}
+          onClick={() => input.current?.click()}
+        >
+          {buttonLabel}
+        </Button>
+        <span
+          id={statusId}
+          className="min-w-0 break-all text-sm text-slate-600 dark:text-slate-300"
+          data-testid={testId ? `${testId}-selected` : undefined}
+        >
+          {selected ?? "No file chosen"}
+        </span>
+      </div>
+      <input
+        ref={input}
+        type="file"
+        hidden
+        tabIndex={-1}
+        accept={accept}
+        multiple={multiple}
+        disabled={disabled}
+        aria-label={inputLabel}
+        data-testid={testId}
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          // Reset so picking the same file again still fires a change.
+          event.target.value = "";
+          if (files.length > 0) onFiles(files);
+        }}
+      />
+    </div>
+  );
+}

@@ -10,15 +10,16 @@ Docker Hub account.
 
 ## What's inside
 
-| Part             | Where                                          | Notes                                                                                      |
-| ---------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Server + web app | `/app`                                         | Node 22 (official `node:22.22.2-alpine` image), runs as `node` (uid 1000)                  |
-| Remote engine    | `/opt/guacamole`, `/opt/engine`                | unmodified upstream guacd 1.6.0 with its own libraries (see below), on 127.0.0.1:4822 only |
-| Supervisor       | `/usr/local/lib/pitikaconsole/supervisor.mjs`  | under `tini`; starts and restarts both processes, forwards stop signals                    |
-| Health check     | `/usr/local/lib/pitikaconsole/healthcheck.mjs` | `/api/v1/health` over HTTPS **and** the engine port                                        |
-| smbclient        | Alpine `samba-client`                          | SMB recording storage                                                                      |
-| Licences         | `/licenses`                                    | `THIRD_PARTY_NOTICES.md`, the client's `LICENSE` / `NOTICE`                                |
-| Data             | `/data` (volume)                               | `pitikaconsole.db`, `auth.key`, recordings, sealed certificate key                         |
+| Part               | Where                                             | Notes                                                                                                       |
+| ------------------ | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Server + web app   | `/app`                                            | Node 22 (official `node:22.22.2-alpine` image), runs as `node` (uid 1000)                                   |
+| Remote engine      | `/opt/guacamole`, `/opt/engine`                   | unmodified upstream guacd 1.6.0 with its own libraries (see below), on 127.0.0.1:4822 only                  |
+| Supervisor         | `/usr/local/lib/pitikaconsole/supervisor.mjs`     | under `tini`; starts and restarts both processes, forwards stop signals                                     |
+| Health check       | `/usr/local/lib/pitikaconsole/healthcheck.mjs`    | `/api/v1/health` over HTTPS **and** the engine port                                                         |
+| smbclient          | Alpine `samba-client`                             | SMB recording storage                                                                                       |
+| Vulnerability scan | `/opt/nuclei/bin/nuclei`, `/opt/nuclei/templates` | Nuclei 3.11.1 + nuclei-templates 10.5.3 (MIT), SHA-256-checked at build time ([VULN_SCAN.md](VULN_SCAN.md)) |
+| Licences           | `/licenses`                                       | `THIRD_PARTY_NOTICES.md`, the client's `LICENSE` / `NOTICE`, `nuclei/`, `nuclei-templates/`                 |
+| Data               | `/data` (volume)                                  | `pitikaconsole.db`, `auth.key`, recordings, sealed certificate key                                          |
 
 **Why the engine has its own libraries.** The official `guacamole/guacd:1.6.0` image is built on
 Alpine 3.18 because FreeRDP 2 needs OpenSSL 1.1, which newer Alpine releases dropped. Node 22 images
@@ -48,6 +49,11 @@ docker build -t <dockerhub-user>/pitikaconsole:0.1.0 \
   --build-arg NODE_IMAGE=mirror.gcr.io/library/node:22.22.2-alpine \
   --build-arg ENGINE_IMAGE=mirror.gcr.io/guacamole/guacd:1.6.0 .
 ```
+
+The build also downloads the Nuclei engine and the nuclei-templates release from github.com and
+stops if either SHA-256 sum differs from the one pinned in the `Dockerfile` (`sha256sum: WARNING:
+1 computed checksum did NOT match`). If that happens, don't change the sum; check the network
+(the same "bad record MAC" corruption would cause it) and build again.
 
 Optional: `--build-arg INCLUDE_CJK_FONTS=true` keeps the Chinese/Japanese/Korean fonts the upstream
 engine image has (about +100 MB; only needed for CJK text in Telnet sessions).

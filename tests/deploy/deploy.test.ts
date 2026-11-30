@@ -137,7 +137,27 @@ describe("Dockerfile (all-in-one image)", () => {
     expect(dockerfile).toMatch(/^ARG NODE_IMAGE=node:\d+\.\d+\.\d+-alpine$/m);
     expect(dockerfile).toMatch(/^ARG ENGINE_IMAGE=guacamole\/guacd:1\.6\.0$/m);
     expect(dockerfile).not.toMatch(/:latest\b/);
-    expect(dockerfile.match(/^FROM /gm)).toHaveLength(3);
+    expect(dockerfile.match(/^FROM /gm)).toHaveLength(4);
+  });
+
+  it("bundles a pinned, checksum-verified Nuclei engine and checks, with their licences", () => {
+    expect(dockerfile).toMatch(/^ARG NUCLEI_VERSION=\d+\.\d+\.\d+$/m);
+    expect(dockerfile).toMatch(/^ARG NUCLEI_SHA256_AMD64=[0-9a-f]{64}$/m);
+    expect(dockerfile).toMatch(/^ARG NUCLEI_SHA256_ARM64=[0-9a-f]{64}$/m);
+    expect(dockerfile).toMatch(/^ARG NUCLEI_TEMPLATES_VERSION=\d+\.\d+\.\d+$/m);
+    expect(dockerfile).toMatch(/^ARG NUCLEI_TEMPLATES_SHA256=[0-9a-f]{64}$/m);
+    const nuclei = stage("nuclei");
+    expect(nuclei).toContain('echo "${sum}  nuclei.zip" | sha256sum -c -');
+    expect(nuclei).toContain(
+      'echo "${NUCLEI_TEMPLATES_SHA256}  templates.tar.gz" | sha256sum -c -',
+    );
+    expect(nuclei).toContain("https://github.com/projectdiscovery/nuclei/releases/download/");
+    expect(nuclei).toContain('"source":"bundled"');
+    const runtime = stage("runtime");
+    expect(runtime).toContain("/licenses/nuclei/LICENSE.md");
+    expect(runtime).toContain("/licenses/nuclei-templates/LICENSE.md");
+    expect(runtime).toContain("PITIKA_NUCLEI_PATH=/opt/nuclei/bin/nuclei");
+    expect(runtime).toContain("PITIKA_NUCLEI_TEMPLATES_DIR=/opt/nuclei/templates");
   });
 
   it("collects the engine with its own libraries and loader, and proves they resolve", () => {
