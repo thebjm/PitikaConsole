@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { Credential, Device, Group } from "@pitikaconsole/shared";
 import { DeviceForm } from "./DeviceForm";
@@ -61,6 +62,32 @@ describe("DeviceForm", () => {
         { protocol: "ssh", credentialId: "0190a0a0-0000-7000-8000-000000000301", options: {} },
       ],
     });
+  });
+
+  it("has an Add connection button below the last connection that focuses the new one", async () => {
+    // StrictMode runs effects twice in development; the new row must still get focus.
+    render(
+      <StrictMode>
+        <DeviceForm groups={[]} credentials={[]} onSubmit={vi.fn()} />
+      </StrictMode>,
+    );
+    const section = screen.getByRole("region", { name: "Connections" });
+    const bottom = screen.getByRole("button", { name: "Add connection below" });
+    // The bottom button comes after the last connection card.
+    const rows = screen.getAllByTestId("connection-row");
+    const last = rows[rows.length - 1];
+    if (!last) throw new Error("no row");
+    expect(last.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(section).toContainElement(bottom);
+    await userEvent.click(bottom);
+    const after = screen.getAllByTestId("connection-row");
+    expect(after).toHaveLength(2);
+    expect(within(after[1] as HTMLElement).getByLabelText("Protocol 2")).toHaveFocus();
+  });
+
+  it("read-only forms have no Add connection buttons", () => {
+    render(<DeviceForm groups={[]} credentials={[]} onSubmit={vi.fn()} readOnly />);
+    expect(screen.queryByRole("button", { name: /Add connection/ })).toBeNull();
   });
 
   it("validates host, ports, web start page and JSON options before submitting", async () => {

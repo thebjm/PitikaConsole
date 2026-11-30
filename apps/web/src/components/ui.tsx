@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "react";
+import { DEFAULT_LOGO, displayName, logoSrc, useBranding } from "../lib/branding";
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -114,20 +115,49 @@ export function ErrorText({ error }: { error: unknown }) {
   );
 }
 
+/**
+ * Logo above the setup, sign-in and 2FA screens: the organisation logo and name when the
+ * superuser set them, else the full PitikaConsole design.
+ */
+function AuthLogo() {
+  const branding = useBranding();
+  const src = logoSrc(branding);
+  if (src === null) {
+    return (
+      <div className="mb-5 overflow-hidden rounded-lg bg-[#060d1f]">
+        <img
+          src={DEFAULT_LOGO}
+          alt="PitikaConsole"
+          width={720}
+          height={480}
+          className="mx-auto block h-auto w-full max-w-xs"
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="mb-5 flex flex-col items-center gap-2" data-testid="org-logo">
+      <img
+        src={src}
+        alt={displayName(branding)}
+        {...(branding.logoWidth !== null && branding.logoHeight !== null
+          ? { width: branding.logoWidth, height: branding.logoHeight }
+          : {})}
+        className="block h-auto max-h-32 w-auto max-w-full object-contain"
+      />
+      {branding.organizationName !== null ? (
+        <p className="text-center text-base font-semibold">{branding.organizationName}</p>
+      ) : null}
+    </div>
+  );
+}
+
 /** Centered card used by the setup, login and MFA screens. */
 export function AuthCard({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-slate-50 p-4 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex min-h-full items-center justify-center bg-slate-50 p-4 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <main className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-5 overflow-hidden rounded-lg bg-[#060d1f]">
-          <img
-            src="/brand/logo-720.jpg"
-            alt="PitikaConsole"
-            width={720}
-            height={480}
-            className="mx-auto block h-auto w-full max-w-xs"
-          />
-        </div>
+        <AuthLogo />
         <h1 className="mb-4 text-lg font-semibold">{title}</h1>
         {children}
       </main>

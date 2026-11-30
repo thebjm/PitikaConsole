@@ -61,6 +61,8 @@ describe("palette items follow the role rules", () => {
         "page:credentials",
         "page:device:new",
         "page:settings",
+        "page:directory",
+        "page:certificate",
         "action:lock-vault",
         "action:sign-out",
         "theme:light",
@@ -75,6 +77,8 @@ describe("palette items follow the role rules", () => {
     const all = ids(ctx({ isAdmin: false }));
     expect(all).not.toContain("page:users");
     expect(all).not.toContain("page:audit");
+    expect(all).not.toContain("page:directory");
+    expect(all).not.toContain("page:certificate");
     expect(all).not.toContain("action:lock-vault");
     expect(all).toContain("page:credentials");
   });

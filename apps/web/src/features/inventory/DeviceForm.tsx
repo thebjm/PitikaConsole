@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SyntheticEvent } from "react";
 import {
   DEFAULT_WEB_SCHEME,
@@ -152,6 +152,27 @@ export function DeviceForm({
   const [connections, setConnections] = useState<ConnectionDraft[]>(
     initial ? initial.connections.map((c) => toDraft(c, initial.host)) : [emptyDraft()],
   );
+  // A connection added with "Add connection" scrolls into view with its protocol focused.
+  const addedKeyRef = useRef<string | null>(null);
+  const connectionsRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const key = addedKeyRef.current;
+    if (key === null) return;
+    addedKeyRef.current = null;
+    const row = connectionsRef.current?.querySelector<HTMLElement>(
+      `[data-connection-key="${key}"]`,
+    );
+    if (row) {
+      // jsdom (tests) has no scrollIntoView.
+      if ("scrollIntoView" in row) row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      row.querySelector<HTMLElement>("select")?.focus({ preventScroll: true });
+    }
+  }, [connections]);
+  const addConnection = () => {
+    const draft = emptyDraft();
+    addedKeyRef.current = draft.key;
+    setConnections((list) => [...list, draft]);
+  };
   const [problems, setProblems] = useState<string[]>([]);
 
   const patchConnection = (key: string, patch: Partial<ConnectionDraft>) => {
@@ -337,18 +358,10 @@ export function DeviceForm({
           </label>
         </div>
 
-        <section aria-label="Connections" className="space-y-3">
+        <section ref={connectionsRef} aria-label="Connections" className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">Connections</h2>
-            {!readOnly ? (
-              <Button
-                onClick={() => {
-                  setConnections((list) => [...list, emptyDraft()]);
-                }}
-              >
-                Add connection
-              </Button>
-            ) : null}
+            {!readOnly ? <Button onClick={addConnection}>Add connection</Button> : null}
           </div>
           {connections.length === 0 ? (
             <p className="text-sm text-slate-500">
@@ -358,6 +371,7 @@ export function DeviceForm({
           {connections.map((draft, index) => (
             <div
               key={draft.key}
+              data-connection-key={draft.key}
               className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-3 dark:border-slate-800"
               data-testid="connection-row"
             >
@@ -466,6 +480,13 @@ export function DeviceForm({
               ) : null}
             </div>
           ))}
+          {!readOnly ? (
+            <div className="flex justify-end">
+              <Button onClick={addConnection} aria-label="Add connection below">
+                Add connection
+              </Button>
+            </div>
+          ) : null}
         </section>
       </fieldset>
 

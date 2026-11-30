@@ -17,6 +17,7 @@ import {
   SharedMasterPasswordSection,
   SuperuserSection,
 } from "./AccountSettings";
+import { BrandingSection } from "./BrandingSection";
 
 const SECTION = "rounded-lg border border-slate-200 p-4 dark:border-slate-800";
 const HINT = "mt-1 text-xs text-slate-500 dark:text-slate-400";
@@ -182,7 +183,7 @@ function TestResult({ result }: { result: LdapTestResult | undefined }) {
   );
 }
 
-/** Settings → AD / LDAP sign-in (admins). The bind password is write-only. */
+/** User menu → Directory (AD / LDAP) (admins). The bind password is write-only. */
 export function LdapSection() {
   const query = useQuery({
     queryKey: ldapKey,
@@ -568,7 +569,7 @@ function readBase64(file: File): Promise<string> {
   });
 }
 
-/** Settings → HTTPS certificate (admins). Changes reach new connections without a restart. */
+/** User menu → HTTPS certificate (admins). Changes reach new connections without a restart. */
 export function CertificateSection() {
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -804,11 +805,10 @@ export function ServerSettings() {
     <>
       <h2 className="pt-2 text-base font-semibold">Server (admins)</h2>
       <SuperuserSection />
+      <BrandingSection />
       <SharedMasterPasswordSection />
       <PasswordPolicySection />
       <VaultTimeoutSection />
-      <LdapSection />
-      <CertificateSection />
       <MailSection />
     </>
   );

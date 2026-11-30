@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { DEFAULT_MARK, displayName, logoSrc, useBranding } from "../lib/branding";
 import { Sidebar } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
 import { ThemeToggle } from "./ThemeToggle";
@@ -14,6 +15,26 @@ import { applyUpdate, usePwaStore } from "../platform/pwa";
 import { usePreferencesStore } from "../stores/preferences";
 import { useSessionViewStore } from "../stores/sessionView";
 import { useWorkspaceStore } from "../stores/workspace";
+
+/** Header logo + name: the organisation's when set (Settings → Branding), else PitikaConsole. */
+function HeaderBrand() {
+  const branding = useBranding();
+  const src = logoSrc(branding);
+  const name = displayName(branding);
+  return (
+    <>
+      <img
+        src={src ?? DEFAULT_MARK}
+        alt=""
+        data-testid="header-logo"
+        className={src === null ? "h-6 w-6 rounded-sm" : "h-7 max-w-[7rem] object-contain"}
+      />
+      <span className="hidden truncate font-semibold min-[380px]:inline" title={name}>
+        {name}
+      </span>
+    </>
+  );
+}
 
 function UpdateToast() {
   const waiting = usePwaStore((s) => s.waiting);
@@ -102,7 +123,7 @@ export function AppShell() {
 
   return (
     <div
-      className="flex h-dvh flex-col bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+      className="flex h-full flex-col bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
       data-focus-mode={focus ? "true" : undefined}
       data-layout={layoutMode}
     >
@@ -130,8 +151,7 @@ export function AppShell() {
           </svg>
           <span className="md:hidden">Devices</span>
         </button>
-        <img src="/brand/mark-64.png" alt="" className="h-6 w-6 rounded-sm" />
-        <span className="hidden font-semibold min-[380px]:inline">PitikaConsole</span>
+        <HeaderBrand />
         <div className="ml-auto flex items-center gap-1">
           <button
             type="button"

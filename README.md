@@ -10,6 +10,8 @@ PitikaConsole server to your devices.
 > **Only use PitikaConsole for devices you own or are authorized to manage.** See
 > [Authorized use](#authorized-use).
 
+© 2026 Bhaskar J Mudoi. All rights reserved.
+
 ## Status
 
 **Phase 1: auth, inventory and vault.** What works today:
@@ -155,7 +157,7 @@ docker run -d --name pitikaconsole --restart unless-stopped \
 ```
 
 Open `https://<server-ip>:8443`, accept the self-signed certificate once, then trust it via
-Settings → HTTPS certificate → Download. Building, pushing to Docker Hub, multi-arch, upgrades and
+user menu → HTTPS certificate → Download. Building, pushing to Docker Hub, multi-arch, upgrades and
 backups: **[docs/DOCKER_IMAGE.md](docs/DOCKER_IMAGE.md)**.
 
 ## Quick start: Docker Compose
@@ -174,7 +176,7 @@ On Windows use Docker Desktop (WSL 2 backend) and the same commands in PowerShel
 <https://localhost:8443>. Stop with `docker compose -f deploy/docker-compose.yml down` (volumes are
 kept).
 
-Server settings for admins (vault auto-lock, AD/LDAP sign-in, HTTPS certificate) and the audit
+Server settings for admins (vault auto-lock, and the AD/LDAP sign-in and HTTPS certificate pages in the user menu) and the audit
 export formats are described in [docs/SETTINGS.md](docs/SETTINGS.md).
 
 ## Configuration
@@ -237,6 +239,15 @@ PitikaConsole is a tool for administering **your own** infrastructure, or infras
 **explicit permission** to manage. Do not use it to access, scan or control systems without
 authorization. Discovery scans, remote sessions and service actions are logged to the audit log
 so you can review what was done and by whom.
+
+## Copyright and branding
+
+PitikaConsole © 2026 Bhaskar J Mudoi. All rights reserved.
+
+An organisation running PitikaConsole can show its own logo and name (Settings → Organisation
+branding, superuser only). The footer "Powered by PitikaConsole · © 2026 Bhaskar J Mudoi. All
+rights reserved." and Help → About stay on every screen and cannot be changed or hidden. See
+[docs/BRANDING.md](docs/BRANDING.md).
 
 ## Licence
 

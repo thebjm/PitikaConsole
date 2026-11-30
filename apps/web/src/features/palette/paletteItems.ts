@@ -18,6 +18,7 @@ export type PaletteAction =
   | { kind: "focus"; panelId: string }
   | { kind: "theme"; mode: ThemeMode }
   | { kind: "lock-vault" }
+  | { kind: "about" }
   | { kind: "sign-out" };
 
 export interface PaletteItem {
@@ -167,6 +168,24 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       ]),
     );
     items.push(page("audit", "Audit log", "Audit log", ["history", "events"]));
+    items.push(
+      page("directory", "Directory", "Directory (AD / LDAP)", [
+        "ad",
+        "ldap",
+        "active directory",
+        "ldaps",
+        "sign-in",
+      ]),
+    );
+    items.push(
+      page("certificate", "HTTPS certificate", "HTTPS certificate", [
+        "tls",
+        "ssl",
+        "pfx",
+        "pem",
+        "https",
+      ]),
+    );
   }
   items.push(page("settings", "Settings", "Settings", ["appearance", "theme", "terminal", "font"]));
   items.push(page("security", "Security", "Account security", ["password", "2fa", "mfa"]));
@@ -202,6 +221,13 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       action: { kind: "lock-vault" },
     });
   }
+  items.push({
+    id: "action:about",
+    group: "Actions",
+    label: "Help & About",
+    keywords: ["about", "version", "copyright", "licence", "license", "notices", "help"],
+    action: { kind: "about" },
+  });
   items.push({
     id: "action:sign-out",
     group: "Actions",

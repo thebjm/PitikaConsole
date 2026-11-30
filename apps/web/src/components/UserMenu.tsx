@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient, queryKeys } from "../lib/api";
 import { useHasRole, useSession } from "../lib/session";
+import { useAboutStore } from "../stores/about";
 import { usePreferencesStore } from "../stores/preferences";
 import { useWorkspaceStore } from "../stores/workspace";
 import type { OpenPanelRequest } from "../stores/workspace";
@@ -14,6 +15,7 @@ export function UserMenu() {
   const openPanel = useWorkspaceStore((s) => s.openPanel);
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const showAbout = useAboutStore((s) => s.show);
   const vault = useQuery({
     queryKey: queryKeys.vault,
     queryFn: ({ signal }) => apiClient.getVaultStatus(signal),
@@ -107,6 +109,20 @@ export function UserMenu() {
           {isAdmin
             ? item("Audit log", { id: "audit", component: "audit", title: "Audit log" })
             : null}
+          {isAdmin
+            ? item("Directory (AD / LDAP)", {
+                id: "directory",
+                component: "directory",
+                title: "Directory",
+              })
+            : null}
+          {isAdmin
+            ? item("HTTPS certificate", {
+                id: "certificate",
+                component: "certificate",
+                title: "HTTPS certificate",
+              })
+            : null}
           {item("Settings", { id: "settings", component: "settings", title: "Settings" })}
           {item("Account security", { id: "security", component: "security", title: "Security" })}
           {item("Server", { id: "server", component: "server", title: "Server" })}
@@ -143,6 +159,17 @@ export function UserMenu() {
               Lock vault now
             </button>
           ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            className="block w-full px-3 py-1.5 text-left text-sm pointer-coarse:py-3 hover:bg-slate-100 dark:hover:bg-slate-800"
+            onClick={() => {
+              setOpen(false);
+              showAbout();
+            }}
+          >
+            Help &amp; About
+          </button>
           <hr className="my-1 border-slate-200 dark:border-slate-700" />
           <button
             type="button"

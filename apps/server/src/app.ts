@@ -51,6 +51,8 @@ import { accessRoutes } from "./access/routes.js";
 import { accountRoutes } from "./auth/account-routes.js";
 import { MailService } from "./mail/service.js";
 import { SERVER_VERSION } from "./version.js";
+import { BrandingService } from "./branding/service.js";
+import { brandingRoutes } from "./branding/routes.js";
 import { preferenceRoutes } from "./auth/preference-routes.js";
 import { DiscoveryManager } from "./discovery/manager.js";
 import { discoveryRoutes } from "./discovery/routes.js";
@@ -446,6 +448,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     tls,
     access,
     mail,
+    branding: new BrandingService(database.db, SERVER_VERSION, now),
     closeUnauthorizedSessions: () => {
       hub.closeWhere(
         (client) => client.deviceId !== undefined && !mayAccess(client.userId, client.deviceId),
@@ -589,6 +592,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(importRoutes, { ctx });
   await app.register(recordingRoutes, { ctx });
   await app.register(recordingStorageRoutes, { ctx });
+  await app.register(brandingRoutes, { ctx });
 
   const webRoot = config.webDistDir === undefined ? undefined : resolve(config.webDistDir);
   if (webRoot !== undefined) {

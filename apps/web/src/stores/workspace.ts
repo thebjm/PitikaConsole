@@ -18,6 +18,8 @@ export type PanelKind =
   | "sessions"
   | "services"
   | "settings"
+  | "directory"
+  | "certificate"
   | "discovery"
   | "import"
   | "recordings"

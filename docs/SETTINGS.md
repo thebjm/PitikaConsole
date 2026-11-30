@@ -1,7 +1,9 @@
 # Server settings (admins)
 
-Settings → **Server (admins)** has these sections next to the personal appearance settings. Only
-admins see them; every change is written to the audit log.
+Settings → **Server (admins)** has most of these sections next to the personal appearance
+settings. **AD / LDAP sign-in** and **HTTPS certificate** have their own pages in the user menu
+(**Directory (AD / LDAP)** and **HTTPS certificate**, also in Ctrl+K). Only admins see them; every
+change is written to the audit log.
 
 | Section                | What it changes                            | Takes effect                     | Audit action                                                            |
 | ---------------------- | ------------------------------------------ | -------------------------------- | ----------------------------------------------------------------------- |
@@ -9,9 +11,11 @@ admins see them; every change is written to the audit log.
 | Password complexity    | Sign-in and master password policies       | next password change / sign-in   | `settings.update`                                                       |
 | Vault auto-lock        | Idle time before a session's vault locks   | at once                          | `settings.update`                                                       |
 | E-mail (SMTP)          | Optional mail for authenticator reset      | at once                          | `settings.mail.update`, `settings.mail.test`                            |
-| AD / LDAP sign-in      | Directory login, group → role mapping      | next sign-in                     | `settings.ldap.update`, `settings.ldap.test`, `settings.ldap.test_user` |
-| HTTPS certificate      | Certificate the built-in HTTPS server uses | new connections, without restart | `settings.tls.upload`, `settings.tls.self_signed`                       |
+| AD / LDAP sign-in ¹    | Directory login, group → role mapping      | next sign-in                     | `settings.ldap.update`, `settings.ldap.test`, `settings.ldap.test_user` |
+| HTTPS certificate ¹    | Certificate the built-in HTTPS server uses | new connections, without restart | `settings.tls.upload`, `settings.tls.self_signed`                       |
 | Audit log → **Export** | (Audit page) download of all matching rows | —                                | `audit.export`                                                          |
+
+¹ Own page in the user menu: **Directory (AD / LDAP)** and **HTTPS certificate**.
 
 ## Vault auto-lock
 
@@ -127,6 +131,13 @@ screen, newest first, up to 100,000 rows (XLSX: 50,000). The response headers
 | Excel  | `.xlsx`   | real OOXML workbook, bold frozen header, auto-filter; same formula protection |
 | Syslog | `.log`    | RFC 5424 lines, facility authpriv, structured data `[pitika@32473 …]`         |
 | CEF    | `.cef`    | ArcSight Common Event Format, one event per line                              |
+
+## Organisation branding (superuser only)
+
+Organisation logo (PNG / JPEG / WebP, ≤ 1 MB, ≤ 4096 × 4096 px, no SVG) and name, shown in the
+header, on the sign-in screens, on the Welcome tab and as the browser tab icon; **Reset to
+default** goes back to PitikaConsole. Other admins see the section read-only. The copyright
+footer and Help → About are fixed. Details: [BRANDING.md](BRANDING.md).
 
 ## Superuser, password complexity, e-mail (SMTP), old shared master password
 

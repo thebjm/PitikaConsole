@@ -297,6 +297,12 @@ the remote engine shared folder (`PITIKA_RECORDING_LOCAL_DIR`).
 
 Migration `0007_users_vault_access` adds these and the Everyone → All devices grant.
 
+### Branding (org-branding-copyright)
+
+- `branding`: one row (`id = "org"`): organisation name, logo bytes, type, SHA-256, pixel size,
+  updated at/by. Migration `0008_org_branding`. The copyright notice is not stored: it is a
+  constant in `packages/shared/src/branding.ts`. See [BRANDING.md](BRANDING.md).
+
 ## 6. API outline (`/api/v1`)
 
 All bodies are JSON validated by zod schemas in `packages/shared`. "Role" is the minimum role.
@@ -350,6 +356,8 @@ All bodies are JSON validated by zod schemas in `packages/shared`. "Role" is the
 | `POST /settings/ldap/test`, `POST /settings/ldap/test-user`                                                                                       | admin, rate-limited                  | settings    | Test bind/search and a user login with unsaved values; creates nothing                                         |
 | `GET /settings/tls`, `PUT /settings/tls/certificate`, `POST /settings/tls/self-signed`                                                            | admin                                | settings    | Certificate details; upload PEM/PFX (key must match); new self-signed; hot reload                              |
 | `GET /tls/certificate.pem`                                                                                                                        | none                                 | settings    | The public certificate the server presents (to trust it)                                                       |
+| `GET /branding`, `GET /branding/logo?v=`                                                                                                          | none                                 | branding    | Organisation name + logo URL (sign-in screen, tab icon); logo file with content-hash caching                   |
+| `PUT /branding`, `DELETE /branding`                                                                                                               | superuser                            | branding    | Set name / logo (PNG, JPEG, WebP ≤ 1 MB, no SVG) or reset; audited `settings.branding.*` (see BRANDING.md)     |
 
 ## 7. Security model
 

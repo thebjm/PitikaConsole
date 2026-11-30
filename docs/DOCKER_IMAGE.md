@@ -66,7 +66,7 @@ docker ps                            # STATUS shows (healthy) after ~20 s
 ```
 
 Open `https://192.168.77.129:8443` (or `https://localhost:8443` through the SSH tunnel). The browser
-warns about the self-signed certificate until you trust it: Settings → HTTPS certificate →
+warns about the self-signed certificate until you trust it: user menu → HTTPS certificate →
 **Download current certificate**, then follow the steps in [SETTINGS.md](SETTINGS.md). A fresh
 volume starts the first-run wizard (admin account, 2FA, vault password).
 
