@@ -9,7 +9,7 @@ import type {
   VaultAccessState,
 } from "@pitikaconsole/shared";
 import type { Db } from "../db/index.js";
-import { sessions, users } from "../db/schema.js";
+import { accessGrants, sessions, users } from "../db/schema.js";
 import type { SessionRow, UserRow } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { nowIso, randomToken, sha256Hex, uuidv7 } from "../lib/ids.js";
@@ -345,6 +345,57 @@ export class AuthService {
     };
     this.db.insert(users).values(row).run();
     return row;
+  }
+
+  /**
+   * Delete a user for good. Disable is the reversible option. Same rules as disabling them:
+   * never yourself, never the superuser, never the last active (local) admin, and with a
+   * superuser only they may delete another admin. Their sessions, vault key copy, recovery codes,
+   * reset links, preferences, group memberships and 2FA rules go with the row (ON DELETE CASCADE);
+   * device-access grants are removed here (they are not foreign keys). Audit entries, recordings
+   * and scan reports keep the username they were written with, so the history stays readable.
+   * The vault check (never delete the only copy of the vault key) is the caller's job.
+   */
+  deleteUser(id: string, actor: Actor): UserRow {
+    const user = this.assertCanDelete(id, actor);
+    this.db.transaction((tx) => {
+      tx.delete(accessGrants)
+        .where(and(eq(accessGrants.principalType, "user"), eq(accessGrants.principalId, id)))
+        .run();
+      tx.delete(users).where(eq(users.id, id)).run();
+    });
+    return user;
+  }
+
+  /** The account rules for deleteUser, without deleting (the route checks the vault next). */
+  assertCanDelete(id: string, actor: Actor): UserRow {
+    const user = this.findUser(id);
+    if (user === undefined) throw notFound("No such user");
+    if (user.id === actor.id) {
+      throw conflict("You cannot delete your own account", "cannot_modify_self");
+    }
+    if (user.isSuperuser) {
+      throw forbidden(
+        "The organisation head (superuser) cannot be deleted. Transfer the superuser role first.",
+        "superuser_protected",
+      );
+    }
+    this.assertCanManage(actor, user, { demoteOrDisable: true, sensitive: true });
+    if (user.role === "admin" && !user.disabled && this.countActiveAdmins(id) === 0) {
+      throw conflict("At least one active admin must remain", "last_admin");
+    }
+    if (
+      user.source === "local" &&
+      user.role === "admin" &&
+      !user.disabled &&
+      this.countActiveLocalAdmins(id) === 0
+    ) {
+      throw conflict(
+        "At least one active local admin must remain, so you can still sign in if AD/LDAP is down",
+        "last_local_admin",
+      );
+    }
+    return user;
   }
 
   /** Remove a user that was created moments ago (first-run setup rollback only). */

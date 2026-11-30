@@ -146,6 +146,16 @@ export class Vault {
     return row.mustChange ? "must_change" : "active";
   }
 
+  /**
+   * True when this user holds the only copy of the vault key and the old shared master password
+   * no longer opens it: deleting them would make every saved credential unreadable for good.
+   */
+  isOnlyKeyHolder(userId: string): boolean {
+    if (this.userKey(userId) === undefined) return false;
+    if (this.legacySharedPasswordOpen()) return false;
+    return this.usersWithAccess() === 1;
+  }
+
   usersWithAccess(): number {
     return this.options.db.select({ id: vaultUserKeys.userId }).from(vaultUserKeys).all().length;
   }

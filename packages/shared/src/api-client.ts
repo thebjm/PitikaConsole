@@ -257,6 +257,8 @@ export interface ApiClient {
   listUsers(signal?: AbortSignal): Promise<User[]>;
   createUser(body: CreateUserRequest): Promise<User>;
   updateUser(id: string, body: UpdateUserRequest): Promise<User>;
+  /** Delete a user for good (Disable is the reversible option). The audit log keeps their name. */
+  deleteUser(id: string): Promise<void>;
 
   getVaultStatus(signal?: AbortSignal): Promise<VaultStatus>;
   unlockVault(masterPassword: string, newMasterPassword?: string): Promise<VaultStatus>;
@@ -569,6 +571,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     listUsers: async (signal) => (await get(API_ROUTES.users, UserListSchema, signal)).items,
     createUser: (body) => send("POST", API_ROUTES.users, UserSchema, body),
     updateUser: (id, body) => send("PATCH", `${API_ROUTES.users}/${enc(id)}`, UserSchema, body),
+    deleteUser: (id) => remove(`${API_ROUTES.users}/${enc(id)}`),
 
     getVaultStatus: (signal) => get(API_ROUTES.vaultStatus, VaultStatusSchema, signal),
     unlockVault: (masterPassword, newMasterPassword) =>

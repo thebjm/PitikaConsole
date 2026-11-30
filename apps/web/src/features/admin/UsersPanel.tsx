@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RoleSchema } from "@pitikaconsole/shared";
 import type { Role, UpdateUserRequest, User } from "@pitikaconsole/shared";
 import { REQUIREMENT_LABELS, describeEffective, mfaPolicyKey } from "../../lib/mfaPolicy";
-import { Button, ErrorText, SelectField, TextField } from "../../components/ui";
+import { Button, Dialog, ErrorText, SelectField, TextField } from "../../components/ui";
 import { PasswordChecklist } from "../auth/PasswordChecklist";
 import { apiClient, queryKeys } from "../../lib/api";
 import { useSession } from "../../lib/session";
@@ -135,6 +135,77 @@ function TemporaryMasterPassword({ value, onDone }: { value: string; onDone: () 
   );
 }
 
+/** Permanent delete, confirmed by typing the username. Disable stays the reversible option. */
+function DeleteUserDialog({
+  user,
+  open,
+  onClose,
+}: {
+  user: User;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [typed, setTyped] = useState("");
+  const remove = useMutation({
+    mutationFn: () => apiClient.deleteUser(user.id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.users });
+      setTyped("");
+      onClose();
+    },
+  });
+  const close = () => {
+    setTyped("");
+    remove.reset();
+    onClose();
+  };
+  const matches = typed === user.username;
+  return (
+    <Dialog open={open} title={`Delete ${user.username}?`} onClose={close}>
+      <div className="space-y-3 text-sm">
+        <p>
+          This permanently deletes the account: their sign-in, 2FA, vault access, group memberships
+          and device access go, and their open sessions end. It cannot be undone.
+        </p>
+        <p className="text-xs text-slate-500">
+          To keep the account but stop them signing in, use <strong>Disable</strong> instead (you
+          can enable it again later). The audit log, recordings and scan reports keep their name.
+        </p>
+        {user.source === "ldap" ? (
+          <p className="text-xs text-amber-700 dark:text-amber-400">
+            This is an AD/LDAP user: if their directory groups still give them access, signing in
+            again creates a new account for them. Remove them from those groups to keep them out.
+          </p>
+        ) : null}
+        <TextField
+          label={`Type ${user.username} to confirm`}
+          value={typed}
+          autoComplete="off"
+          onChange={(e) => {
+            setTyped(e.target.value);
+          }}
+        />
+        <ErrorText error={remove.error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            disabled={!matches || remove.isPending}
+            onClick={() => {
+              remove.mutate();
+            }}
+          >
+            Delete user
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 function UserRow({
   user,
   isSelf,
@@ -154,6 +225,7 @@ function UserRow({
     (user.isSuperuser === true && !isSelf) ||
     (superuserExists && !iAmSuperuser && user.role === "admin" && !isSelf);
   const [temporary, setTemporary] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.users });
   };
@@ -257,6 +329,17 @@ function UserRow({
               {user.disabled ? "Enable" : "Disable"}
             </Button>
           ) : null}
+          {!isSelf && !protectedRow && user.isSuperuser !== true ? (
+            <Button
+              variant="ghost"
+              title="Delete this account permanently (Disable is reversible)"
+              onClick={() => {
+                setDeleting(true);
+              }}
+            >
+              <span className="text-rose-700 dark:text-rose-400">Delete</span>
+            </Button>
+          ) : null}
           {user.locked === true && !protectedRow ? (
             <Button
               variant="ghost"
@@ -332,6 +415,13 @@ function UserRow({
           />
         ) : null}
         <ErrorText error={update.error ?? grant.error ?? revoke.error} />
+        <DeleteUserDialog
+          user={user}
+          open={deleting}
+          onClose={() => {
+            setDeleting(false);
+          }}
+        />
       </td>
     </tr>
   );
@@ -385,8 +475,9 @@ export function UsersPanel() {
         Admins manage users; operators manage the devices allocated to them; viewers can only look.
         Everyone unlocks the shared vault with their own master password: give new users vault
         access here (your vault must be unlocked). The superuser (organisation head) is the only one
-        who can reset existing vault access, make admins or change other admins. Users are disabled
-        rather than deleted so the audit log stays complete.
+        who can reset existing vault access, make admins or change other admins. Disable stops
+        someone signing in and can be undone; Delete removes the account for good (the audit log
+        keeps their name).
       </p>
       <ErrorText error={users.error} />
       <div className="overflow-x-auto">

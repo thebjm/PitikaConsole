@@ -365,6 +365,41 @@ describe("AD / LDAP sign-in", () => {
     );
   });
 
+  it("deletes a directory user locally; they come back as a new account at their next sign-in", async () => {
+    const { app, admin, clock } = await setup();
+    const asha = "Asha-AD-pass-1";
+    const first = new TestClient(app);
+    expect(
+      (await first.post("/api/v1/auth/login", { username: "asha", password: asha })).statusCode,
+    ).toBe(200);
+    const oldId = app.ctx.auth.findUserByName("asha")?.id ?? "";
+    // An LDAP admin still cannot delete the only local admin.
+    const ravi = new TestClient(app);
+    await ravi.post("/api/v1/auth/login", { username: "ravi", password: "Ravi-AD-pass-1" });
+    const enroll = await ravi.post("/api/v1/auth/mfa/enroll");
+    const { secret } = enroll.json<{ secret: string }>();
+    await ravi.post("/api/v1/auth/mfa/verify", { code: totpCode(secret, clock.now()) });
+    clock.advance(30_000);
+    const localAdmin = app.ctx.auth.findUserByName(ADMIN.username)?.id ?? "";
+    const blocked = await ravi.delete(`/api/v1/users/${localAdmin}`);
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json()).toMatchObject({ error: { code: "last_local_admin" } });
+
+    expect((await admin.delete(`/api/v1/users/${oldId}`)).statusCode).toBe(204);
+    expect(app.ctx.auth.findUserByName("asha")).toBeUndefined();
+    expect((await first.get("/api/v1/auth/me")).statusCode).toBe(401);
+    const entry = app.ctx.audit.list({ limit: 5, action: "user.delete" }).items[0];
+    expect(entry?.detail).toMatchObject({ username: "asha", source: "ldap" });
+    // The directory still maps her group, so signing in again creates a fresh account.
+    const again = new TestClient(app);
+    expect(
+      (await again.post("/api/v1/auth/login", { username: "asha", password: asha })).statusCode,
+    ).toBe(200);
+    const recreated = app.ctx.auth.findUserByName("asha");
+    expect(recreated?.source).toBe("ldap");
+    expect(recreated?.id).not.toBe(oldId);
+  });
+
   it("does not try the directory with an empty password", async () => {
     const { app, dir } = await setup();
     dir.calls = [];

@@ -14,6 +14,35 @@ when an existing install is upgraded (including the Docker image).
 | Viewer          | Read-only, and only for allocated devices. Can be given vault access (read-only service panels use saved SSH logins).                                                                             |
 
 Admins cannot demote, disable, reset the password, 2FA or vault access of, or delete the superuser.
+See [Disable or delete a user](#disable-or-delete-a-user).
+
+## Disable or delete a user
+
+Users → the user's row has two options:
+
+- **Disable** (reversible): the account stays, but they cannot sign in and their open sessions end.
+  **Enable** brings them back with everything as it was.
+- **Delete** (permanent): type the username to confirm. Their sign-in, 2FA authenticator and
+  recovery codes, reset links, vault access (their own copy of the vault key), preferences, user
+  group memberships, device-access rules and 2FA policy rules are removed, and every open session,
+  terminal and tunnel of theirs ends. The username can be used again for a new account.
+
+What stays: the audit log is append-only, so their entries remain and still show their username;
+the deletion itself is logged as `user.delete` with their username and role. Session recordings
+and vulnerability-scan reports they made are kept and keep their name (the Recordings list shows
+"deleted user _name_"). Credentials they saved belong to the shared vault, so everyone else with
+vault access can still use them.
+
+Rules (the same as for disabling):
+
+- Nobody can delete themselves, and nobody can delete the superuser (transfer the role first).
+- Once a superuser exists, only the superuser can delete another admin.
+- The last active admin, and the last active local admin, cannot be deleted.
+- **Vault safety:** someone who holds the **only** copy of the vault key cannot be deleted, because
+  every saved credential would become unreadable for good. Give another user vault access first.
+- **AD/LDAP users:** deleting removes only the PitikaConsole account. If their directory groups
+  still give them access, their next sign-in creates a new account; remove them from those groups
+  (or disable them instead) to keep them out.
 
 ## Per-user vault master password
 
