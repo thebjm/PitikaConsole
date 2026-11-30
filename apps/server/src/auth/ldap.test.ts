@@ -509,4 +509,40 @@ describe("AD / LDAP sign-in", () => {
     });
     expect(again.json()).toMatchObject({ state: "mfa_enrollment_required" });
   });
+  it("2FA off: a directory user with an authenticator goes straight in", async () => {
+    const { app, admin, clock } = await setup();
+    const me = (await admin.get("/api/v1/auth/me")).json<{ user: { id: string } }>();
+    const designate = await admin.post("/api/v1/superuser", {
+      userId: me.user.id,
+      email: "head@example.test",
+    });
+    expect(designate.statusCode, designate.body).toBe(200);
+    const asha = new TestClient(app);
+    await asha.post("/api/v1/auth/login", { username: "asha", password: "Asha-AD-pass-1" });
+    const enroll = await asha.post("/api/v1/auth/mfa/enroll");
+    const { secret } = enroll.json<{ secret: string }>();
+    expect(
+      (await asha.post("/api/v1/auth/mfa/verify", { code: totpCode(secret, clock.now()) }))
+        .statusCode,
+    ).toBe(200);
+    clock.advance(30_000);
+    const pending = await new TestClient(app).post("/api/v1/auth/login", {
+      username: "asha",
+      password: "Asha-AD-pass-1",
+    });
+    expect(pending.json()).toMatchObject({ state: "mfa_pending" });
+    const saved = await admin.put("/api/v1/settings/mfa-policy", {
+      mode: "off",
+      defaultRequirement: "required",
+      roles: {},
+      groups: [],
+      users: [],
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const off = await new TestClient(app).post("/api/v1/auth/login", {
+      username: "asha",
+      password: "Asha-AD-pass-1",
+    });
+    expect(off.json()).toMatchObject({ state: "authenticated" });
+  });
 });

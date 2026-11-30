@@ -142,8 +142,9 @@ footer and Help → About are fixed. Details: [BRANDING.md](BRANDING.md).
 
 ## Two-factor authentication (superuser only)
 
-² Required for everyone (the default under Compose / LAN), Optional for everyone, or Custom: a
-default plus rules for roles, user groups and single users. Other admins see it read-only; Users
+² Required for everyone (the default under Compose / LAN), Optional for everyone (each user
+decides), Off for everyone (nobody is asked for a code), or Custom: a default plus rules for
+roles, user groups and single users. Other admins see it read-only; Users
 shows each person's effective rule. A non-blocking warning appears when the server is on the
 network and the policy lets anyone sign in without 2FA. Details:
 [USERS_AND_ACCESS.md](USERS_AND_ACCESS.md#two-factor-authentication-policy).

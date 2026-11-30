@@ -3,6 +3,7 @@ import { REQUIRED_FOR_EVERYONE, resolveMfaRequirement } from "@pitikaconsole/sha
 import type {
   MfaEffective,
   MfaPolicy,
+  MfaRequirement,
   MfaResolution,
   Role,
   UpdateMfaPolicyRequest,
@@ -167,6 +168,11 @@ export class MfaPolicyStore {
     return this.resolve(user).required;
   }
 
+  /** "required", "optional" (the user decides) or "off" (never asked for a code). */
+  requirement(user: MfaSubjectRow): MfaRequirement {
+    return this.resolve(user).requirement;
+  }
+
   /** Every user's effective requirement, for the policy page and the Users list. */
   effectiveForAll(policy: MfaPolicy = this.get().policy): MfaEffective[] {
     const all = this.db.select({ id: users.id, role: users.role }).from(users).all();
@@ -187,6 +193,7 @@ export class MfaPolicyStore {
       });
       return {
         userId: user.id,
+        requirement: result.requirement,
         required: result.required,
         source: result.source,
         ...(result.groupId === undefined ? {} : { groupId: result.groupId }),

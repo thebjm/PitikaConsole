@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { MfaRequirementSchema, RoleSchema, policyAllowsSkipping } from "@pitikaconsole/shared";
+import {
+  MfaRequirementSchema,
+  RoleSchema,
+  policyAllowsSkipping,
+  policyTurnsOff,
+} from "@pitikaconsole/shared";
 import type {
   MfaPolicy,
   MfaPolicyMode,
@@ -13,7 +18,12 @@ import type {
 import { Button, ErrorText, SelectField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
 import { useSession } from "../../lib/session";
-import { LAN_WARNING, mfaPolicyKey } from "../../lib/mfaPolicy";
+import {
+  LAN_WARNING,
+  LAN_WARNING_OFF,
+  REQUIREMENT_LABELS,
+  mfaPolicyKey,
+} from "../../lib/mfaPolicy";
 
 const SECTION = "rounded-lg border border-slate-200 p-4 dark:border-slate-800";
 const HINT = "mt-1 text-xs text-slate-500 dark:text-slate-400";
@@ -27,7 +37,12 @@ const MODES: { mode: MfaPolicyMode; label: string; hint: string }[] = [
   {
     mode: "optional",
     label: "Optional for everyone",
-    hint: "Each person decides on their own Account page whether to turn 2FA on.",
+    hint: "Each user decides on their own Account page. People who set up 2FA are still asked for a code until they turn it off.",
+  },
+  {
+    mode: "off",
+    label: "Off for everyone",
+    hint: "Nobody is asked for a code at sign-in, even with 2FA set up. Authenticators and recovery codes are kept, so turning 2FA back on asks for codes again.",
   },
   {
     mode: "custom",
@@ -36,9 +51,11 @@ const MODES: { mode: MfaPolicyMode; label: string; hint: string }[] = [
   },
 ];
 
-const REQUIREMENT_LABELS: Record<MfaRequirement, string> = {
-  required: "Required",
-  optional: "Optional",
+/** Rule choices spell out what Optional and Off mean. */
+const CHOICE_LABELS: Record<MfaRequirement, string> = {
+  required: REQUIREMENT_LABELS.required,
+  optional: `${REQUIREMENT_LABELS.optional} (each user decides)`,
+  off: `${REQUIREMENT_LABELS.off} (nobody is asked for a code)`,
 };
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -73,7 +90,7 @@ function RequirementSelect({
       {allowInherit === true ? <option value="">No rule (use the default)</option> : null}
       {MfaRequirementSchema.options.map((requirement) => (
         <option key={requirement} value={requirement}>
-          {REQUIREMENT_LABELS[requirement]}
+          {CHOICE_LABELS[requirement]}
         </option>
       ))}
     </SelectField>
@@ -187,7 +204,9 @@ function PolicyForm({
     setDraft({ ...policy, ...patch });
   };
   const lanRisk = saved.lanExposed && policyAllowsSkipping(policy);
+  const lanOff = saved.lanExposed && policyTurnsOff(policy);
   const mustUse = saved.effective.filter((e) => e.required).length;
+  const offCount = saved.effective.filter((e) => e.requirement === "off").length;
 
   return (
     <>
@@ -197,8 +216,8 @@ function PolicyForm({
           data-testid="mfa-lan-warning"
           className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
         >
-          {LAN_WARNING}. This server is reachable on your network (LAN mode); consider keeping 2FA
-          required, at least for admins.
+          {lanOff ? LAN_WARNING_OFF : LAN_WARNING}. This server is reachable on your network (LAN
+          mode); consider keeping 2FA required, at least for admins.
         </p>
       ) : null}
       <fieldset className="mt-3 space-y-2" disabled={disabled}>
@@ -277,8 +296,9 @@ function PolicyForm({
             }}
           />
           <p className={HINT}>
-            Which rule wins: a user&apos;s own rule, then any group or role saying Required, then a
-            group or role saying Optional, then the default.
+            Which rule wins: a user&apos;s own rule, then any group or role saying Required, then
+            Optional, then Off, then the default. Optional = each user decides; Off = nobody is
+            asked for a code.
           </p>
         </div>
       ) : null}
@@ -308,8 +328,9 @@ function PolicyForm({
       <ErrorText error={save.error} />
       <p className={HINT} data-testid="mfa-policy-summary">
         Saved policy: {mustUse} of {saved.effective.length}{" "}
-        {saved.effective.length === 1 ? "account must" : "accounts must"} use 2FA. Each user&apos;s
-        rule is shown in Admin → Users.
+        {saved.effective.length === 1 ? "account must" : "accounts must"} use 2FA
+        {offCount > 0 ? `; 2FA is off for ${String(offCount)}` : ""}. Each user&apos;s rule is shown
+        in Admin → Users.
         {saved.source === "initial" ? ` Starting default: ${saved.initialReason}` : ""}
       </p>
     </>
@@ -341,8 +362,9 @@ export function MfaPolicySection() {
         Two-factor authentication
       </h2>
       <p className={HINT}>
-        Who must use an authenticator app at sign-in, for local and AD/LDAP accounts alike. People
-        who already set up 2FA keep being asked for it until they turn it off themselves.
+        Who is asked for a code from an authenticator app at sign-in, for local and AD/LDAP accounts
+        alike. Optional: each user decides, and people who set up 2FA keep being asked until they
+        turn it off. Off: nobody is asked for a code.
       </p>
       {!canEdit ? (
         <p className="mt-2 text-xs text-amber-700 dark:text-amber-400" data-testid="mfa-readonly">

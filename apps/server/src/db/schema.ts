@@ -511,11 +511,13 @@ export type VulnFindingRow = typeof vulnFindings.$inferSelect;
  */
 export const mfaPolicy = sqliteTable("mfa_policy", {
   id: integer("id").primaryKey(),
-  mode: text("mode", { enum: ["required", "optional", "custom"] }).notNull(),
-  defaultRequirement: text("default_requirement", { enum: ["required", "optional"] }).notNull(),
+  mode: text("mode", { enum: ["required", "optional", "off", "custom"] }).notNull(),
+  defaultRequirement: text("default_requirement", {
+    enum: ["required", "optional", "off"],
+  }).notNull(),
   /** Custom mode: {"admin":"required",...}; missing roles have no rule. */
   roleRules: text("role_rules", { mode: "json" })
-    .$type<Partial<Record<"admin" | "operator" | "viewer", "required" | "optional">>>()
+    .$type<Partial<Record<"admin" | "operator" | "viewer", "required" | "optional" | "off">>>()
     .notNull(),
   updatedAt: text("updated_at").notNull(),
   updatedBy: text("updated_by"),
@@ -526,7 +528,7 @@ export const mfaUserRules = sqliteTable("mfa_user_rules", {
   userId: text("user_id")
     .primaryKey()
     .references(() => users.id, { onDelete: "cascade" }),
-  requirement: text("requirement", { enum: ["required", "optional"] }).notNull(),
+  requirement: text("requirement", { enum: ["required", "optional", "off"] }).notNull(),
 });
 
 /** Custom 2FA rule for one user group; removed with the group. */
@@ -534,5 +536,5 @@ export const mfaGroupRules = sqliteTable("mfa_group_rules", {
   groupId: text("group_id")
     .primaryKey()
     .references(() => userGroups.id, { onDelete: "cascade" }),
-  requirement: text("requirement", { enum: ["required", "optional"] }).notNull(),
+  requirement: text("requirement", { enum: ["required", "optional", "off"] }).notNull(),
 });

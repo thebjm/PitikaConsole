@@ -48,10 +48,12 @@ server like a bastion host.
   5 wrong codes end the half-signed-in session. Enrolment shows an otpauth URI and a QR code
   (SVG rendered server-side) and must be confirmed with a valid code.
 - MFA policy: set by the superuser in Settings → **Two-factor authentication** (Required for
-  everyone / Optional for everyone / Custom with per-role, per-group and per-user rules; table
+  everyone / Optional for everyone / Off for everyone / Custom with per-role, per-group and
+  per-user rules; table
   `mfa_policy` + `mfa_user_rules` + `mfa_group_rules`, migration `0010`). Whoever the policy
   requires must enrol — until they do, their session can only enrol, view itself or log out.
-  Anyone who has an authenticator is always asked for it. Until a policy is saved the starting
+  Anyone who has an authenticator is asked for it unless the policy is **Off** for them; Off skips
+  the code prompt but keeps the authenticator (audited as `mfa: "skipped_by_policy"`). Until a policy is saved the starting
   default applies: **every user** must enrol when the server binds to a non-loopback address or
   `PITIKA_REQUIRE_MFA_FOR_ALL=true`, otherwise **admins** must. Every policy change
   (`settings.mfa_policy.update`, with before/after) and every user turning 2FA on (`mfa.enroll`)

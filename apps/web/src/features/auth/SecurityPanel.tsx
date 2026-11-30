@@ -264,6 +264,18 @@ function TwoFactorSection() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.me });
     },
   });
+  if (session.user.mfaRequirement === "off") {
+    return (
+      <div className="max-w-sm space-y-2" data-testid="mfa-off-by-admin">
+        <p>Two-factor authentication is turned off by your administrator.</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {session.user.mfaEnabled
+            ? "You are not asked for a code at sign-in. Your authenticator app and recovery codes are kept and work again if 2FA is turned back on."
+            : "You are not asked for a code at sign-in."}
+        </p>
+      </div>
+    );
+  }
   if (!session.user.mfaEnabled) {
     if (enrolling) {
       return (

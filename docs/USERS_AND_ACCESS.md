@@ -72,17 +72,19 @@ the same. AD/LDAP sign-in passwords are managed by the directory and are not che
 
 ## Two-factor authentication policy
 
-Settings → **Two-factor authentication** decides who must use an authenticator app. Admins can
-see it; only the **superuser** can change it. It applies to local and AD/LDAP accounts alike.
+Settings → **Two-factor authentication** decides who is asked for a code from an authenticator
+app. Admins can see it; only the **superuser** can change it. It applies to local and AD/LDAP
+accounts alike.
 
-| Mode                      | What happens                                                                        |
-| ------------------------- | ----------------------------------------------------------------------------------- |
-| **Required for everyone** | Everyone must use 2FA. People without it set it up at their next sign-in.           |
-| **Optional for everyone** | Each person decides under Account security whether to turn 2FA on.                  |
-| **Custom**                | A default (Required / Optional) plus rules for roles, user groups and single users. |
+| Mode                      | What happens                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| **Required for everyone** | Everyone must use 2FA. People without it set it up at their next sign-in.            |
+| **Optional for everyone** | Each user decides under Account security whether to turn 2FA on.                     |
+| **Off for everyone**      | Nobody is asked for a code at sign-in, even with 2FA set up (the real off switch).   |
+| **Custom**                | A default (Required / Optional / Off) plus rules for roles, groups and single users. |
 
 In Custom mode the rule that wins is, in order: the **user's own rule**, then **any group or role
-saying Required**, then **a group or role saying Optional**, then the **default**. AD/LDAP users
+saying Required**, then **Optional**, then **Off**, then the **default**. AD/LDAP users
 are matched by the PitikaConsole user groups they are in (synced at each directory sign-in). Users
 → **2FA policy** shows the effective rule for each person and which rule decided it. Deleting a
 user or group removes its rule.
@@ -96,11 +98,20 @@ user or group removes its rule.
 - **Required for someone without 2FA:** they set it up at their next sign-in. People already waiting
   on the "set up 2FA" screen are let through as soon as a saved policy no longer requires it.
 - **Required for someone with 2FA:** they cannot turn it off.
+- **Off for someone (with or without 2FA):** they sign in with their password only and are never
+  forced to set 2FA up. Their authenticator and recovery codes are **kept**, so when the superuser
+  switches back to Required or Optional they are asked for codes from the same app again. Their
+  Account security page says "Two-factor authentication is turned off by your administrator" and
+  hides the turn on / off buttons. Anyone half-signed-in at the code prompt when 2FA goes off is
+  signed out of that half-finished sign-in and goes straight in at the next try.
 - **Audit log:** `settings.mfa_policy.update` (policy before / after), `mfa.enroll` (turned on),
-  `mfa.disable` (turned off, or a refused / failed attempt).
+  `mfa.disable` (turned off, or a refused / failed attempt). A sign-in while 2FA is off records
+  `mfa: "skipped_by_policy"` (they have an authenticator that was not asked for) or
+  `mfa: "off_by_policy"`.
 - **LAN warning:** when the server is reachable on the network and the policy lets anyone sign in
   without 2FA, the page shows "Accounts without 2FA can be signed into with only a password from
-  your network". It does not block saving.
+  your network"; when 2FA is off for anyone it says "2FA is off: accounts can be signed into with
+  only a password from your network". It does not block saving.
 
 **Starting default (before the superuser saves a policy):** Required for everyone when the server
 listens beyond loopback (Docker Compose / LAN mode — always the case inside the container) or

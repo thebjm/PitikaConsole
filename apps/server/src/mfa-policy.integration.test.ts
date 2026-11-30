@@ -76,7 +76,7 @@ describe("2FA policy resolver (shared)", () => {
 
   it("required / optional ignore every rule", () => {
     const rules = { users: [{ userId: "u1", requirement: "optional" as const }] };
-    expect(resolveMfaRequirement(policy({ ...rules, mode: "required" }), subject)).toEqual({
+    expect(resolveMfaRequirement(policy({ ...rules, mode: "required" }), subject)).toMatchObject({
       required: true,
       source: "everyone",
     });
@@ -94,21 +94,21 @@ describe("2FA policy resolver (shared)", () => {
     // A required group beats an optional one.
     expect(
       resolveMfaRequirement(policy({ groups, defaultRequirement: "optional" }), subject),
-    ).toEqual({ required: true, source: "group", groupId: "g-req" });
+    ).toMatchObject({ required: true, source: "group", groupId: "g-req" });
     // The user's own rule beats every group.
     expect(
       resolveMfaRequirement(
         policy({ groups, users: [{ userId: "u1", requirement: "optional" }] }),
         subject,
       ),
-    ).toEqual({ required: false, source: "user" });
+    ).toMatchObject({ required: false, source: "user" });
     // Optional group beats the default.
     expect(
       resolveMfaRequirement(
         policy({ groups: [optionalGroup], defaultRequirement: "required" }),
         subject,
       ),
-    ).toEqual({ required: false, source: "group", groupId: "g-opt" });
+    ).toMatchObject({ required: false, source: "group", groupId: "g-opt" });
     // A required role beats an optional group; an optional role beats the default.
     expect(
       resolveMfaRequirement(
@@ -116,14 +116,66 @@ describe("2FA policy resolver (shared)", () => {
         subject,
       ).required,
     ).toBe(true);
-    expect(resolveMfaRequirement(policy({ roles: { operator: "optional" } }), subject)).toEqual({
+    expect(
+      resolveMfaRequirement(policy({ roles: { operator: "optional" } }), subject),
+    ).toMatchObject({
       required: false,
       source: "role",
     });
-    expect(resolveMfaRequirement(policy({ defaultRequirement: "optional" }), subject)).toEqual({
+    expect(
+      resolveMfaRequirement(policy({ defaultRequirement: "optional" }), subject),
+    ).toMatchObject({
       required: false,
       source: "default",
     });
+  });
+  it("off: nobody is asked; precedence is required > optional > off for groups and roles", () => {
+    expect(resolveMfaRequirement(policy({ mode: "off" }), subject)).toEqual({
+      requirement: "off",
+      required: false,
+      source: "everyone",
+    });
+    const offGroup = { groupId: "g-opt", requirement: "off" as const };
+    // An off group beats the default...
+    expect(resolveMfaRequirement(policy({ groups: [offGroup] }), subject)).toEqual({
+      requirement: "off",
+      required: false,
+      source: "group",
+      groupId: "g-opt",
+    });
+    // ...but an optional (or required) group or role beats off.
+    expect(
+      resolveMfaRequirement(
+        policy({ groups: [offGroup, { groupId: "g-req", requirement: "optional" }] }),
+        subject,
+      ),
+    ).toMatchObject({ requirement: "optional", source: "group", groupId: "g-req" });
+    expect(
+      resolveMfaRequirement(
+        policy({ groups: [offGroup], roles: { operator: "optional" } }),
+        subject,
+      ),
+    ).toMatchObject({ requirement: "optional", source: "role" });
+    expect(resolveMfaRequirement(policy({ roles: { operator: "off" } }), subject)).toMatchObject({
+      requirement: "off",
+      source: "role",
+    });
+    // The user's own rule beats everything, both ways.
+    expect(
+      resolveMfaRequirement(
+        policy({
+          groups: [{ groupId: "g-req", requirement: "required" }],
+          users: [{ userId: "u1", requirement: "off" }],
+        }),
+        subject,
+      ),
+    ).toMatchObject({ requirement: "off", source: "user" });
+    expect(
+      resolveMfaRequirement(
+        policy({ groups: [offGroup], users: [{ userId: "u1", requirement: "required" }] }),
+        subject,
+      ),
+    ).toMatchObject({ requirement: "required", source: "user" });
   });
 });
 
@@ -378,5 +430,128 @@ describe("2FA policy (Settings → Two-factor authentication)", () => {
       await app.close();
     }
     app = undefined;
+  });
+  it("off for everyone: enrolled people go straight in; back on, the same authenticator works", async () => {
+    const { app, clock } = await start();
+    const { client: head, totpSecret } = await setupHead(app, clock);
+    expect((await signInState(app, ADMIN.username, ADMIN.password)).state).toBe("mfa_pending");
+    const saved = await setPolicy(head, policy({ mode: "off" }));
+    expect(saved.effective.every((e) => e.requirement === "off" && !e.required)).toBe(true);
+    const { client, state } = await signInState(app, ADMIN.username, ADMIN.password);
+    expect(state).toBe("authenticated");
+    // The authenticator and recovery codes are kept, just not asked for.
+    const me = MeResponseSchema.parse((await client.get("/api/v1/auth/me")).json());
+    expect(me.user).toMatchObject({
+      mfaEnabled: true,
+      mfaRequired: false,
+      mfaRequirement: "off",
+      recoveryCodesRemaining: 10,
+    });
+    expect(me.mfaRequiredForAll).toBe(false);
+    // Nobody is forced to enrol either.
+    const op = await createUser(head, "op1", "operator");
+    expect((await signInState(app, "op1", op.password)).state).toBe("authenticated");
+    // Back to required: asked for a code again, and the same authenticator still works.
+    await setPolicy(client, policy({ mode: "required" }));
+    const again = await signInState(app, ADMIN.username, ADMIN.password);
+    expect(again.state).toBe("mfa_pending");
+    const code = await again.client.post("/api/v1/auth/mfa", {
+      code: totpCode(totpSecret, clock.now()),
+    });
+    expect(code.statusCode, code.body).toBe(200);
+    expect(code.json()).toMatchObject({ state: "authenticated" });
+    const audit = AuditPageSchema.parse((await again.client.get("/api/v1/audit?limit=200")).json());
+    const update = audit.items.find(
+      (e) =>
+        e.action === "settings.mfa_policy.update" &&
+        (e.detail as { after?: { mode?: string } } | null)?.after?.mode === "off",
+    );
+    expect(update?.detail).toMatchObject({ turnsMfaOff: true, allowsSignInWithoutMfa: true });
+    // Sign-ins that skipped a saved authenticator say so.
+    const skipped = audit.items.filter(
+      (e) =>
+        e.action === "login" &&
+        e.username === ADMIN.username &&
+        (e.detail as { mfa?: unknown } | null)?.mfa === "skipped_by_policy",
+    );
+    expect(skipped).toHaveLength(1);
+    const opLogin = audit.items.find((e) => e.action === "login" && e.username === "op1");
+    expect(opLogin?.detail).toMatchObject({ mfa: "off_by_policy" });
+  });
+
+  it("off for one group only; an optional role beats an off group", async () => {
+    const { app, clock } = await start();
+    const { client: head } = await setupHead(app, clock);
+    const opA = await createUser(head, "opa", "operator");
+    const viewer = await createUser(head, "viewer1", "viewer");
+    // opa sets up an authenticator while 2FA is optional.
+    await setPolicy(head, policy({ mode: "optional" }));
+    await enrollMfa((await signInState(app, "opa", opA.password)).client, clock);
+    const group = await head.post("/api/v1/user-groups", {
+      name: "Kiosk",
+      memberIds: [opA.id],
+    });
+    expect(group.statusCode, group.body).toBe(201);
+    const groupId = group.json<{ id: string }>().id;
+    const saved = await setPolicy(
+      head,
+      policy({ defaultRequirement: "required", groups: [{ groupId, requirement: "off" }] }),
+    );
+    const of = (id: string) => saved.effective.find((e) => e.userId === id);
+    expect(of(opA.id)).toMatchObject({ requirement: "off", source: "group", groupId });
+    expect(of(viewer.id)).toMatchObject({ requirement: "required", source: "default" });
+    expect((await signInState(app, "opa", opA.password)).state).toBe("authenticated");
+    expect((await signInState(app, "viewer1", viewer.password)).state).toBe(
+      "mfa_enrollment_required",
+    );
+    // The superuser (not in the group) still has to give a code.
+    expect((await signInState(app, ADMIN.username, ADMIN.password)).state).toBe("mfa_pending");
+    const list = (await head.get("/api/v1/users"))
+      .json<{ items: unknown[] }>()
+      .items.map((u) => UserSchema.parse(u));
+    expect(list.find((u) => u.id === opA.id)).toMatchObject({
+      mfaRequirement: "off",
+      mfaEnabled: true,
+    });
+    // Operators optional: optional beats off, so opa's authenticator is asked for again.
+    await setPolicy(
+      head,
+      policy({
+        defaultRequirement: "required",
+        roles: { operator: "optional" },
+        groups: [{ groupId, requirement: "off" }],
+      }),
+    );
+    expect((await signInState(app, "opa", opA.password)).state).toBe("mfa_pending");
+  });
+
+  it("people at the code prompt when 2FA goes off sign in again and go straight in", async () => {
+    const { app, clock } = await start();
+    const { client: head } = await setupHead(app, clock);
+    const waiting = await signInState(app, ADMIN.username, ADMIN.password);
+    expect(waiting.state).toBe("mfa_pending");
+    await setPolicy(head, policy({ mode: "off" }));
+    // That half-finished sign-in is gone (it never got past the password)...
+    expect((await waiting.client.get("/api/v1/auth/me")).statusCode).toBe(401);
+    // ...the superuser's own full session is untouched...
+    expect((await head.get("/api/v1/auth/me")).statusCode).toBe(200);
+    // ...and signing in again goes straight in.
+    expect((await signInState(app, ADMIN.username, ADMIN.password)).state).toBe("authenticated");
+    const audit = AuditPageSchema.parse((await head.get("/api/v1/audit?limit=200")).json());
+    const change = audit.items.find((e) => e.action === "settings.mfa_policy.update");
+    expect(change?.detail).toMatchObject({ endedCodePromptSessions: 1 });
+  });
+
+  it("superuser reset still works when 2FA is off", async () => {
+    const { app, clock } = await start();
+    const { client: head } = await setupHead(app, clock);
+    const op = await createUser(head, "op1", "operator");
+    await enrollMfa((await signInState(app, "op1", op.password)).client, clock);
+    await setPolicy(head, policy({ mode: "off" }));
+    expect((await head.patch(`/api/v1/users/${op.id}`, { resetMfa: true })).statusCode).toBe(200);
+    const { client, state } = await signInState(app, "op1", op.password);
+    expect(state).toBe("authenticated");
+    const me = MeResponseSchema.parse((await client.get("/api/v1/auth/me")).json());
+    expect(me.user).toMatchObject({ mfaEnabled: false, mfaRequirement: "off" });
   });
 });

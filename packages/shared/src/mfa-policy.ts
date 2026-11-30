@@ -9,19 +9,19 @@ import { SecondFactorSchema } from "./accounts.js";
  *
  * - "required": everyone must use an authenticator app (the default; same as before this policy
  *   existed on servers reachable from the network).
- * - "optional": everyone decides for themselves.
+ * - "optional": each person decides; someone who has set up an authenticator is asked for a
+ *   code at sign-in until they turn it off themselves.
+ * - "off": nobody is asked for a code, even with an authenticator set up. The authenticator and
+ *   recovery codes are kept, so switching back to "required" or "optional" asks for codes again.
  * - "custom": a default plus rules for roles, user groups and single users.
  *
  * In custom mode the most specific rule wins: a rule for the user, then any group or role rule
- * that says "required", then group or role rules that say "optional", then the default.
- *
- * Whatever the policy, someone who has set up an authenticator is always asked for a code at
- * sign-in until they turn it off.
+ * that says "required", then "optional", then "off", then the default.
  */
-export const MfaRequirementSchema = z.enum(["required", "optional"]);
+export const MfaRequirementSchema = z.enum(["required", "optional", "off"]);
 export type MfaRequirement = z.infer<typeof MfaRequirementSchema>;
 
-export const MfaPolicyModeSchema = z.enum(["required", "optional", "custom"]);
+export const MfaPolicyModeSchema = z.enum(["required", "optional", "off", "custom"]);
 export type MfaPolicyMode = z.infer<typeof MfaPolicyModeSchema>;
 
 /** Most rules a policy may hold per kind (keeps requests and the resolver small). */
@@ -81,47 +81,68 @@ export interface MfaSubject {
 }
 
 export interface MfaResolution {
+  requirement: MfaRequirement;
+  /** requirement === "required" */
   required: boolean;
   source: MfaRuleSource;
   /** Group id when source is "group". */
   groupId?: string;
 }
 
-/** The one place that decides whether a user must use 2FA (server and UI share it). */
+function resolution(
+  requirement: MfaRequirement,
+  source: MfaRuleSource,
+  groupId?: string,
+): MfaResolution {
+  return {
+    requirement,
+    required: requirement === "required",
+    source,
+    ...(groupId === undefined ? {} : { groupId }),
+  };
+}
+
+/** Strongest first: a group or role rule saying "required" beats "optional", which beats "off". */
+const STRENGTH: readonly MfaRequirement[] = ["required", "optional", "off"];
+
+/** The one place that decides a user's 2FA requirement (server and UI share it). */
 export function resolveMfaRequirement(policy: MfaPolicy, subject: MfaSubject): MfaResolution {
-  if (policy.mode === "required") return { required: true, source: "everyone" };
-  if (policy.mode === "optional") return { required: false, source: "everyone" };
+  if (policy.mode !== "custom") return resolution(policy.mode, "everyone");
   const own = policy.users.find((rule) => rule.userId === subject.userId);
-  if (own !== undefined) return { required: own.requirement === "required", source: "user" };
+  if (own !== undefined) return resolution(own.requirement, "user");
   const groups = policy.groups.filter((rule) => subject.groupIds.includes(rule.groupId));
   const role = policy.roles[subject.role];
-  const requiredGroup = groups.find((rule) => rule.requirement === "required");
-  if (requiredGroup !== undefined) {
-    return { required: true, source: "group", groupId: requiredGroup.groupId };
+  for (const level of STRENGTH) {
+    const group = groups.find((rule) => rule.requirement === level);
+    if (group !== undefined) return resolution(level, "group", group.groupId);
+    if (role === level) return resolution(level, "role");
   }
-  if (role === "required") return { required: true, source: "role" };
-  const optionalGroup = groups.find((rule) => rule.requirement === "optional");
-  if (optionalGroup !== undefined) {
-    return { required: false, source: "group", groupId: optionalGroup.groupId };
-  }
-  if (role === "optional") return { required: false, source: "role" };
-  return { required: policy.defaultRequirement === "required", source: "default" };
+  return resolution(policy.defaultRequirement, "default");
+}
+
+function policyUses(policy: MfaPolicy, requirement: MfaRequirement): boolean {
+  if (policy.mode !== "custom") return policy.mode === requirement;
+  return (
+    policy.defaultRequirement === requirement ||
+    Object.values(policy.roles).includes(requirement) ||
+    policy.groups.some((g) => g.requirement === requirement) ||
+    policy.users.some((u) => u.requirement === requirement)
+  );
 }
 
 /** True when this policy can let at least someone sign in without a second factor. */
 export function policyAllowsSkipping(policy: MfaPolicy): boolean {
-  if (policy.mode === "required") return false;
-  if (policy.mode === "optional") return true;
-  return (
-    policy.defaultRequirement === "optional" ||
-    Object.values(policy.roles).includes("optional") ||
-    policy.groups.some((g) => g.requirement === "optional") ||
-    policy.users.some((u) => u.requirement === "optional")
-  );
+  return policyUses(policy, "optional") || policyUses(policy, "off");
+}
+
+/** True when this policy turns 2FA off for at least someone (nobody asked for a code). */
+export function policyTurnsOff(policy: MfaPolicy): boolean {
+  return policyUses(policy, "off");
 }
 
 export const MfaEffectiveSchema = z.object({
   userId: IdSchema,
+  requirement: MfaRequirementSchema,
   required: z.boolean(),
   source: MfaRuleSourceSchema,
   groupId: IdSchema.optional(),

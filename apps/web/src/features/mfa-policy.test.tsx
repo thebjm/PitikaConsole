@@ -1,7 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { MeResponse, MfaPolicy, MfaPolicyResponse, User } from "@pitikaconsole/shared";
+import type {
+  MeResponse,
+  MfaEffective,
+  MfaPolicy,
+  MfaPolicyResponse,
+  MfaRequirement,
+  User,
+} from "@pitikaconsole/shared";
 import { StrictMode } from "react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +17,7 @@ import { SessionContext } from "../lib/session";
 import { UsersPanel } from "./admin/UsersPanel";
 import { SecurityPanel } from "./auth/SecurityPanel";
 import { MfaPolicySection } from "./settings/MfaPolicySection";
-import { LAN_WARNING } from "../lib/mfaPolicy";
+import { LAN_WARNING, LAN_WARNING_OFF } from "../lib/mfaPolicy";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -84,6 +91,13 @@ const REQUIRED: MfaPolicy = {
   users: [],
 };
 
+const everyone = (userId: string, requirement: MfaRequirement): MfaEffective => ({
+  userId,
+  requirement,
+  required: requirement === "required",
+  source: "everyone",
+});
+
 function policyBody(policy: MfaPolicy, lanExposed = true): MfaPolicyResponse {
   const custom = policy.mode === "custom" && policy.groups.length > 0;
   return {
@@ -92,10 +106,16 @@ function policyBody(policy: MfaPolicy, lanExposed = true): MfaPolicyResponse {
     initialReason: "",
     lanExposed,
     effective: [
-      { userId: SUPER_ID, required: policy.mode !== "optional", source: "everyone" },
+      everyone(SUPER_ID, policy.mode === "custom" ? "required" : policy.mode),
       custom
-        ? { userId: OP_ID, required: false, source: "group", groupId: GROUP_ID }
-        : { userId: OP_ID, required: policy.mode === "required", source: "everyone" },
+        ? {
+            userId: OP_ID,
+            requirement: policy.groups[0]?.requirement ?? "optional",
+            required: policy.groups[0]?.requirement === "required",
+            source: "group",
+            groupId: GROUP_ID,
+          }
+        : everyone(OP_ID, policy.mode === "custom" ? policy.defaultRequirement : policy.mode),
     ],
     updatedAt: null,
   };
@@ -170,6 +190,57 @@ describe("Settings → Two-factor authentication", () => {
     });
   });
 
+  it("lets the superuser turn 2FA off for everyone, with the stronger LAN warning", async () => {
+    const fetchMock = mockApi({
+      "GET /api/v1/settings/mfa-policy": policyBody(REQUIRED),
+      "PUT /api/v1/settings/mfa-policy": (body: unknown) => ({
+        body: policyBody(body as MfaPolicy),
+      }),
+      "GET /api/v1/users": { items: users },
+      "GET /api/v1/user-groups": { items: groups },
+    });
+    wrap(<MfaPolicySection />);
+    await userEvent.click(await screen.findByLabelText(/Off for everyone/));
+    expect(screen.getByTestId("mfa-lan-warning")).toHaveTextContent(LAN_WARNING_OFF);
+    await userEvent.click(screen.getByRole("button", { name: "Save 2FA policy" }));
+    await waitFor(() => {
+      expect(sent(fetchMock, "PUT", "/settings/mfa-policy")).toEqual([
+        { ...REQUIRED, mode: "off" },
+      ]);
+    });
+    expect(await screen.findByTestId("mfa-policy-summary")).toHaveTextContent(
+      "0 of 2 accounts must use 2FA; 2FA is off for 2",
+    );
+  });
+
+  it("offers Off as a custom rule choice", async () => {
+    const fetchMock = mockApi({
+      "GET /api/v1/settings/mfa-policy": policyBody(REQUIRED),
+      "PUT /api/v1/settings/mfa-policy": (body: unknown) => ({
+        body: policyBody(body as MfaPolicy),
+      }),
+      "GET /api/v1/users": { items: users },
+      "GET /api/v1/user-groups": { items: groups },
+    });
+    wrap(<MfaPolicySection />);
+    await userEvent.click(await screen.findByLabelText(/^Custom/));
+    await userEvent.selectOptions(screen.getByLabelText("Add a rule (user groups)"), GROUP_ID);
+    const [addGroupRule] = screen.getAllByRole("button", { name: "Add" });
+    if (addGroupRule === undefined) throw new Error("no Add button");
+    await userEvent.click(addGroupRule);
+    await userEvent.selectOptions(screen.getByLabelText("2FA for Night shift"), "off");
+    expect(
+      screen.getByRole("option", { name: "Off (nobody is asked for a code)", selected: true }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("mfa-lan-warning")).toHaveTextContent(LAN_WARNING_OFF);
+    await userEvent.click(screen.getByRole("button", { name: "Save 2FA policy" }));
+    await waitFor(() => {
+      expect(sent(fetchMock, "PUT", "/settings/mfa-policy")).toEqual([
+        { ...REQUIRED, mode: "custom", groups: [{ groupId: GROUP_ID, requirement: "off" }] },
+      ]);
+    });
+  });
+
   it("is read-only for admins who are not the superuser", async () => {
     mockApi({
       "GET /api/v1/settings/mfa-policy": policyBody({ ...REQUIRED, mode: "optional" }),
@@ -202,7 +273,50 @@ describe("Users list: effective 2FA policy", () => {
   });
 });
 
+describe("Users list: 2FA off", () => {
+  it("shows Off with its source and that the authenticator is kept", async () => {
+    mockApi({
+      "GET /api/v1/settings/mfa-policy": policyBody({
+        ...REQUIRED,
+        mode: "custom",
+        groups: [{ groupId: GROUP_ID, requirement: "off" }],
+      }),
+      "GET /api/v1/users": {
+        items: [
+          users[0],
+          { ...users[1], mfaEnabled: true, mfaRequired: false, mfaRequirement: "off" },
+        ],
+      },
+      "GET /api/v1/user-groups": { items: groups },
+    });
+    wrap(<UsersPanel />);
+    expect(await screen.findByText("Off (group: Night shift)")).toBeInTheDocument();
+    expect(screen.getByTestId("mfa-rule-op1")).toHaveTextContent("Authenticator kept, not asked");
+  });
+});
+
 describe("Account → turn 2FA on / off", () => {
+  it("says 2FA is turned off by the administrator and hides the controls", () => {
+    mockApi({
+      "GET /api/v1/vault": { initialized: true, locked: true, idleTimeoutSeconds: 900 },
+      "GET /api/v1/me/recovery-codes": { remaining: 10 },
+    });
+    wrap(
+      <SecurityPanel />,
+      session({
+        mfaEnabled: true,
+        mfaRequired: false,
+        mfaRequirement: "off",
+        isSuperuser: false,
+      }),
+    );
+    expect(screen.getByTestId("mfa-off-by-admin")).toHaveTextContent(
+      "Two-factor authentication is turned off by your administrator.",
+    );
+    expect(screen.queryByRole("button", { name: "Turn off 2FA…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Turn on 2FA" })).toBeNull();
+  });
+
   it("offers Turn on 2FA when optional and off", async () => {
     mockApi({
       "GET /api/v1/vault": { initialized: true, locked: true, idleTimeoutSeconds: 900 },

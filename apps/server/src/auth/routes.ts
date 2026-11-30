@@ -27,7 +27,7 @@ import {
 } from "../context.js";
 import { HttpError, badRequest, conflict, forbidden, unauthorized } from "../lib/errors.js";
 import { sha256Hex } from "../lib/ids.js";
-import type { CodeOutcome } from "./service.js";
+import type { CodeOutcome, LoginOutcome } from "./service.js";
 import { EMAIL_TOKENS_PER_HOUR, EMAIL_TOKEN_TTL_MS } from "./recovery.js";
 
 export interface AuthRouteOptions {
@@ -59,6 +59,19 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
       csrfToken: resolved.session.csrfToken,
       ...(recoveryCodes === undefined ? {} : { recoveryCodes }),
     };
+  };
+
+  /** Audit detail for a successful password step (directory sign-in, 2FA off by policy). */
+  const loginDetail = (outcome: Extract<LoginOutcome, { ok: true }>) => {
+    const detail: Record<string, unknown> = {};
+    if (outcome.via === "ldap") {
+      detail.via = "ldap";
+      detail.role = outcome.user.role;
+    }
+    // 2FA turned off by the policy: say so, louder when an authenticator was skipped.
+    if (outcome.mfaSkippedByPolicy) detail.mfa = "skipped_by_policy";
+    else if (outcome.mfaOff) detail.mfa = "off_by_policy";
+    return Object.keys(detail).length === 0 ? undefined : detail;
   };
 
   const codeFailure = (outcome: Exclude<CodeOutcome, { ok: true }>): HttpError => {
@@ -167,12 +180,13 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
     }
     // An existing session for this browser is replaced, never reused.
     if (request.auth !== null) ctx.auth.deleteSession(request.auth.session.id);
+    const detail = loginDetail(outcome);
     ctx.audit.record({
       action: outcome.state === "mfa_pending" ? "login.password" : "login",
       result: "success",
       userId: outcome.user.id,
       username: outcome.user.username,
-      ...(outcome.via === "ldap" ? { detail: { via: "ldap", role: outcome.user.role } } : {}),
+      ...(detail === undefined ? {} : { detail }),
       clientIp: request.ip,
     });
     return respondWithSession(reply, outcome.token, outcome.state);

@@ -1,6 +1,7 @@
 import { and, eq, lt, ne, sql } from "drizzle-orm";
 import { checkPasswordPolicy } from "@pitikaconsole/shared";
 import type {
+  MfaRequirement,
   PasswordPolicies,
   Role,
   SessionState,
@@ -59,7 +60,17 @@ export interface ResolvedSession {
 }
 
 export type LoginOutcome =
-  | { ok: true; token: string; state: SessionState; user: UserRow; via: "local" | "ldap" }
+  | {
+      ok: true;
+      token: string;
+      state: SessionState;
+      user: UserRow;
+      via: "local" | "ldap";
+      /** The 2FA policy is "off" for this user. */
+      mfaOff: boolean;
+      /** They have an authenticator but were not asked for a code because 2FA is off. */
+      mfaSkippedByPolicy: boolean;
+    }
   | {
       ok: false;
       reason: "invalid" | "locked" | "disabled" | "no_role" | "unavailable";
@@ -135,13 +146,24 @@ export class AuthService {
       locked: row.lockedUntil !== null && Date.parse(row.lockedUntil) > this.now(),
       recoveryCodesRemaining: this.recovery.remaining(row.id),
       mfaRequired: this.mfaRequiredFor(row),
+      mfaRequirement: this.mfaRequirementFor(row),
     };
+  }
+
+  /** This user's 2FA rule (the 2FA policy): required, optional or off. */
+  mfaRequirementFor(user: Pick<UserRow, "id" | "role">): MfaRequirement {
+    if (this.mfaPolicy !== null) return this.mfaPolicy.requirement(user);
+    return user.role === "admin" || this.policy.mfaRequiredForAll ? "required" : "optional";
   }
 
   /** Must this user use an authenticator (the 2FA policy)? */
   mfaRequiredFor(user: Pick<UserRow, "id" | "role">): boolean {
-    if (this.mfaPolicy !== null) return this.mfaPolicy.required(user);
-    return user.role === "admin" || this.policy.mfaRequiredForAll;
+    return this.mfaRequirementFor(user) === "required";
+  }
+
+  /** Is 2FA off for this user: never asked for a code, even with an authenticator set up? */
+  mfaOffFor(user: Pick<UserRow, "id" | "role">): boolean {
+    return this.mfaRequirementFor(user) === "off";
   }
 
   /** True when the 2FA policy is "required for everyone" (for /auth/me). */
@@ -173,6 +195,27 @@ export class AuthService {
       released += 1;
     }
     return released;
+  }
+
+  /**
+   * After the 2FA policy changed: sessions still waiting for a 2FA code whose user now has 2FA
+   * off are ended (they never got past the code prompt); that person simply signs in again and
+   * goes straight in. Returns how many were ended.
+   */
+  endPendingSessionsWhereMfaOff(): number {
+    const waiting = this.db
+      .select({ id: sessions.id, userId: sessions.userId })
+      .from(sessions)
+      .where(eq(sessions.state, "mfa_pending"))
+      .all();
+    let ended = 0;
+    for (const session of waiting) {
+      const user = this.findUser(session.userId);
+      if (user === undefined || !this.mfaOffFor(user)) continue;
+      this.deleteSession(session.id);
+      ended += 1;
+    }
+    return ended;
   }
 
   /**
@@ -520,15 +563,20 @@ export class AuthService {
   }
 
   private startSession(user: UserRow, client: ClientInfo, via: "local" | "ldap"): LoginOutcome {
+    const requirement = this.mfaRequirementFor(user);
+    // "off": never asked for a code; a saved authenticator is kept for when 2FA is back on.
     const state: SessionState =
-      user.totpSecret !== null
-        ? "mfa_pending"
-        : this.mfaRequiredFor(user)
-          ? "mfa_enrollment_required"
-          : "authenticated";
+      requirement === "off"
+        ? "authenticated"
+        : user.totpSecret !== null
+          ? "mfa_pending"
+          : requirement === "required"
+            ? "mfa_enrollment_required"
+            : "authenticated";
     if (state !== "mfa_pending") this.markLoggedIn(user.id);
     const token = this.createSession(user.id, state, client);
-    return { ok: true, token, state, user, via };
+    const mfaSkippedByPolicy = requirement === "off" && user.totpSecret !== null;
+    return { ok: true, token, state, user, via, mfaOff: requirement === "off", mfaSkippedByPolicy };
   }
 
   private recordFailure(user: UserRow): boolean {

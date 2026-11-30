@@ -3,6 +3,7 @@ import {
   API_ROUTES,
   UpdateMfaPolicyRequestSchema,
   policyAllowsSkipping,
+  policyTurnsOff,
 } from "@pitikaconsole/shared";
 import type { MfaPolicy, MfaPolicyResponse } from "@pitikaconsole/shared";
 import type { AppContext } from "../context.js";
@@ -54,6 +55,8 @@ export const mfaPolicyRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
     const after = ctx.mfaPolicy.save(body, authOf(request).user.id);
     // People waiting at "set up 2FA" who no longer have to may carry on.
     const released = ctx.auth.releaseEnrollmentSessions();
+    // People at the code prompt whose 2FA is now off sign in again and go straight in.
+    const ended = ctx.auth.endPendingSessionsWhereMfaOff();
     auditFor(
       ctx,
       request,
@@ -65,8 +68,10 @@ export const mfaPolicyRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
         before: { ...summary(before.policy), source: before.source },
         after: summary(after),
         allowsSignInWithoutMfa: policyAllowsSkipping(after),
+        turnsMfaOff: policyTurnsOff(after),
         lanExposed: ctx.config.lanExposed,
         ...(released > 0 ? { releasedEnrollmentSessions: released } : {}),
+        ...(ended > 0 ? { endedCodePromptSessions: ended } : {}),
       },
     });
     return mfaPolicyResponse(ctx);

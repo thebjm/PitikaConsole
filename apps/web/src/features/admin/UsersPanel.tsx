@@ -3,7 +3,7 @@ import type { SyntheticEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RoleSchema } from "@pitikaconsole/shared";
 import type { Role, UpdateUserRequest, User } from "@pitikaconsole/shared";
-import { describeEffective, mfaPolicyKey } from "../../lib/mfaPolicy";
+import { REQUIREMENT_LABELS, describeEffective, mfaPolicyKey } from "../../lib/mfaPolicy";
 import { Button, ErrorText, SelectField, TextField } from "../../components/ui";
 import { PasswordChecklist } from "../auth/PasswordChecklist";
 import { apiClient, queryKeys } from "../../lib/api";
@@ -229,6 +229,9 @@ function UserRow({
         {user.mfaRequired === true && !user.mfaEnabled ? (
           <div className="text-xs text-amber-700 dark:text-amber-400">Set up at next sign-in</div>
         ) : null}
+        {user.mfaRequirement === "off" && user.mfaEnabled ? (
+          <div className="text-xs text-slate-500">Authenticator kept, not asked</div>
+        ) : null}
       </td>
       <td className="py-2 pr-3">
         {vaultAccess === "active" ? "Yes" : vaultAccess === "must_change" ? "Temporary" : "No"}
@@ -352,6 +355,7 @@ export function UsersPanel() {
   const ruleOf = (user: User): string => {
     const effective = mfaPolicy.data?.effective.find((e) => e.userId === user.id);
     if (effective !== undefined) return describeEffective(effective, userGroups.data);
+    if (user.mfaRequirement !== undefined) return REQUIREMENT_LABELS[user.mfaRequirement];
     if (user.mfaRequired === undefined) return "";
     return user.mfaRequired ? "Required" : "Optional";
   };

@@ -177,6 +177,8 @@ export const UserSchema = z.object({
   recoveryCodesRemaining: z.number().int().nonnegative().optional(),
   /** The 2FA policy makes an authenticator compulsory for this user (Settings → 2FA policy). */
   mfaRequired: z.boolean().optional(),
+  /** This user's 2FA rule: required, optional (they decide) or off (never asked for a code). */
+  mfaRequirement: z.enum(["required", "optional", "off"]).optional(),
 });
 export type User = z.infer<typeof UserSchema>;
 
