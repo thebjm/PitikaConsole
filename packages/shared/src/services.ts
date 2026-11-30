@@ -71,7 +71,7 @@ export function sshServiceKind(
 
 /**
  * Every Services entry for a device: one per SSH connection (systemd or Windows), one per Docker
- * connection, plus a disabled note for WinRM connections (WinRM is deferred; use OpenSSH).
+ * connection, and one per WinRM connection (Windows services over WS-Management).
  */
 export function serviceSources(device: DeviceLike): ServiceSource[] {
   const sources: ServiceSource[] = [];
@@ -98,9 +98,10 @@ export function serviceSources(device: DeviceLike): ServiceSource[] {
     } else if (connection.protocol === "winrm") {
       sources.push({
         connectionId: connection.id,
-        kind: null,
+        kind: "windows",
         label: "Windows services (WinRM)",
-        disabledReason: "WinRM is not supported yet: add an SSH connection (OpenSSH Server)",
+        disabledReason:
+          connection.credentialId === null ? "No credential: pick one in Edit device" : null,
       });
     }
   }
@@ -196,6 +197,16 @@ export const ServiceLogTicketResponseSchema = z.object({
   expiresAt: TimestampSchema,
 });
 export type ServiceLogTicketResponse = z.infer<typeof ServiceLogTicketResponseSchema>;
+
+/** Result of a connection's Test button (WinRM): who answered, in one line. */
+export const ServiceTestResponseSchema = z.object({
+  ok: z.literal(true),
+  /** e.g. "winpc (192.168.77.20:5986, WinRM HTTPS)". */
+  target: z.string(),
+  /** e.g. "WINPC · Microsoft Windows 11 Pro · PowerShell 5.1.22621.4391 · 287 services". */
+  message: z.string(),
+});
+export type ServiceTestResponse = z.infer<typeof ServiceTestResponseSchema>;
 
 export const ServiceErrorCodeSchema = z.enum([
   "hostkey_unknown",

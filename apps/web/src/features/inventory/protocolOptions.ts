@@ -1,3 +1,4 @@
+import { ProtocolSchema } from "@pitikaconsole/shared";
 import type { Protocol } from "@pitikaconsole/shared";
 
 type Options = Record<string, unknown>;
@@ -23,13 +24,7 @@ export function patchOptionsText(text: string, key: string, value: unknown): str
   return Object.keys(options).length > 0 ? JSON.stringify(options, null, 2) : "";
 }
 
+/** Every protocol now has friendly option fields (the advanced JSON box stays for the rest). */
 export function hasStructuredOptions(protocol: Protocol): boolean {
-  return (
-    protocol === "rdp" ||
-    protocol === "vnc" ||
-    protocol === "telnet" ||
-    protocol === "web" ||
-    protocol === "ssh" ||
-    protocol === "docker"
-  );
+  return (ProtocolSchema.options as readonly Protocol[]).includes(protocol);
 }

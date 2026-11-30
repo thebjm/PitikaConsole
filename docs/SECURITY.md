@@ -344,3 +344,28 @@ See [BRANDING.md](BRANDING.md).
   `Content-Security-Policy: default-src 'none'; sandbox`, from the app's own origin, so the app's
   `img-src 'self'` CSP is unchanged.
 - The copyright footer and About text are constants in the code; no setting changes them.
+
+## WinRM (Windows services over WS-Management)
+
+- **Own client, no new dependency.** `apps/server/src/winrm` implements WS-Management SOAP, NTLMv2
+  (MD4 and RC4 written in JS because Node's OpenSSL 3 disables them) and HTTP Basic. Kerberos is
+  not supported. The NTLM code is checked against the MS-NLMP 4.2.4 test vectors.
+- **No clear-text passwords or bodies.** HTTPS (5986) is the default and verifies the listener
+  certificate (system CAs, or the pasted listener/CA certificate); "Ignore certificate errors" is
+  an explicit per-connection choice. Plain HTTP (5985) is allowed only with NTLM, and every body is
+  sealed (encrypted + signed) with the NTLM session key; a session that cannot seal, an unsealed
+  reply or a reply whose signature fails is refused. Basic over HTTP is refused by the schema and
+  again by the client.
+- **Channel binding** (tls-server-end-point) and the NTLM MIC are sent over HTTPS, so Windows
+  "Extended Protection" can stay on.
+- **Credentials** come from the vault (password credentials only), are read per request on the
+  server and never reach the browser, the logs or the audit log. The vault must be unlocked.
+- **Fixed scripts only.** The server runs fixed PowerShell scripts (`-EncodedCommand`) in a WinRS
+  shell. Service names are allow-listed (`isValidServiceName`) and single-quoted; the browser never
+  sends script text. Each shell is deleted after use (Signal terminate + Delete), also when a log
+  stream is closed.
+- **Same rules as the SSH panel:** viewers can list and read status only; actions, logs and the
+  Test button need operator or admin; device-access allocation applies; actions and log opens are
+  audited (`service.*`, protocol `winrm`); Test is audited as `service.test`.
+- **Tested only against an in-process fake WinRM server**, not real Windows, at the time of
+  writing.

@@ -216,6 +216,75 @@ export function ProtocolOptionsFields({
     );
   }
 
+  if (protocol === "winrm") {
+    const https = bool("useHttps", true);
+    return (
+      <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="WinRM options">
+        <SelectField
+          label="Transport"
+          value={https ? "https" : "http"}
+          onChange={(e) => {
+            const toHttp = e.target.value === "http";
+            const next = patchOptionsText(optionsJson, "useHttps", toHttp ? false : undefined);
+            // Basic would send the password in the clear over HTTP: fall back to NTLM.
+            onChange(toHttp ? patchOptionsText(next, "auth", undefined) : next);
+          }}
+        >
+          <option value="https">HTTPS (port 5986)</option>
+          <option value="http">HTTP, NTLM-encrypted (port 5985)</option>
+        </SelectField>
+        <SelectField
+          label="Sign-in"
+          value={str("auth") === "basic" ? "basic" : "ntlm"}
+          onChange={(e) => {
+            set("auth", e.target.value === "basic" ? "basic" : undefined);
+          }}
+        >
+          <option value="ntlm">NTLM (local or domain account)</option>
+          <option value="basic" disabled={!https}>
+            Basic (local account, HTTPS only)
+          </option>
+        </SelectField>
+        <p className="text-xs text-slate-500 sm:self-end">
+          User name in the credential: COMPUTER\user, DOMAIN\user or user@domain. Kerberos is not
+          supported.
+        </p>
+        {https ? (
+          <>
+            <div className="sm:col-span-3">
+              {check(
+                "ignoreCert",
+                "Ignore certificate errors",
+                false,
+                "Only for your own machine with a self-signed certificate. Pasting its certificate below is safer.",
+              )}
+            </div>
+            <label className="flex flex-col gap-1 text-sm sm:col-span-3">
+              <span>Listener certificate or its CA (PEM, optional)</span>
+              <textarea
+                rows={3}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-xs dark:border-slate-600 dark:bg-slate-900"
+                value={str("caCertPem")}
+                placeholder="-----BEGIN CERTIFICATE-----"
+                onChange={(e) => {
+                  set("caCertPem", e.target.value.trim() === "" ? undefined : e.target.value);
+                }}
+              />
+              <span className="text-xs text-slate-500">
+                See docs/WINRM.md for exporting the self-signed certificate from Windows.
+              </span>
+            </label>
+          </>
+        ) : (
+          <p className="text-xs text-amber-700 sm:col-span-3 dark:text-amber-400">
+            Plain HTTP: every message is encrypted with the NTLM session key, and anything that
+            cannot be encrypted is refused. HTTPS is still recommended.
+          </p>
+        )}
+      </fieldset>
+    );
+  }
+
   if (protocol === "web") {
     return (
       <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="Web options">

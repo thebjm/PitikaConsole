@@ -72,6 +72,11 @@ import {
   openStreamLocal,
 } from "./transport.js";
 import type { DockerTransport, ExecResult } from "./transport.js";
+import { WinrmClient, WinrmFaultError } from "../winrm/client.js";
+import type { WinrmStreamHandle } from "../winrm/client.js";
+import { WinrmTransportError } from "../winrm/http.js";
+import type { WinrmEndpoint } from "../winrm/http.js";
+import { decodeClixml } from "../winrm/soap.js";
 
 export const DEFAULT_DOCKER_SOCKET = "/var/run/docker.sock";
 const MAX_ITEMS = 3000;
@@ -130,9 +135,23 @@ export interface ServiceManagerOptions {
 }
 
 /** A connection resolved into "how to reach the services". No secrets yet. */
+/** Windows services over WinRM (WS-Management), no SSH involved. */
+interface WinrmSource {
+  kind: "windows";
+  transport: "winrm";
+  device: Device;
+  connection: Connection;
+  useHttps: boolean;
+  ignoreCert: boolean;
+  auth: "ntlm" | "basic";
+  caCertPem: string | undefined;
+}
+
 type Source =
+  | WinrmSource
   | {
       kind: "systemd" | "windows";
+      transport?: undefined;
       device: Device;
       connection: Connection;
       sshConnection: Connection;
@@ -142,6 +161,7 @@ type Source =
     }
   | {
       kind: "docker";
+      transport?: undefined;
       device: Device;
       connection: Connection;
       mode: "ssh";
@@ -150,6 +170,7 @@ type Source =
     }
   | {
       kind: "docker";
+      transport?: undefined;
       device: Device;
       connection: Connection;
       mode: "tcp-tls";
@@ -389,10 +410,30 @@ export class ServiceManager {
       };
     }
     if (connection.protocol === "winrm") {
-      throw new ServiceError(
-        "config_invalid",
-        "WinRM is not supported yet. Enable OpenSSH Server on the Windows machine and add an SSH connection; its Services entry manages Windows services.",
-      );
+      const parsed = ConnectionOptionsSchemas.winrm.safeParse(connection.options);
+      if (!parsed.success) {
+        throw new ServiceError(
+          "config_invalid",
+          parsed.error.issues[0]?.message ??
+            "The WinRM connection's options are invalid. Edit and save it again.",
+        );
+      }
+      if (connection.credentialId === null) {
+        throw new ServiceError(
+          "config_invalid",
+          "WinRM needs a credential (user name + password). Pick one on the connection in Edit device.",
+        );
+      }
+      return {
+        kind: "windows",
+        transport: "winrm",
+        device,
+        connection,
+        useHttps: parsed.data.useHttps,
+        ignoreCert: parsed.data.ignoreCert,
+        auth: parsed.data.auth,
+        caCertPem: parsed.data.caCertPem,
+      };
     }
     throw new ServiceError(
       "config_invalid",
@@ -401,6 +442,9 @@ export class ServiceManager {
   }
 
   private targetLabel(source: Source): string {
+    if (source.transport === "winrm") {
+      return `${source.device.name} (${source.device.host}:${String(source.connection.port)}, WinRM ${source.useHttps ? "HTTPS" : "HTTP, encrypted"})`;
+    }
     if (source.kind === "docker" && source.mode === "tcp-tls") {
       return `${source.device.name} (${source.device.host}:${String(source.connection.port)}, TLS)`;
     }
@@ -692,6 +736,157 @@ export class ServiceManager {
     return { timeoutMs: this.options.commandTimeoutMs, maxBytes: MAX_OUTPUT_BYTES };
   }
 
+  // ───────────── WinRM plumbing ─────────────
+
+  /** A signed-in-on-demand WinRM client for this connection. The password stays server-side. */
+  private winrmClient(source: WinrmSource): WinrmClient {
+    const credentialId = source.connection.credentialId;
+    if (credentialId === null) {
+      throw new ServiceError("config_invalid", "WinRM needs a credential on the connection.");
+    }
+    const vaultLocked = () =>
+      new ServiceError(
+        "vault_locked",
+        "The vault is locked. Unlock it with your own master password first.",
+      );
+    if (this.options.isVaultLocked()) throw vaultLocked();
+    let credential;
+    try {
+      credential = this.options.inventory.getCredential(credentialId);
+    } catch {
+      throw new ServiceError(
+        "config_invalid",
+        "The WinRM connection's credential no longer exists.",
+      );
+    }
+    if (credential.secretType !== "password") {
+      throw new ServiceError(
+        "config_invalid",
+        "WinRM signs in with a user name and password: pick a password credential.",
+      );
+    }
+    const username = credential.username?.trim() ?? "";
+    if (username === "") {
+      throw new ServiceError(
+        "config_invalid",
+        "The credential needs a user name, e.g. COMPUTER\\user, DOMAIN\\user or user@domain.",
+      );
+    }
+    let password: string;
+    try {
+      password = this.options.readSecret(credentialId).secret;
+    } catch (error) {
+      if (error instanceof VaultLockedError) throw vaultLocked();
+      throw error;
+    }
+    const endpoint: WinrmEndpoint = {
+      host: source.device.host,
+      port: source.connection.port,
+      https: source.useHttps,
+      auth: source.auth,
+      username,
+      password,
+      ca: source.caCertPem,
+      rejectUnauthorized: !source.ignoreCert,
+      requestTimeoutMs: this.options.connectTimeoutMs + this.options.commandTimeoutMs,
+    };
+    try {
+      return new WinrmClient(endpoint);
+    } catch (error) {
+      throw this.fromWinrmError(error);
+    }
+  }
+
+  private fromWinrmError(error: unknown): Error {
+    if (error instanceof ServiceError) return error;
+    if (error instanceof WinrmTransportError) {
+      const map: Record<WinrmTransportError["code"], ServiceErrorCode> = {
+        auth_failed: "auth_failed",
+        connect_failed: "connect_failed",
+        timeout: "timeout",
+        tls_failed: "connect_failed",
+        protocol_error: "remote_error",
+        config_invalid: "config_invalid",
+      };
+      return new ServiceError(map[error.code], error.message);
+    }
+    if (error instanceof WinrmFaultError) {
+      if (error.wsmanCode === "5" || /access is denied/i.test(error.message)) {
+        return new ServiceError(
+          "permission_denied",
+          "Windows refused: access is denied. The account must be an administrator (or in Remote Management Users) on that machine.",
+        );
+      }
+      return new ServiceError("remote_error", `WinRM: ${error.message}`);
+    }
+    return error instanceof Error ? error : new Error(String(error));
+  }
+
+  /** Run one PowerShell script over WinRM and fail with the usual codes on a non-zero exit. */
+  private async winrmRun(source: WinrmSource, script: string): Promise<ExecResult> {
+    const client = this.winrmClient(source);
+    try {
+      const result = await client.run(powershellCommand(script), {
+        timeoutMs: this.options.commandTimeoutMs,
+        maxBytes: MAX_OUTPUT_BYTES,
+      });
+      return { ...result, signal: null, sudoPrompts: 0 };
+    } catch (error) {
+      throw this.fromWinrmError(error);
+    } finally {
+      client.close();
+    }
+  }
+
+  /** Sign in and run a tiny read-only script: the connection's Test button. */
+  async test(
+    actor: SessionActor,
+    connectionId: string,
+  ): Promise<{ ok: true; target: string; message: string }> {
+    const source = this.resolve(connectionId);
+    if (source.transport !== "winrm") {
+      throw new ServiceError("config_invalid", "Test is available for WinRM connections.");
+    }
+    const audit = (result: "success" | "failure", detail: Record<string, unknown> = {}) => {
+      this.options.audit({
+        action: "service.test",
+        result,
+        userId: actor.userId,
+        username: actor.username,
+        deviceId: source.device.id,
+        protocol: source.connection.protocol,
+        target: `${source.device.host}:${String(source.connection.port)}`,
+        detail: { connectionId, https: source.useHttps, auth: source.auth, ...detail },
+        clientIp: actor.clientIp,
+      });
+    };
+    try {
+      const outcome = await this.runTest(source);
+      audit("success");
+      return outcome;
+    } catch (error) {
+      audit("failure", {
+        error: error instanceof ServiceError ? error.serviceCode : "internal",
+      });
+      throw error;
+    }
+  }
+
+  private async runTest(
+    source: WinrmSource,
+  ): Promise<{ ok: true; target: string; message: string }> {
+    const result = await this.winrmRun(
+      source,
+      "[Console]::OutputEncoding=[Text.Encoding]::UTF8;" +
+        "$o=Get-CimInstance -ClassName Win32_OperatingSystem;" +
+        "$n=@(Get-Service).Count;" +
+        "[Console]::Out.WriteLine(('{0} · {1} · PowerShell {2} · {3} services' -f $env:COMPUTERNAME,$o.Caption,$PSVersionTable.PSVersion,$n))",
+    );
+    if (result.code !== 0) throw classifyRemoteFailure(result);
+    const line = result.stdout.trim().split(/\r?\n/)[0] ?? "";
+    return { ok: true, target: this.targetLabel(source), message: line.slice(0, 300) };
+  }
+
   // ───────────── Reads ─────────────
 
   async list(connectionId: string): Promise<ServiceListResponse> {
@@ -707,6 +902,10 @@ export class ServiceManager {
         );
         return parseDockerList(data);
       });
+    } else if (source.transport === "winrm") {
+      const result = await this.winrmRun(source, windowsListScript());
+      if (result.code !== 0) throw classifyRemoteFailure(result);
+      items = this.parsed(() => parseWindowsList(result.stdout));
     } else {
       items = await this.withSsh(source, async (connection) => {
         const command =
@@ -766,6 +965,12 @@ export class ServiceManager {
           statusText: null,
         };
       });
+    }
+    if (source.transport === "winrm") {
+      const result = await this.winrmRun(source, windowsDetailsScript(name));
+      if (result.code !== 0) throw classifyRemoteFailure(result);
+      const parsed = this.parsed(() => parseWindowsDetails(result.stdout));
+      return { kind: "windows" as const, ...parsed, statusText: null };
     }
     return this.withSsh(source, async (connection) => {
       if (source.kind === "systemd") {
@@ -841,6 +1046,17 @@ export class ServiceManager {
           ).catch(() => ({ data: null }));
           return data === null ? null : parseDockerInspect(data).item;
         });
+      } else if (source.transport === "winrm") {
+        typed?.wipe();
+        typed = null;
+        const result = await this.winrmRun(source, windowsActionScript(name, action));
+        if (result.code !== 0) throw classifyRemoteFailure(result);
+        try {
+          const after = await this.winrmRun(source, windowsDetailsScript(name));
+          item = parseWindowsDetails(after.stdout).item;
+        } catch {
+          item = null;
+        }
       } else {
         const plan = this.sudoPlan(source, typed);
         typed = null;
@@ -1094,6 +1310,11 @@ export class ServiceManager {
       await this.runDockerLogs(source, request.name, stream);
       return;
     }
+    if (source.transport === "winrm") {
+      typed?.wipe();
+      await this.runWinrmLogs(source, request.name, stream);
+      return;
+    }
 
     const plan = this.sudoPlan(source, typed);
     stream.cleanup.push(() => {
@@ -1230,6 +1451,62 @@ export class ServiceManager {
       report();
       this.endStream(stream, "the log command ended");
     });
+  }
+
+  private async runWinrmLogs(source: WinrmSource, name: string, stream: LogStream): Promise<void> {
+    const client = this.winrmClient(source);
+    let handle: WinrmStreamHandle | null = null;
+    stream.cleanup.push(() => {
+      const open = handle;
+      if (open === null) client.close();
+      else void open.close().catch(() => undefined);
+    });
+    const sink = this.lineSink(stream, (line) => line.trim() !== WINDOWS_HEARTBEAT);
+    let stderr = "";
+    try {
+      handle = await client.stream(
+        powershellCommand(windowsLogsScript(name, this.options.logTailLines)),
+        {
+          onStdout: (text) => {
+            sink.write(text);
+          },
+          onStderr: (text) => {
+            if (stderr.length < 8000) stderr += text;
+          },
+          onExit: (code) => {
+            sink.end();
+            const message = decodeClixml(stderr);
+            if (code !== 0 && code !== null && message !== "") {
+              const failure = classifyRemoteFailure({ code, stderr: message, stdout: "" });
+              this.send(stream, {
+                type: "error",
+                code: failure.serviceCode,
+                message: failure.message,
+              });
+            }
+            this.endStream(stream, "the log command ended");
+          },
+          onError: (error) => {
+            sink.end();
+            const failure = this.fromWinrmError(error);
+            const mapped =
+              failure instanceof ServiceError
+                ? failure
+                : new ServiceError("remote_error", "The WinRM log stream failed.");
+            this.send(stream, { type: "error", code: mapped.serviceCode, message: mapped.message });
+            this.endStream(stream, "error");
+          },
+        },
+      );
+    } catch (error) {
+      client.close();
+      throw this.fromWinrmError(error);
+    }
+    if (isClosed(stream)) {
+      void handle.close().catch(() => undefined);
+      return;
+    }
+    this.send(stream, { type: "status", state: "streaming" });
   }
 
   private async runDockerLogs(

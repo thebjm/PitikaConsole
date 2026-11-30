@@ -27,8 +27,8 @@
   tab or signing out closes the socket and the remote command.
 - **Entry points:** the device chooser (sidebar and Devices page) lists "Services (systemd)" or
   "Windows services" under each SSH connection with a credential, and Docker connections open the
-  container list directly. WinRM connections stay in the list but are disabled with "use OpenSSH
-  Server and an SSH connection instead".
+  container list directly. WinRM connections open the same Windows services panel (added after
+  Phase 5, see [WINRM.md](WINRM.md)).
 - **Connection options** (device form): SSH → _Services panel_ (Auto from OS type / systemd /
   Windows / Off), _Use sudo for service actions and logs_ and, under it, _Use the SSH
   credential's password for sudo_ (password credentials only); Docker → _Reach Docker via_ (SSH /
@@ -90,9 +90,9 @@ fingerprint), `hostkey_mismatch` 409, `auth_failed` 502, `connect_failed` 502, `
 - **Audit.** `service.start|stop|restart|logs`, with device, protocol (`ssh`/`docker`), target
   `<kind>:<name>`, result, and detail `{kind, connectionId, state | error}`. Command output and
   log lines are never stored. Listing and details are not audited (read-only, frequent).
-- **WinRM deferred.** No maintained, MIT/Apache Node WinRM client with NTLM/Kerberos and message
-  encryption exists; OpenSSH Server ships with Windows 10 1809+/Server 2019+, so PowerShell over
-  SSH covers the same features with the existing, tested SSH path.
+- **WinRM deferred (since built).** Phase 5 shipped PowerShell over OpenSSH only. WinRM came
+  later with an in-house WS-Management + NTLMv2 client (no new dependency): see
+  [WINRM.md](WINRM.md).
 - **No new dependencies.** Everything uses ssh2, Node `http`/`https`, ws, zod and React Query
   already in the tree.
 
@@ -173,7 +173,7 @@ an elevated token).
 
 ## Known gaps
 
-- WinRM (deferred, see above). Windows log tail shows Service Control Manager events, not the
+- WinRM came later (see [WINRM.md](WINRM.md)). Windows log tail shows Service Control Manager events, not the
   service's own log files.
 - No pooling of SSH connections; each refresh is a new SSH login (audited by sshd, not by us).
 - No enable/disable (systemd) or startup type changes, no Docker pull/remove/exec, no

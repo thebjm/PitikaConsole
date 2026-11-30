@@ -39,6 +39,22 @@ describe("service names", () => {
   });
 });
 
+describe("WinRM options", () => {
+  it("defaults to HTTPS + NTLM and refuses Basic over plain HTTP", () => {
+    expect(ConnectionOptionsSchemas.winrm.parse({})).toEqual({
+      useHttps: true,
+      ignoreCert: false,
+      auth: "ntlm",
+    });
+    expect(ConnectionOptionsSchemas.winrm.safeParse({ useHttps: false }).success).toBe(true);
+    expect(
+      ConnectionOptionsSchemas.winrm.safeParse({ useHttps: false, auth: "basic" }).success,
+    ).toBe(false);
+    expect(ConnectionOptionsSchemas.winrm.safeParse({ auth: "kerberos" }).success).toBe(false);
+    expect(ConnectionOptionsSchemas.winrm.safeParse({ caCertPem: "nope" }).success).toBe(false);
+  });
+});
+
 describe("service sources", () => {
   it("derives entries from SSH, Docker and WinRM connections", () => {
     const sources = serviceSources({
@@ -48,8 +64,12 @@ describe("service sources", () => {
     expect(sources.map((s) => [s.kind, s.disabledReason === null])).toEqual([
       ["systemd", true],
       ["docker", true],
-      [null, false],
+      ["windows", true],
     ]);
+    expect(
+      serviceSources({ osType: "windows", connections: [conn("winrm", { credentialId: null })] })[0]
+        ?.disabledReason,
+    ).toContain("No credential");
     expect(sshServiceKind({ osType: "windows" }, {})).toBe("windows");
     expect(sshServiceKind({ osType: "network" }, {})).toBeNull();
     expect(sshServiceKind({ osType: "network" }, { services: "systemd" })).toBe("systemd");
