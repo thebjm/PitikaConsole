@@ -23,7 +23,7 @@ Your volumes, database, `auth.key`, users, devices and recordings are kept. In t
 
 ```bash
 cd ~/projects/PitikaConsole
-git fetch && git checkout settings-ldap-tls-single-image && git pull   # or main, once merged
+git checkout main && git pull
 docker compose -f deploy/docker-compose.yml up -d --build --remove-orphans
 docker compose -f deploy/docker-compose.yml ps -a        # init: Exited (0); pitikaconsole: Up (healthy)
 docker volume ls | grep pitikaconsole_caddy              # optional clean-up of the old Caddy volumes:
