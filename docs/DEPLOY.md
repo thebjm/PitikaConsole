@@ -1,6 +1,6 @@
 # Deploying PitikaConsole with Docker Compose
 
-This guide runs PitikaConsole on one Linux host (written for `nmsserver`, 192.168.77.129). Compose
+This guide runs PitikaConsole on one Linux host (the examples use a host called `pitika-host` at 192.168.1.129). Compose
 builds and runs the same all-in-one image as `docker build .` ([DOCKER_IMAGE.md](DOCKER_IMAGE.md)):
 
 | Service         | What it does                                                                                                         | Reachable from                                                      |
@@ -34,7 +34,7 @@ docker volume rm pitikaconsole_caddy-data pitikaconsole_caddy-config
 - Your existing `deploy/.env` keeps working: `PITIKA_BIND_ADDRESS` and `PITIKA_HTTPS_PORT` are the
   same, and the old `PITIKA_SITE_ADDRESS` is used for the certificate names if `PITIKA_TLS_SAN`
   isn't set. `PITIKA_DEFAULT_SNI` is no longer needed. New files should use
-  `PITIKA_TLS_SAN=192.168.77.129` (see `deploy/.env.example`).
+  `PITIKA_TLS_SAN=192.168.1.129` (see `deploy/.env.example`).
 - The certificate changes: Caddy's root certificate (`pitika-root.crt`) no longer applies. Trust the
   new one once per device (section 4). You can remove the old "Caddy Local Authority" entry from
   the Windows/Android trust store.
@@ -42,12 +42,12 @@ docker volume rm pitikaconsole_caddy-data pitikaconsole_caddy-config
 
 ## 1. Prerequisites
 
-- Docker Engine with Compose v2 (`docker compose version`). nmsserver has Docker 29.8.1 / Compose v5.5.1.
+- Docker Engine with Compose v2 (`docker compose version`).
 - Your user can run Docker without sudo (`groups` shows `docker`).
 - Port 8443 is free on the host: `ss -ltnp | grep 8443` prints nothing. To use another port set
   `PITIKA_HTTPS_PORT` in `deploy/.env`.
 - Your user id is 1000 (`id -u`). If not, the archive folder (step 2) must be made writable for uid
-  1000 (`sudo chown 1000:1000 ~/pitika-archive`), because PitikaConsole runs as uid 1000.
+  1000 (`sudo chown 1000:1000 /srv/pitika-archive`), because PitikaConsole runs as uid 1000.
 
 ## 2. First start
 
@@ -59,8 +59,8 @@ git checkout main && git pull
 # is not needed any more (`docker ps` shows its name); removing it is optional but frees memory.
 
 cp deploy/.env.example deploy/.env      # defaults = localhost only (mode A below)
-mkdir -p ~/pitika-archive               # optional "Folder on this server" recording target
-sed -i 's|^PITIKA_ARCHIVE_DIR=.*|PITIKA_ARCHIVE_DIR=/home/nmsadmin/pitika-archive|' deploy/.env
+sudo mkdir -p /srv/pitika-archive && sudo chown "$(id -u):$(id -g)" /srv/pitika-archive   # optional "Folder on this server" recording target
+sed -i 's|^PITIKA_ARCHIVE_DIR=.*|PITIKA_ARCHIVE_DIR=/srv/pitika-archive|' deploy/.env
 
 docker compose -f deploy/docker-compose.yml build
 ```
@@ -94,7 +94,7 @@ docker compose -f deploy/docker-compose.yml up -d
 
 After the move, check these on the Recordings page and in your devices:
 
-- **Recording storage set to a host folder** (for example `/home/nmsadmin/pitika-archive`): inside the
+- **Recording storage set to a host folder** (for example `/srv/pitika-archive`): inside the
   container only `/archive` exists. Choose "Folder on this server", type `/archive` (or a sub-folder),
   Test, Save. Recordings already saved in the old folder show "file is missing" until you also mount
   that folder at the same path — create `deploy/docker-compose.override.yml`:
@@ -103,7 +103,7 @@ After the move, check these on the Recordings page and in your devices:
   services:
     pitikaconsole:
       volumes:
-        - /home/nmsadmin/pitika-archive:/home/nmsadmin/pitika-archive
+        - /srv/pitika-archive:/srv/pitika-archive
   ```
 
   and from then on run Compose with both files:
@@ -113,7 +113,7 @@ After the move, check these on the Recordings page and in your devices:
 - **SFTP and SMB targets** keep working as before (smbclient is built into the image).
 - **Devices that point at `127.0.0.1` or `localhost`** (for example the test nginx web connection on
   `http://127.0.0.1:8081/`): inside a container that address is the container itself. Change them to
-  the host's LAN IP (`192.168.77.129`) or to `host.docker.internal`. RDP/VNC targets already use LAN IPs.
+  the host's LAN IP (`192.168.1.129`) or to `host.docker.internal`. RDP/VNC targets already use LAN IPs.
 - **Discovery scans** now run from the container's network; LAN ranges are reached through Docker's
   NAT exactly like other outbound connections.
 - **Vulnerability scans** (user menu → Vulnerability scan) work out of the box: the Nuclei engine
@@ -124,13 +124,13 @@ After the move, check these on the Recordings page and in your devices:
 
 ### Mode A — localhost only, through an SSH tunnel (default)
 
-Nothing is reachable from the LAN. From FOX-PC (Git Bash):
+Nothing is reachable from the LAN. From your PC (Git Bash):
 
 ```bash
-ssh -L 8443:localhost:8443 nmsadmin@192.168.77.129
+ssh -L 8443:localhost:8443 admin@192.168.1.129
 ```
 
-Then open **https://localhost:8443** on FOX-PC.
+Then open **https://localhost:8443** on your PC.
 
 ### Mode B — LAN access over HTTPS
 
@@ -139,27 +139,27 @@ Edit `deploy/.env`: comment out the mode-A lines and use
 ```ini
 PITIKA_BIND_ADDRESS=0.0.0.0
 PITIKA_HTTPS_PORT=8443
-PITIKA_TLS_SAN=192.168.77.129
+PITIKA_TLS_SAN=192.168.1.129
 ```
 
-then `docker compose -f deploy/docker-compose.yml up -d` and open **https://192.168.77.129:8443**.
+then `docker compose -f deploy/docker-compose.yml up -d` and open **https://192.168.1.129:8443**.
 Changing `PITIKA_TLS_SAN` makes a new self-signed certificate on the next start (trust it again).
 
 - Every account must use 2FA (PitikaConsole treats the container as exposed in both modes).
 - Only port 8443 is published.
 - If a host firewall is on: `sudo ufw allow 8443/tcp` (only if you use ufw).
 
-**Phones on Wi-Fi and VMware NAT.** nmsserver is a VMware VM on a NAT network (192.168.77.x), so a
-phone on your Wi-Fi cannot reach 192.168.77.129 directly. Pick one:
+**Phones on Wi-Fi and VMware NAT.** If the host is a VMware VM on a NAT network, a phone on
+your Wi-Fi cannot reach the VM's NAT address (192.168.1.129 in these examples) directly. Pick one:
 
 1. **Bridged networking** (simplest for many devices): VMware → VM Settings → Network Adapter →
    _Bridged_. The VM gets an address on your real LAN (check with `ip -4 addr`); add that address to
-   `PITIKA_TLS_SAN`. SSH tunnels and RDP targets that used 192.168.77.129 need the new address.
+   `PITIKA_TLS_SAN`. SSH tunnels and RDP targets that used 192.168.1.129 need the new address.
 2. **NAT port forward** (VM keeps its address): VMware Workstation → Edit → Virtual Network Editor →
-   VMnet8 (NAT) → NAT Settings → Port Forwarding → Add: host port 8443, TCP, VM IP 192.168.77.129,
-   VM port 8443. Phones then use `https://<FOX-PC's LAN IP>:8443`; add that IP to `PITIKA_TLS_SAN`
-   (comma-separated, e.g. `192.168.77.129,192.168.1.20`). Allow port 8443 in the Windows firewall on
-   FOX-PC.
+   VMnet8 (NAT) → NAT Settings → Port Forwarding → Add: host port 8443, TCP, VM IP 192.168.1.129,
+   VM port 8443. Phones then use `https://<your PC's LAN IP>:8443`; add that IP to `PITIKA_TLS_SAN`
+   (comma-separated, e.g. `192.168.1.129,192.168.1.20`). Allow port 8443 in the Windows firewall on
+   your PC.
 
 ### Trust the certificate (once per device)
 
@@ -171,7 +171,7 @@ PitikaConsole makes a self-signed certificate on first start (names: localhost, 
 curl -k https://localhost:8443/api/v1/tls/certificate.pem -o pitikaconsole.crt
 ```
 
-- **Windows (FOX-PC):** double-click → Install Certificate → Local Machine → "Place all certificates in
+- **Windows (your PC):** double-click → Install Certificate → Local Machine → "Place all certificates in
   the following store" → **Trusted Root Certification Authorities**. Or in an Administrator prompt:
   `certutil -addstore -f Root pitikaconsole.crt`. Restart the browser.
 - **Android:** Settings → Security (or Security & privacy) → More security settings → Encryption &
@@ -257,7 +257,7 @@ to bridged or the NIC type to `vmxnet3` has helped with this error.)
 The Compose file, Dockerfile, supervisor, health check and scripts were checked statically (YAML
 structure, deploy tests, `node --check`, `bash -n`). The server's built-in HTTPS was started and
 checked locally (health over HTTPS, redirect, certificate names). The image itself has **not yet
-been built or run on a real Docker host**; the first run on nmsserver is the real test.
+been built or run on a real Docker host**; the first run on a real Docker host is the real test.
 
 The Nuclei stage of the Dockerfile was checked by running its download/verify/copy script outside
 Docker with the real 3.11.1 engine and 10.5.3 templates archives (checksums matched, the expected

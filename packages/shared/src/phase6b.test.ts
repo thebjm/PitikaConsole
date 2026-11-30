@@ -19,14 +19,14 @@ import {
 
 describe("parseScanTarget", () => {
   it("accepts a CIDR and skips the network and broadcast addresses", () => {
-    const result = parseScanTarget("192.168.77.0/24");
+    const result = parseScanTarget("192.168.1.0/24");
     expect(result).toEqual({
       ok: true,
       range: {
-        start: ipv4ToInt("192.168.77.1"),
-        end: ipv4ToInt("192.168.77.254"),
+        start: ipv4ToInt("192.168.1.1"),
+        end: ipv4ToInt("192.168.1.254"),
         count: 254,
-        label: "192.168.77.0/24",
+        label: "192.168.1.0/24",
       },
     });
   });
@@ -100,7 +100,7 @@ describe("parseScanTarget", () => {
   });
 
   it("round-trips addresses", () => {
-    expect(intToIpv4(ipv4ToInt("192.168.77.129") ?? 0)).toBe("192.168.77.129");
+    expect(intToIpv4(ipv4ToInt("192.168.1.129") ?? 0)).toBe("192.168.1.129");
     expect(isPrivateIpv4(ipv4ToInt("8.8.8.8") ?? 0)).toBe(false);
   });
 });

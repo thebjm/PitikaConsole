@@ -374,7 +374,7 @@ export function MailSection() {
         />
         <TextField
           label="PitikaConsole address for links"
-          placeholder="https://192.168.77.129:8443"
+          placeholder="https://192.168.1.129:8443"
           value={config.publicUrl}
           onChange={(e) => {
             set({ publicUrl: e.target.value });

@@ -3,7 +3,7 @@ import type { VulnScan } from "@pitikaconsole/shared";
 /** How many target labels a summary shows before "+N more". */
 const SHOWN_TARGETS = 2;
 
-/** "192.168.77.10, 192.168.77.11 +23 more" — short enough for a table cell or tab title. */
+/** "192.168.1.10, 192.168.1.11 +23 more" — short enough for a table cell or tab title. */
 export function targetsSummary(targets: Pick<VulnScan, "targets">["targets"]): string {
   const labels = targets.map((t) => t.label);
   if (labels.length <= SHOWN_TARGETS) return labels.join(", ");

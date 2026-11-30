@@ -20,7 +20,7 @@ const conn = (id: string, protocol: string, extra: Record<string, unknown> = {})
 const nas = {
   id: "d1",
   name: "nas",
-  host: "192.168.77.10",
+  host: "192.168.1.10",
   tags: ["storage"],
   groupId: null,
   osType: "linux",
@@ -131,7 +131,7 @@ describe("filterPaletteItems", () => {
   });
 
   it("finds devices by host and tag", () => {
-    expect(filterPaletteItems(items, "192.168.77.10", []).length).toBeGreaterThan(0);
+    expect(filterPaletteItems(items, "192.168.1.10", []).length).toBeGreaterThan(0);
     expect(filterPaletteItems(items, "storage", []).map((i) => i.id)).toContain("edit:d1");
   });
 

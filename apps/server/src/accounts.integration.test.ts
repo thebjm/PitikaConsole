@@ -436,7 +436,7 @@ describe("authenticator recovery", () => {
       security: "starttls",
       username: "mailer",
       from: "pitika@example.test",
-      publicUrl: "https://192.168.77.129:8443",
+      publicUrl: "https://192.168.1.129:8443",
     };
     const test = await head.post("/api/v1/settings/mail/test", {
       to: HEAD_EMAIL,
@@ -457,7 +457,7 @@ describe("authenticator recovery", () => {
     expect(mail?.to).toBe(HEAD_EMAIL);
     const token = /mfa-reset=([A-Za-z0-9_%-]+)/.exec(mail?.text ?? "")?.[1];
     expect(token).toBeDefined();
-    expect(mail?.text).toContain("https://192.168.77.129:8443/?mfa-reset=");
+    expect(mail?.text).toContain("https://192.168.1.129:8443/?mfa-reset=");
     const anon = new TestClient(app);
     expect(
       (

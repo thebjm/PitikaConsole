@@ -71,7 +71,7 @@ describe("host key helpers", () => {
   });
 
   it("normalises hosts", () => {
-    expect(normalizeHost(" NMSServer ")).toBe("nmsserver");
+    expect(normalizeHost(" PITIKA-Host ")).toBe("pitika-host");
     expect(normalizeHost("[::1]")).toBe("::1");
   });
 });
@@ -85,23 +85,23 @@ describe("HostKeyStore (trust on first use)", () => {
   it("is unknown first, trusted after trust(), and a mismatch for a different key", () => {
     const { store, close } = setup();
     const key = keyBlob("ssh-ed25519", "first");
-    expect(store.check("192.168.77.129", 22, key).status).toBe("unknown");
-    const saved = store.trust("192.168.77.129", 22, key, null);
+    expect(store.check("192.168.1.129", 22, key).status).toBe("unknown");
+    const saved = store.trust("192.168.1.129", 22, key, null);
     expect(saved.fingerprint).toBe(fingerprintOf(key));
     expect(saved.algorithm).toBe("ssh-ed25519");
-    expect(store.check("192.168.77.129", 22, key).status).toBe("trusted");
+    expect(store.check("192.168.1.129", 22, key).status).toBe("trusted");
 
     const other = keyBlob("ssh-ed25519", "second");
-    const check = store.check("192.168.77.129", 22, other);
+    const check = store.check("192.168.1.129", 22, other);
     expect(check.status).toBe("mismatch");
     if (check.status === "mismatch") {
       expect(check.record.fingerprint).toBe(fingerprintOf(key));
       expect(check.fingerprint).toBe(fingerprintOf(other));
     }
     // A different key type for the same host:port is also a mismatch (no silent downgrade).
-    expect(store.check("192.168.77.129", 22, keyBlob("ssh-rsa", "x")).status).toBe("mismatch");
+    expect(store.check("192.168.1.129", 22, keyBlob("ssh-rsa", "x")).status).toBe("mismatch");
     // Another port is another target.
-    expect(store.check("192.168.77.129", 2222, other).status).toBe("unknown");
+    expect(store.check("192.168.1.129", 2222, other).status).toBe("unknown");
     close();
   });
 
@@ -219,11 +219,11 @@ describe("SSH parameter builder", () => {
 
   const view = (connections: Connection[]): SshInventoryView => {
     const devices = [
-      device(ids.device, "nmsserver", "192.168.77.129"),
+      device(ids.device, "pitika-host", "192.168.1.129"),
       device(ids.jumpDevice, "bastion", "10.0.0.1"),
     ];
     const credentials = [
-      credential(ids.pw, "password", "nmsadmin"),
+      credential(ids.pw, "password", "admin"),
       credential(ids.key, "key", "deploy"),
       credential(ids.token, "token", "x"),
       credential(ids.nouser, "password", null),
@@ -245,10 +245,10 @@ describe("SSH parameter builder", () => {
     const v = view([target]);
     const plan = resolveSshPlan(v, target);
     expect(plan.target).toMatchObject({
-      host: "192.168.77.129",
+      host: "192.168.1.129",
       port: 22,
-      username: "nmsadmin",
-      label: "nmsserver (192.168.77.129:22)",
+      username: "admin",
+      label: "pitika-host (192.168.1.129:22)",
     });
     expect(JSON.stringify(plan)).not.toContain("hunter2");
     expect(plan.jump).toBeNull();

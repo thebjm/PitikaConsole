@@ -23,7 +23,7 @@ function view(credentials: Credential[] = []): SshInventoryView {
   const device: Device = {
     id: "dev-1",
     name: "win11",
-    host: "192.168.77.50",
+    host: "192.168.1.50",
     osType: "windows",
     vendor: null,
     groupId: null,
@@ -83,13 +83,13 @@ describe("resolveRemotePlan", () => {
     const plan = resolveRemotePlan(view([password]), connection("rdp"), true);
     expect(plan).toMatchObject({
       protocol: "rdp",
-      host: "192.168.77.50",
+      host: "192.168.1.50",
       port: 3389,
       username: "Administrator",
       credentialId: "cred-1",
       clipboard: true,
       drive: false,
-      label: "win11 (192.168.77.50:3389)",
+      label: "win11 (192.168.1.50:3389)",
     });
   });
 
@@ -148,7 +148,7 @@ describe("buildRemoteParams", () => {
       true,
     );
     expect(Object.fromEntries(build(plan))).toEqual({
-      hostname: "192.168.77.50",
+      hostname: "192.168.1.50",
       port: "3389",
       username: "Administrator",
       password: "s3cret",
@@ -220,7 +220,7 @@ describe("buildRemoteParams", () => {
       true,
     );
     expect(Object.fromEntries(build(vnc))).toEqual({
-      hostname: "192.168.77.50",
+      hostname: "192.168.1.50",
       port: "5900",
       username: "Administrator",
       password: "s3cret",

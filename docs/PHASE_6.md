@@ -101,7 +101,7 @@ when the server starts.
 - **No new dependencies:** the fuzzy matcher is 30 lines; the service worker is ~120 lines of plain
   JS (vite-plugin-pwa/Workbox would have added a large tool chain for the same few rules).
 - **No maskable icon:** the logo has artwork up to the edges; a maskable icon would crop it, and
-  the user asked that the design not be changed. Android shows the normal icon on a white disc.
+  the design is kept unchanged. Android shows the normal icon on a white disc.
 - **Rose accent dropped** in favour of Teal: rose is the error colour.
 - **No service worker in `vite dev`:** it would cache dev modules. Test PWA on a production build.
 
@@ -138,7 +138,7 @@ Also checked: lint, Prettier, typecheck, production build (`dist/sw.js` with 19 
 `/sw.js`, the manifest and hashed assets with the right cache headers and the migration
 creating `user_preferences`, and `vite` dev serving the new modules.
 
-## Test on nmsserver
+## Test on pitika-host
 
 Nothing new to install (`pnpm install` is only needed if `pnpm-lock.yaml` changed; it didn't).
 
@@ -154,7 +154,7 @@ pnpm --filter @pitikaconsole/server dev
 cd apps/web && pnpm exec vite --port 5174 --force
 ```
 
-From FOX-PC keep the tunnel `ssh -L 5174:localhost:5174 nmsadmin@192.168.77.129` and open
+From your PC keep the tunnel `ssh -L 5174:localhost:5174 admin@192.168.1.129` and open
 exactly **http://localhost:5174**. Unlock the vault, then:
 
 1. Ctrl+K → type a device name → Enter opens it. In an SSH tab press Ctrl+K (goes to bash),
@@ -167,16 +167,16 @@ exactly **http://localhost:5174**. Unlock the vault, then:
 
 ### Phone layout
 
-The phone probably can't reach 192.168.77.129 (VMware NAT network), and the dev server only
+The phone probably can't reach 192.168.1.129 (VMware NAT network), and the dev server only
 listens on the server's localhost. Ways to test, easiest first:
 
-- **Chrome DevTools device mode on FOX-PC** (F12 → Toggle device toolbar, Ctrl+Shift+M; pick a
+- **Chrome DevTools device mode on your PC** (F12 → Toggle device toolbar, Ctrl+Shift+M; pick a
   Pixel or set 390 × 844, and enable touch). Reload after switching so the phone layout starts
   fresh.
 - **Real Android phone over USB** (no network changes): turn on USB debugging on the phone,
-  connect it to FOX-PC, open `chrome://inspect/#devices` in Chrome on the PC → Port
+  connect it to your PC, open `chrome://inspect/#devices` in Chrome on the PC → Port
   forwarding → add `5174` → `localhost:5174` → enable. On the phone open
-  **http://localhost:5174**. Traffic goes phone → USB → PC → SSH tunnel → nmsserver, and
+  **http://localhost:5174**. Traffic goes phone → USB → PC → SSH tunnel → pitika-host, and
   localhost counts as a secure origin.
 - **Over Wi-Fi** needs PitikaConsole reachable on the LAN the proper way: the production
   Compose stack with Caddy HTTPS (`PITIKA_SITE_ADDRESS`, a certificate the phone trusts), 2FA on,
@@ -195,8 +195,8 @@ pnpm build
 PITIKA_WEB_DIST_DIR=$PWD/apps/web/dist pnpm --filter @pitikaconsole/server start
 ```
 
-Tunnel port 8080 (`ssh -L 8080:localhost:8080 nmsadmin@192.168.77.129`) and open
-**http://localhost:8080** on FOX-PC (or forward 8080 the same way for the phone). Chrome shows
+Tunnel port 8080 (`ssh -L 8080:localhost:8080 admin@192.168.1.129`) and open
+**http://localhost:8080** on your PC (or forward 8080 the same way for the phone). Chrome shows
 an Install icon in the address bar (Android: ⋮ → Install app / Add to Home screen). DevTools →
 Application → Service workers / Cache storage shows `pitika-shell-<version>`, and Network shows
 `/api` requests never coming "from service worker". Rebuild and restart to see the "New
@@ -215,14 +215,14 @@ whether discovery may scan public ranges.
 ### Network discovery (user menu → Network discovery; palette "Discovery")
 
 - Admins and operators only. Viewers get 403, and the menu hides the page from them.
-- Enter a CIDR (`192.168.77.0/24`), a range (`192.168.77.10-192.168.77.50` or
-  `192.168.77.10-50`) or one IPv4 address. **At most 1024 addresses (a /22).** Network and
+- Enter a CIDR (`192.168.1.0/24`), a range (`192.168.1.10-192.168.1.50` or
+  `192.168.1.10-50`) or one IPv4 address. **At most 1024 addresses (a /22).** Network and
   broadcast addresses are skipped for blocks of 4 addresses or more.
 - **Private ranges only** by default: 10/8, 172.16/12, 192.168/16, 100.64/10 (CGNAT),
   169.254/16 and 127/8. Both ends must be in the same block. An admin can allow public ranges on
   the Recordings page ("Allow discovery scans of public (internet) address ranges"); only scan networks
   you are allowed to scan.
-- **The server runs the scan**, so it sees nmsserver's network. It uses plain TCP connects only:
+- **The server runs the scan**, so it sees pitika-host's network. It uses plain TCP connects only:
   no ICMP, no raw sockets, no root. Default ports: 22, 23, 80, 443, 445, 3389, 5900, 5985, 5986,
   8080, 8443, 2375, 2376 and 9090 (edit the list per scan, up to 32 ports). Limits: 64 connects
   at a time, 800 ms timeout, at most 400 new connects a second. Each user can run one scan at a
@@ -296,7 +296,7 @@ written until **Import**. **Dry run** reports what would happen.
   prompts (anything the remote side echoes back is in the output, as on screen). Resizes are
   recorded.
 - **RDP / VNC / Telnet**: remote engine writes the recording itself. Because remote engine runs in its own
-  container, it needs a folder shared with the server (see the nmsserver steps below):
+  container, it needs a folder shared with the server (see the pitika-host steps below):
   - `PITIKA_ENGINE_RECORDING_DIR`: the folder as remote engine sees it, e.g. `/recordings`.
   - `PITIKA_RECORDING_LOCAL_DIR`: the same folder as the server sees it.
 
@@ -344,7 +344,7 @@ written until **Import**. **Dry run** reports what would happen.
   be read.
 - RDP/VNC/Telnet recordings can be played only after the session ends (remote engine finishes the file),
   and that player has no speed control. remote engine recording was tested only against the fake remote engine
-  in the test suite (the build machine has no Docker). It needs checking on nmsserver with the
+  in the test suite (the build machine has no Docker). It needs checking on pitika-host with the
   real remote engine.
 - Recordings are not encrypted at rest. They rely on folder permissions (0600 files for SSH).
 - Port probes and banners were tested against local test listeners, not a real LAN.
@@ -364,7 +364,7 @@ written until **Import**. **Dry run** reports what would happen.
   StrictMode double mounts.
 - `vite` dev server smoke: the new modules served, and migration 0004 created both tables.
 
-## Test on nmsserver (part B)
+## Test on pitika-host (part B)
 
 ```bash
 cd ~/projects/PitikaConsole
@@ -378,17 +378,17 @@ pnpm --filter @pitikaconsole/server dev
 cd apps/web && pnpm exec vite --port 5174 --force
 ```
 
-Tunnel from FOX-PC as before (`ssh -L 5174:localhost:5174 nmsadmin@192.168.77.129`), open
+Tunnel from your PC as before (`ssh -L 5174:localhost:5174 admin@192.168.1.129`), open
 **http://localhost:5174** and unlock the vault.
 
-1. **Discovery**: user menu → Network discovery → `192.168.77.0/24` → Scan. nmsserver should
+1. **Discovery**: user menu → Network discovery → `192.168.1.0/24` → Scan. pitika-host should
    show as In inventory. Tick a new host → Add as devices → it appears under "Discovered". Try
    `8.8.8.0/24` (refused as public) and `10.0.0.0/16` (too big).
 2. **Import**: Import devices → CSV template → fill in two rows → Preview → Dry run → Import.
-   Paste a small `~/.ssh/config`. If you have mRemoteNG on FOX-PC, upload `confCons.xml`: the
+   Paste a small `~/.ssh/config`. If you have mRemoteNG on your PC, upload `confCons.xml`: the
    preview should say how many passwords were skipped.
 3. **SSH recording**: Recordings page (as admin): leave "Per connection" on. Edit the
-   nmsserver SSH connection → tick **Record sessions** → open SSH: the REC badge shows. Run a
+   pitika-host SSH connection → tick **Record sessions** → open SSH: the REC badge shows. Run a
    few commands and close the tab. Recordings → Play: try pause, 4× and dragging the slider.
    Audit log → session.close row → Play recording.
 4. **RDP/VNC recording (optional, needs the remote engine change below)**: tick Record sessions on the
@@ -410,7 +410,7 @@ setting.
    id
    ```
 
-2. Create the folder. If remote engine's uid is the same as `nmsadmin`'s (both are usually 1000), no
+2. Create the folder. If remote engine's uid is the same as `admin`'s (both are usually 1000), no
    sudo is needed:
 
    ```bash
@@ -450,7 +450,7 @@ For the Compose stack, `deploy/docker-compose.yml` has the matching lines commen
 
 # Phase 6, part B follow-up: recording storage (folder, SFTP, SMB)
 
-Requested after testing part B: create the recordings folder from the Recordings page, choose
+Added after part B testing: create the recordings folder from the Recordings page, choose
 the location there, and allow a network drive, both SFTP and SMB.
 
 ## What was built
@@ -463,7 +463,7 @@ The Recordings page (admins) has a new **Recording storage** section:
   server's folders, not files). **Create folder** makes it with its parents (mode 0700).
   **Test** shows whether it exists, whether PitikaConsole can write there (a probe file is
   written and removed) and the free space. If it can't write, the message names the user the
-  server runs as (for example `nmsadmin`): choose a folder that user owns or fix the
+  server runs as (for example `admin`): choose a folder that user owns or fix the
   permissions yourself; PitikaConsole never uses sudo. **A NAS or Windows share mounted on the
   server** (for example with `/etc/fstab` or `mount -t cifs`) works through this option too.
 - **SFTP server**: pick an SSH connection from the inventory (add the NAS or backup box as a
@@ -533,7 +533,7 @@ one-time change outside the app; the page shows both paths.
 
 - **SMB was tested only against a fake smbclient** (a script in the test suite that imitates
   smbclient's commands and output). The build machine has no Samba. It needs checking on
-  nmsserver against a real share.
+  pitika-host against a real share.
 - remote engine recordings are still tested only against the fake remote engine.
 - Moves run one at a time; very large RDP recordings over slow links take a while (the
   timeout is `PITIKA_STORAGE_TIMEOUT_SECONDS`).
@@ -563,7 +563,7 @@ one-time change outside the app; the page shows both paths.
 - The end-to-end `.gitignore` test now expects the anchored `/recordings/` rule (it still
   expected the bare rule that part B replaced, so it failed on the part B commit).
 
-## Test on nmsserver (storage)
+## Test on pitika-host (storage)
 
 ```bash
 cd ~/projects/PitikaConsole
@@ -580,20 +580,20 @@ cd apps/web && pnpm exec vite --port 5174 --force
 Open **http://localhost:5174** through the tunnel and unlock the vault, then Recordings:
 
 1. **Local folder**: Keep finished recordings in → Folder on this server → Browse… → pick your
-   home folder → change the path to `/home/nmsadmin/pitika-archive` → **Create folder** (green,
+   home folder → change the path to `/srv/pitika-archive` → **Create folder** (green,
    with free space) → **Save location**. Open an SSH session with Record sessions on, run a few
-   commands, close it. Refresh: **Stored in** shows `Folder /home/nmsadmin/pitika-archive`;
-   `ls -l ~/pitika-archive` shows the `.cast` file. Play it. Try `/root/x` → Test: a clear
+   commands, close it. Refresh: **Stored in** shows `Folder /srv/pitika-archive`;
+   `ls -l /srv/pitika-archive` shows the `.cast` file. Play it. Try `/root/x` → Test: a clear
    permission message, no sudo.
-2. **SFTP**: add a device with an SSH connection (another Linux box, or nmsserver itself at
-   192.168.77.129 with your SSH credential). Storage → SFTP server → pick it → folder
+2. **SFTP**: add a device with an SSH connection (another Linux box, or pitika-host itself at
+   192.168.1.129 with your SSH credential). Storage → SFTP server → pick it → folder
    `pitika-sftp` → **Test** → compare the fingerprint (`ssh-keygen -lf
 /etc/ssh/ssh_host_ed25519_key.pub` on that box) → **Trust this key** → **Create folder** →
    Save. Record a session, close it, check Stored in and play it. Delete it and check the file
    is gone on the server.
 3. **SMB**: `sudo apt install smbclient` (within 30 s the SMB option is enabled). Save the
    share's user and password as a password credential. Storage → Windows share / NAS → server
-   (for example FOX-PC's IP), share, folder `PitikaConsole`, the credential → **Test** →
+   (for example your PC's IP), share, folder `PitikaConsole`, the credential → **Test** →
    **Create folder** → Save. Record a session, close it, check the file appears in the share and
    plays. If an old NAS refuses, untick Require SMB3 encryption and test again.
 4. **Failure and Retry**: point the storage at an SFTP/SMB target, stop that server (or unplug

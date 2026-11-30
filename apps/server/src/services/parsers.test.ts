@@ -177,7 +177,7 @@ describe("remote failure classification", () => {
     expect(code("sudo: a terminal is required to read the password")).toBe(
       "sudo_password_required",
     );
-    expect(code("nmsadmin is not in the sudoers file.")).toBe("permission_denied");
+    expect(code("admin is not in the sudoers file.")).toBe("permission_denied");
     expect(code("Failed to start x.service: Interactive authentication required.")).toBe(
       "permission_denied",
     );

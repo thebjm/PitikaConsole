@@ -14,7 +14,7 @@ export interface SshHopRef {
   credentialId: string;
   /** Inventory device this hop belongs to (null for an inline jump host). */
   deviceId: string | null;
-  /** For messages and the audit log, e.g. "nmsserver (192.168.77.129:22)". */
+  /** For messages and the audit log, e.g. "pitika-host (192.168.1.129:22)". */
   label: string;
 }
 

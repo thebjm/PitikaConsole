@@ -160,7 +160,7 @@ export function SettingsPanel() {
               fontSize={prefs.terminal.fontSize}
               fill={preview.green ?? preview.foreground}
             >
-              nmsadmin@server
+              admin@server
               <tspan fill={preview.foreground}>:~$ </tspan>
               <tspan fill={preview.blue ?? preview.foreground}>ls</tspan>
             </text>

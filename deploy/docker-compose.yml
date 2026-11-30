@@ -63,7 +63,7 @@ services:
     environment:
       PITIKA_LOG_LEVEL: ${PITIKA_LOG_LEVEL:-info}
       PITIKA_ALLOWED_ORIGINS: ${PITIKA_ALLOWED_ORIGINS:-}
-      # Extra names/IPs for the self-signed certificate, comma-separated, e.g. 192.168.77.129.
+      # Extra names/IPs for the self-signed certificate, comma-separated, e.g. 192.168.1.129.
       # (PITIKA_SITE_ADDRESS from the old Caddy setup is still read if this is not set.)
       PITIKA_TLS_SAN: ${PITIKA_TLS_SAN:-${PITIKA_SITE_ADDRESS:-}}
       # The port people type (used for redirects), when the published port differs from 8443.
@@ -81,7 +81,7 @@ services:
       PITIKA_RECORDING_LOCAL_DIR: /recordings
       PITIKA_ENGINE_LOG_LEVEL: ${PITIKA_ENGINE_LOG_LEVEL:-info}
     # Lets device entries reach services on the Docker host itself as host.docker.internal.
-    # Inside a container 127.0.0.1 is the container, not nmsserver: use the host's LAN IP or this.
+    # Inside a container 127.0.0.1 is the container, not the host: use the host's LAN IP or this.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:

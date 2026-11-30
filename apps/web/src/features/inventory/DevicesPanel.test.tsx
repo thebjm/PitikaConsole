@@ -17,8 +17,8 @@ const id = (n: number) => `0190a0a0-0000-7000-8000-${String(n).padStart(12, "0")
 const GROUP = { id: id(201), name: "Lab", parentId: null, createdAt: T, updatedAt: T };
 const CRED = {
   id: id(401),
-  label: "admin (nmsadmin)",
-  username: "nmsadmin",
+  label: "admin (admin)",
+  username: "admin",
   secretType: "password",
   hasPassphrase: false,
   createdAt: T,
@@ -49,7 +49,7 @@ const mk = (n: number, name: string, host: string, extra: Record<string, unknown
   ...extra,
 });
 
-const NMS = mk(301, "nmsserver", "192.168.77.129", {
+const NMS = mk(301, "pitika-host", "192.168.1.129", {
   groupId: GROUP.id,
   tags: ["lab"],
   favorite: true,
@@ -58,7 +58,7 @@ const NMS = mk(301, "nmsserver", "192.168.77.129", {
     conn(502, id(301), "rdp", 3389),
     conn(503, id(301), "web", 443, {
       credentialId: null,
-      options: { url: "https://192.168.77.129/" },
+      options: { url: "https://192.168.1.129/" },
     }),
   ],
 });
@@ -129,16 +129,16 @@ describe("Devices page", () => {
     renderPanel([NMS, WIN, ALPHA]);
     expect(await bodyRows()).toEqual([
       "alpha-router 10.0.0.1",
-      "nmsserver 192.168.77.129",
+      "pitika-host 192.168.1.129",
       "winbox 10.0.0.5",
     ]);
-    const row = screen.getByRole("row", { name: "nmsserver 192.168.77.129" });
+    const row = screen.getByRole("row", { name: "pitika-host 192.168.1.129" });
     expect(within(row).getByText("SSH:22")).toBeInTheDocument();
     expect(within(row).getByText("RDP:3389")).toBeInTheDocument();
-    expect(within(row).getByText("Web")).toHaveAttribute("title", "https://192.168.77.129/");
+    expect(within(row).getByText("Web")).toHaveAttribute("title", "https://192.168.1.129/");
     expect(within(row).getByText("Lab")).toBeInTheDocument();
     expect(within(row).getByRole("img", { name: "online" })).toBeInTheDocument();
-    expect(await within(row).findByText("admin (nmsadmin)")).toBeInTheDocument();
+    expect(await within(row).findByText("admin (admin)")).toBeInTheDocument();
     expect(within(row).getByLabelText("favorite")).toBeInTheDocument();
     expect(screen.getByText("3 of 3")).toBeInTheDocument();
   });
@@ -151,12 +151,12 @@ describe("Devices page", () => {
     await userEvent.clear(screen.getByLabelText("Search devices"));
 
     await userEvent.selectOptions(screen.getByLabelText("Filter by protocol"), "rdp");
-    expect(await bodyRows()).toEqual(["nmsserver 192.168.77.129", "winbox 10.0.0.5"]);
+    expect(await bodyRows()).toEqual(["pitika-host 192.168.1.129", "winbox 10.0.0.5"]);
     await userEvent.selectOptions(screen.getByLabelText("Filter by OS"), "windows");
     expect(await bodyRows()).toEqual(["winbox 10.0.0.5"]);
     await userEvent.selectOptions(screen.getByLabelText("Filter by OS"), "");
     await userEvent.selectOptions(screen.getByLabelText("Filter by status"), "online");
-    expect(await bodyRows()).toEqual(["nmsserver 192.168.77.129"]);
+    expect(await bodyRows()).toEqual(["pitika-host 192.168.1.129"]);
     await userEvent.selectOptions(screen.getByLabelText("Filter by status"), "");
     await userEvent.selectOptions(screen.getByLabelText("Filter by protocol"), "");
     await userEvent.selectOptions(screen.getByLabelText("Filter by group"), "none");
@@ -172,17 +172,17 @@ describe("Devices page", () => {
     await userEvent.click(screen.getByRole("button", { name: /^Name/ }));
     expect(await bodyRows()).toEqual([
       "winbox 10.0.0.5",
-      "nmsserver 192.168.77.129",
+      "pitika-host 192.168.1.129",
       "alpha-router 10.0.0.1",
     ]);
     await userEvent.click(screen.getByRole("button", { name: /^Host/ }));
     expect(await bodyRows()).toEqual([
       "alpha-router 10.0.0.1",
       "winbox 10.0.0.5",
-      "nmsserver 192.168.77.129",
+      "pitika-host 192.168.1.129",
     ]);
     await userEvent.click(screen.getByRole("button", { name: /^Status/ }));
-    expect((await bodyRows())[0]).toBe("nmsserver 192.168.77.129");
+    expect((await bodyRows())[0]).toBe("pitika-host 192.168.1.129");
     expect(screen.getByRole("columnheader", { name: /Status/ })).toHaveAttribute(
       "aria-sort",
       "ascending",
@@ -191,21 +191,21 @@ describe("Devices page", () => {
 
   it("opens the edit tab on row click, and SSH from Connect", async () => {
     renderPanel([NMS]);
-    await userEvent.click(await screen.findByRole("row", { name: "nmsserver 192.168.77.129" }));
+    await userEvent.click(await screen.findByRole("row", { name: "pitika-host 192.168.1.129" }));
     expect(openPanel).toHaveBeenLastCalledWith({
       id: `device:${NMS.id}`,
       component: "device",
-      title: "Edit · nmsserver",
+      title: "Edit · pitika-host",
       params: { deviceId: NMS.id },
     });
-    await userEvent.click(screen.getByRole("button", { name: "Connect to nmsserver" }));
+    await userEvent.click(screen.getByRole("button", { name: "Connect to pitika-host" }));
     expect(openPanel).toHaveBeenCalledTimes(1);
-    const menu = screen.getByRole("menu", { name: "Connect to nmsserver" });
+    const menu = screen.getByRole("menu", { name: "Connect to pitika-host" });
     const items = within(menu).getAllByRole("menuitem");
     expect(items[1]).not.toHaveAttribute("aria-disabled", "true");
     await userEvent.click(items[0] as HTMLElement);
     expect(openPanel).toHaveBeenLastCalledWith(
-      expect.objectContaining({ component: "terminal", title: "SSH: nmsserver" }),
+      expect.objectContaining({ component: "terminal", title: "SSH: pitika-host" }),
     );
   });
 
@@ -278,11 +278,11 @@ describe("Devices page", () => {
     await bodyRows();
     expect(screen.queryByRole("button", { name: "Add device" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Add group" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Delete nmsserver" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Duplicate nmsserver" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "View nmsserver" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete pitika-host" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Duplicate pitika-host" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View pitika-host" })).toBeInTheDocument();
     expect(screen.getByText("1 saved")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Connect to nmsserver" }));
+    await userEvent.click(screen.getByRole("button", { name: "Connect to pitika-host" }));
     const first = within(screen.getByRole("menu")).getAllByRole("menuitem")[0];
     expect(first).toHaveAttribute("aria-disabled", "true");
     const credentialCalls = fetchMock.mock.calls.filter(

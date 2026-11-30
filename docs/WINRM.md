@@ -39,7 +39,7 @@ This starts the WinRM service, creates the HTTP listener on 5985 and opens the f
 
 ```powershell
 $name = $env:COMPUTERNAME
-$ip   = "192.168.77.20"          # the address you put in PitikaConsole as the device host
+$ip   = "192.168.1.20"          # the address you put in PitikaConsole as the device host
 # The IP must be an "IP Address" entry (not a DNS name) for certificate checks by IP to pass.
 $cert = New-SelfSignedCertificate -Subject "CN=$name" `
           -TextExtension @("2.5.29.17={text}DNS=$name&IPAddress=$ip") `

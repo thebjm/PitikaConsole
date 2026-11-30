@@ -155,13 +155,13 @@ describe("built-in HTTPS settings", () => {
     expect(loadConfig({}).tlsEnabled).toBe(false);
     const config = loadConfig({
       PITIKA_TLS: "on",
-      PITIKA_TLS_SAN: "192.168.77.129, pitika.home.arpa,PITIKA.home.arpa",
+      PITIKA_TLS_SAN: "192.168.1.129, pitika.home.arpa,PITIKA.home.arpa",
       PITIKA_HTTP_REDIRECT_PORT: "8080",
       PITIKA_PORT: "8443",
     });
     expect(config).toMatchObject({
       tlsEnabled: true,
-      tlsSans: ["192.168.77.129", "pitika.home.arpa"],
+      tlsSans: ["192.168.1.129", "pitika.home.arpa"],
       httpRedirectPort: 8080,
       tlsPublicPort: 8443,
       cookieSecure: true,

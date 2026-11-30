@@ -190,13 +190,13 @@ describe("HTTPS certificate settings", () => {
       "GET /api/v1/settings/tls": {
         enabled: true,
         certificate: info,
-        configuredSans: ["192.168.77.129"],
+        configuredSans: ["192.168.1.129"],
         httpRedirectPort: null,
       },
       "PUT /api/v1/settings/tls/certificate": {
         enabled: true,
         certificate: { ...info, source: "uploaded", subject: "CN=pitika.lan" },
-        configuredSans: ["192.168.77.129"],
+        configuredSans: ["192.168.1.129"],
         httpRedirectPort: null,
       },
     });

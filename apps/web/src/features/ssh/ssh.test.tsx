@@ -18,7 +18,7 @@ const createdSession = {
     connectionId: "22222222-2222-4222-8222-222222222222",
     deviceId: "33333333-3333-4333-8333-333333333333",
     deviceName: "pve-01",
-    host: "192.168.77.10",
+    host: "192.168.1.10",
     port: 22,
     userId: "44444444-4444-4444-8444-444444444444",
     username: "admin",
@@ -109,7 +109,7 @@ describe("TerminalPanel", () => {
       socket.control({
         type: "hostkey.prompt",
         role: "target",
-        host: "192.168.77.10",
+        host: "192.168.1.10",
         port: 22,
         algorithm: "ssh-ed25519",
         fingerprint: "SHA256:fingerprint-to-check",
@@ -162,7 +162,7 @@ describe("TerminalPanel", () => {
       socket.control({
         type: "error",
         code: "hostkey_mismatch",
-        message: "The host key of 192.168.77.10:22 CHANGED.",
+        message: "The host key of 192.168.1.10:22 CHANGED.",
         expected: "SHA256:old",
         received: "SHA256:new",
       });

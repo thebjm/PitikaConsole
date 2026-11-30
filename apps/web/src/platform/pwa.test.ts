@@ -116,14 +116,13 @@ describe("precacheList", () => {
           "sw.js",
           "deep/other/file.txt",
         ],
-        ["manifest.webmanifest", "icon.svg"],
+        ["manifest.webmanifest"],
       ),
     ).toEqual([
       "/assets/index-AbC12345.js",
       "/assets/index-Zz998877.css",
       "/brand/icon-192.png",
       "/favicon.ico",
-      "/icon.svg",
       "/index.html",
       "/manifest.webmanifest",
     ]);

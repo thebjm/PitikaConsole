@@ -76,7 +76,7 @@ of other devices.
 
 ## Connect chooser and device settings (UX follow-up)
 
-Requested after the first nmsserver test: clicking a device should ask which connection to use,
+Added after the first real-host test: clicking a device should ask which connection to use,
 and editing should live on its own page.
 
 - **Click (or Enter, or right-click) a device** in the sidebar: a menu under the row lists every
@@ -137,10 +137,10 @@ Requested next: keep the sidebar as it is, and add a separate page listing all d
 | Native builds   | `ssh2`'s optional `cpu-features` addon is not built (`allowBuilds: false`); ssh2 then uses Node's own crypto. No compiler or sudo needed.                                                                                                                    |
 | Bind defaults   | Unchanged: `127.0.0.1:8080`.                                                                                                                                                                                                                                 |
 
-## Testing on nmsserver
+## Testing on pitika-host
 
-nmsserver itself is a fine SSH target: the PitikaConsole server runs on it, so the device host
-is `127.0.0.1` (or `192.168.77.129`), port 22.
+pitika-host itself is a fine SSH target: the PitikaConsole server runs on it, so the device host
+is `127.0.0.1` (or `192.168.1.129`), port 22.
 
 ```bash
 cd ~/projects/PitikaConsole
@@ -152,21 +152,21 @@ pnpm build:shared
 pnpm --filter @pitikaconsole/server dev
 ```
 
-Second terminal on nmsserver:
+Second terminal on pitika-host:
 
 ```bash
 cd ~/projects/PitikaConsole/apps/web
 pnpm exec vite --port 5174
 ```
 
-On FOX-PC (Git Bash): `ssh -L 5174:localhost:5174 nmsadmin@192.168.77.129`, then open exactly
+On your PC (Git Bash): `ssh -L 5174:localhost:5174 admin@192.168.1.129`, then open exactly
 `http://localhost:5174`.
 
 1. Sign in (password + code) and **unlock the vault** from the yellow banner (sessions need it).
-2. User menu → Credentials → add `nmsadmin` with the account's password (or a private key).
-3. Add a device: host `127.0.0.1`, protocol SSH, port 22, credential `nmsadmin`. Save.
+2. User menu → Credentials → add `admin` with the account's password (or a private key).
+3. Add a device: host `127.0.0.1`, protocol SSH, port 22, credential `admin`. Save.
 4. Click the device in the sidebar and pick **SSH**. Compare the fingerprint with
-   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on nmsserver (use the file matching the
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on pitika-host (use the file matching the
    key type shown), then **Trust and connect**.
 5. Try: `top` and resize the browser window, Copy/Paste, Find, close the tab, open again (no
    prompt this time), **Files** → upload, download, new folder, rename, delete.
@@ -175,7 +175,7 @@ On FOX-PC (Git Bash): `ssh -L 5174:localhost:5174 nmsadmin@192.168.77.129`, then
 7. User menu → Sessions & host keys; Audit log shows `session.open`, `session.close`, `sftp.*`.
 
 The database migration `0002_ssh_host_keys` runs by itself on start. Nothing else is needed on
-nmsserver. If `sshd` only allows keys, add a key credential instead of a password.
+pitika-host. If `sshd` only allows keys, add a key credential instead of a password.
 
 ## Results (2026-11-28, Node 24.22.1, pnpm 12.23.0)
 
@@ -202,7 +202,7 @@ streamed 413), overwrite rules, control characters, missing confirm and ownershi
 ## Known gaps
 
 - **Not checked in a real browser here** (no browser on the build machine): please check the
-  terminal look (fonts, colours), clipboard and resize on nmsserver.
+  terminal look (fonts, colours), clipboard and resize on pitika-host.
 - **24-bit (true-colour) cell colours** fall back to the default colour: xterm's DOM renderer
   sets them as inline `style` attributes, which the strict CSP blocks. 16/256-colour output
   (most tools) is unaffected. The browser console shows CSP reports for xterm's `<style>`

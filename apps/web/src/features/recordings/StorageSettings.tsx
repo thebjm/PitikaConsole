@@ -327,7 +327,7 @@ export function StorageSettings({ data }: { data: AppSettingsResponse }) {
         <div className="mt-3 grid gap-3 md:grid-cols-3">
           <TextField
             label="Server (name or IP)"
-            placeholder="192.168.77.20"
+            placeholder="192.168.1.20"
             value={draft.smbHost}
             onChange={(e) => {
               update({ smbHost: e.target.value });

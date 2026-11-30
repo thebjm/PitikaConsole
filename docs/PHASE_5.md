@@ -154,7 +154,7 @@ when asked, or tick "Use the SSH credential's password for sudo". Optionally, to
 allow exactly these commands without a password (`sudo visudo -f /etc/sudoers.d/pitikaconsole`):
 
 ```
-nmsadmin ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/journalctl *
+admin ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/journalctl *
 ```
 
 The wildcards allow any unit; for tighter control list units explicitly, e.g.
@@ -162,7 +162,7 @@ The wildcards allow any unit; for tighter control list units explicitly, e.g.
 (`/bin/systemctl` on older systems). Reading another unit's journal without sudo needs the
 user in the `systemd-journal` (or `adm`) group.
 
-**Docker over SSH.** `sudo usermod -aG docker nmsadmin`, then log out and back in (new SSH
+**Docker over SSH.** `sudo usermod -aG docker admin`, then log out and back in (new SSH
 sessions pick up the group). Membership in `docker` is effectively root on that host.
 
 **Windows.** Settings → System → Optional features → add **OpenSSH Server**, then in an admin
@@ -206,7 +206,7 @@ socket path, WinRM refused, audit result/date/prefix filters. Web: Services pane
 filter, in-app confirm, error in dialog, details drawer, StrictMode-safe single ticket, pause/
 follow/filter, viewer read-only, host key hint), audit viewer filters and CSV, chooser entries.
 
-## Test on nmsserver
+## Test on pitika-host
 
 ```bash
 cd ~/projects/PitikaConsole
@@ -222,25 +222,25 @@ cd apps/web && pnpm exec vite --port 5174
 
 If the browser shows stale code or import errors, restart vite with `--force` once. No database
 migration (new options live in the existing JSON column) and no required environment
-variables. From FOX-PC: `ssh -L 5174:localhost:5174 nmsadmin@192.168.77.129` (or the VM's
+variables. From your PC: `ssh -L 5174:localhost:5174 admin@192.168.1.129` (or the VM's
 current IP), then open `http://localhost:5174` and unlock the vault.
 
-1. **systemd on nmsserver itself:** use (or add) a device with host `192.168.77.129` and an SSH
-   connection with the `nmsadmin` credential. Open an SSH tab once if its host key isn't trusted
+1. **systemd on pitika-host itself:** use (or add) a device with host `192.168.1.129` and an SSH
+   connection with the `admin` credential. Open an SSH tab once if its host key isn't trusted
    yet. Click the device → **Services (systemd)**: units appear with state and enabled. Search
    `ssh`, filter **Failed**, open **Details** of `cron.service`. **Restart** `cron.service`
    (confirm in the dialog). Without sudo this usually fails with an "Interactive authentication
    required" / permission message: then tick **Use sudo** on the SSH connection. The dialog
-   then asks for the **sudo password** (nmsadmin's password): type it and press Restart again;
+   then asks for the **sudo password** (admin's password): type it and press Restart again;
    try a wrong one first to see "sudo did not accept that password". Or tick **Use the SSH
    credential's password for sudo** on the connection and restart without being asked. Click **Logs** on
    `ssh.service`, open another SSH tab to the server, and watch the login lines arrive; try
    Pause/Follow and the filter. Don't stop `ssh.service` (that's your way in).
-2. **Docker on nmsserver:** `sudo usermod -aG docker nmsadmin`, log out and back in. Edit the
+2. **Docker on pitika-host:** `sudo usermod -aG docker admin`, log out and back in. Edit the
    device, **Add connection → Docker**, leave _Reach Docker via_ = SSH. Click the device →
    **Docker containers**: `pitika-engine` (running) and `pitika-nginx` (if it still exists; else
    `docker run -d --name pitika-nginx -p 8081:80 nginx`). Stop and start `pitika-nginx`, open its
-   Logs, then load `http://192.168.77.129:8081/` in another tab to see access lines. Restarting
+   Logs, then load `http://192.168.1.129:8081/` in another tab to see access lines. Restarting
    `pitika-engine` drops any open RDP/VNC tab for a moment.
 3. **Windows (optional):** on the Windows PC (e.g. 10.10.9.175) enable OpenSSH Server as above,
    add an SSH connection to that device (OS type Windows), accept its host key from an SSH tab

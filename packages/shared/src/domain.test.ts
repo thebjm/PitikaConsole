@@ -61,7 +61,7 @@ describe("inventory schemas", () => {
   it("parses a device with connections", () => {
     const device = CreateDeviceRequestSchema.parse({
       name: "pve-01",
-      host: "192.168.77.10",
+      host: "192.168.1.10",
       connections: [{ protocol: "rdp", port: 3390 }],
     });
     expect(device).toMatchObject({ osType: "other", tags: [], favorite: false, notes: null });

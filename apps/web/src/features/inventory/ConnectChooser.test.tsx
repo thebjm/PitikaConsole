@@ -25,8 +25,8 @@ const conn = (id: string, protocol: string, port: number, extra: Record<string, 
 });
 const device = (connections: unknown[]) => ({
   id: DEVICE_ID,
-  name: "nmsserver",
-  host: "192.168.77.129",
+  name: "pitika-host",
+  host: "192.168.1.129",
   tags: [],
   groupId: null,
   osType: "linux",
@@ -40,7 +40,7 @@ const device = (connections: unknown[]) => ({
 const FULL = [
   conn("1", "ssh", 22),
   conn("2", "rdp", 3389),
-  conn("3", "web", 443, { credentialId: null, options: { url: "https://192.168.77.129/" } }),
+  conn("3", "web", 443, { credentialId: null, options: { url: "https://192.168.1.129/" } }),
 ];
 const DOCKER = conn("4", "docker", 2375, { credentialId: null, options: {} });
 
@@ -57,8 +57,8 @@ function renderSidebar(devices: unknown[], session: MeResponse = adminSession) {
       items: [
         {
           id: CRED_ID,
-          label: "admin (nmsadmin)",
-          username: "nmsadmin",
+          label: "admin (admin)",
+          username: "admin",
           secretType: "password",
           hasPassphrase: false,
           createdAt: "2026-11-28T10:00:00.000Z",
@@ -92,8 +92,8 @@ afterEach(() => {
 });
 
 async function openChooser() {
-  await userEvent.click(await screen.findByRole("button", { name: /nmsserver\s*192\.168/ }));
-  return screen.getByRole("menu", { name: "Connect to nmsserver" });
+  await userEvent.click(await screen.findByRole("button", { name: /pitika-host\s*192\.168/ }));
+  return screen.getByRole("menu", { name: "Connect to pitika-host" });
 }
 
 describe("Connect chooser", () => {
@@ -110,10 +110,10 @@ describe("Connect chooser", () => {
       expect.stringContaining("Services (systemd)"),
       "Edit device…",
     ]);
-    expect(await within(menu).findAllByText(/admin \(nmsadmin\)/)).toHaveLength(2);
+    expect(await within(menu).findAllByText(/admin \(admin\)/)).toHaveLength(2);
     for (const item of items.slice(0, 5)) expect(item).not.toHaveAttribute("aria-disabled", "true");
     expect(items[1]).not.toHaveTextContent("Coming in Phase");
-    expect(items[2]).toHaveTextContent("https://192.168.77.129/");
+    expect(items[2]).toHaveTextContent("https://192.168.1.129/");
     expect(items[0]).toHaveFocus();
 
     await userEvent.click(items[3] as HTMLElement);
@@ -133,7 +133,7 @@ describe("Connect chooser", () => {
     expect(openPanel).toHaveBeenCalledWith(
       expect.objectContaining({
         id: `services:${FULL[0]?.id ?? ""}`,
-        title: "Services: nmsserver",
+        title: "Services: pitika-host",
         params: expect.objectContaining({ kind: "systemd" }) as unknown,
       }),
     );
@@ -188,7 +188,7 @@ describe("Connect chooser", () => {
     expect(openPanel).toHaveBeenCalledWith(
       expect.objectContaining({
         component: "web",
-        title: "Web: nmsserver",
+        title: "Web: pitika-host",
         params: expect.objectContaining({ connectionId: expect.any(String) as string }) as object,
       }),
     );
@@ -201,7 +201,7 @@ describe("Connect chooser", () => {
     expect(openPanel).toHaveBeenCalledWith(
       expect.objectContaining({
         component: "remote",
-        title: "RDP: nmsserver",
+        title: "RDP: pitika-host",
         params: expect.objectContaining({
           connectionId: FULL[1]?.id,
           protocol: "rdp",
@@ -225,7 +225,7 @@ describe("Connect chooser", () => {
     expect(items[2]).not.toHaveAttribute("aria-disabled", "true");
     await userEvent.click(items[2] as HTMLElement);
     expect(openPanel).toHaveBeenCalledWith(
-      expect.objectContaining({ component: "remote", title: "Telnet: nmsserver" }),
+      expect.objectContaining({ component: "remote", title: "Telnet: pitika-host" }),
     );
   });
 
@@ -236,7 +236,7 @@ describe("Connect chooser", () => {
     expect(openPanel).toHaveBeenCalledWith(
       expect.objectContaining({
         component: "terminal",
-        title: "SSH: nmsserver",
+        title: "SSH: pitika-host",
         params: expect.objectContaining({ connectionId: FULL[0]?.id }) as unknown,
       }),
     );
@@ -250,18 +250,18 @@ describe("Connect chooser", () => {
     const editRequest = {
       id: `device:${DEVICE_ID}`,
       component: "device",
-      title: "Edit · nmsserver",
+      title: "Edit · pitika-host",
       params: { deviceId: DEVICE_ID },
     };
     expect(openPanel).toHaveBeenLastCalledWith(editRequest);
-    await userEvent.click(screen.getByRole("button", { name: "Edit nmsserver" }));
+    await userEvent.click(screen.getByRole("button", { name: "Edit pitika-host" }));
     expect(openPanel).toHaveBeenCalledTimes(2);
     expect(openPanel).toHaveBeenLastCalledWith(editRequest);
   });
 
   it("supports the keyboard: Enter opens, arrows move, Esc closes and returns focus", async () => {
     renderSidebar([device(FULL)]);
-    const row = await screen.findByRole("button", { name: /nmsserver\s*192\.168/ });
+    const row = await screen.findByRole("button", { name: /pitika-host\s*192\.168/ });
     row.focus();
     await userEvent.keyboard("{Enter}");
     const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
