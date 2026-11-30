@@ -68,6 +68,7 @@ Docker Compose file, backup/restore scripts and full guides: **https://github.co
 
 ## Tags
 
+- `1.0.0`: 2FA policy (required / optional / off), delete user, patched base image
 - `0.1.0`: first release
 - `latest`: newest release
 
