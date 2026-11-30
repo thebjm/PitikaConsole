@@ -157,6 +157,43 @@ describe("sanitizeLayout", () => {
   });
 });
 
+describe("sanitizeLayout: scan results tabs", () => {
+  it("keeps a vulnerability scan results tab with only its scan id and label", () => {
+    const input = {
+      grid: {
+        root: {
+          type: "branch",
+          size: 800,
+          data: [
+            {
+              type: "leaf",
+              size: 800,
+              data: { id: "1", views: ["vulnscan-result:v1"], activeView: "vulnscan-result:v1" },
+            },
+          ],
+        },
+        width: 800,
+        height: 600,
+        orientation: "HORIZONTAL",
+      },
+      panels: {
+        "vulnscan-result:v1": {
+          id: "vulnscan-result:v1",
+          contentComponent: "vulnscanResult",
+          title: "Scan results · 192.168.77.1",
+          params: { scanId: "v1", label: "192.168.77.1", secret: "drop-me" },
+        },
+      },
+    };
+    const panels = sanitizeLayout(input, SAVED_AT)?.dockview.panels as Record<
+      string,
+      { contentComponent: string; params: Record<string, string> }
+    >;
+    expect(panels["vulnscan-result:v1"]?.contentComponent).toBe("vulnscanResult");
+    expect(panels["vulnscan-result:v1"]?.params).toEqual({ scanId: "v1", label: "192.168.77.1" });
+  });
+});
+
 describe("layoutForRestore", () => {
   it("is null when nothing was saved", () => {
     expect(layoutForRestore(null)).toBeNull();

@@ -26,6 +26,7 @@ import { TerminalPanel } from "../ssh/TerminalPanel";
 import { WebPanel } from "../web/WebPanel";
 import { DiscoveryPanel } from "../discovery/DiscoveryPanel";
 import { VulnScanPanel } from "../vulnscan/VulnScanPanel";
+import { VulnScanResultPanel } from "../vulnscan/VulnScanResultPanel";
 import { ImportPanel } from "../import/ImportPanel";
 import { RecordingPanel } from "../recordings/RecordingPanel";
 import { RecordingsPanel } from "../recordings/RecordingsPanel";
@@ -57,6 +58,7 @@ const components: Record<
   services: ServicesPanel,
   discovery: DiscoveryPanel,
   vulnscan: VulnScanPanel,
+  vulnscanResult: VulnScanResultPanel as FunctionComponent<IDockviewPanelProps>,
   import: ImportPanel,
   recordings: RecordingsPanel,
   recording: RecordingPanel,

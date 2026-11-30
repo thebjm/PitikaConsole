@@ -33,6 +33,8 @@ const PAGE_PANELS = new Set<string>([
   "device",
   "discovery",
   "vulnscan",
+  // Scan results only read saved findings, so they come back as they were.
+  "vulnscanResult",
   "import",
   "recordings",
   // A replay only reads a saved file (no connection to a device), so it comes back as it was.
@@ -46,6 +48,7 @@ const SESSION_PANELS = new Set<string>(["terminal", "remote", "web", "services"]
 const PARAM_KEYS: Record<string, readonly string[]> = {
   device: ["deviceId"],
   recording: ["recordingId", "label"],
+  vulnscanResult: ["scanId", "label"],
   terminal: ["connectionId", "label"],
   remote: ["connectionId", "protocol", "label"],
   web: ["connectionId", "label"],

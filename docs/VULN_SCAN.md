@@ -63,6 +63,13 @@ remediation and references. Filter by severity. **Export** a scan as CSV, JSON o
 HTML report. History is kept for 180 days by default (admins can change this); admins can delete
 scans.
 
+To look at a scan again, click **Open** (or anywhere on its row) in **History**: the results open
+in their own **Scan results** tab, which comes back after a reload like other pages. The scan you
+just started also has a **View results** / **Open in its own tab** button on its card. Failed,
+cancelled and interrupted scans open too, with their error message and whatever was found before
+they stopped. Long target lists are shortened in the history ("… +23 more"); hover for the full
+list.
+
 ### Limits
 
 - Up to 64 targets per scan and 32 ports per target. Each user runs one scan at a time and the

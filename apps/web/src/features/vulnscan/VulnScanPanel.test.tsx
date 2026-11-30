@@ -18,6 +18,9 @@ import { useWorkspaceStore } from "../../stores/workspace";
 import { adminSession, mockApi } from "../../test/fakeApi";
 import { DiscoveryPanel } from "../discovery/DiscoveryPanel";
 import { VulnScanPanel } from "./VulnScanPanel";
+import { VulnScanResultPanel } from "./VulnScanResultPanel";
+import type { VulnScanResultPanelParams } from "./VulnScanResultPanel";
+import type { IDockviewPanelProps } from "dockview-react";
 import { useVulnDraftStore } from "./vulnDraft";
 
 const USER = "0190a0a0-0000-7000-8000-0000000000aa";
@@ -222,6 +225,54 @@ describe("Vulnerability scan panel", () => {
     expect(screen.getByRole("region", { name: "Scan history" })).toHaveTextContent("192.168.77.1");
   });
 
+  it("opens a finished scan from History in its own results tab (button and row)", async () => {
+    const many = Array.from({ length: 25 }, (_, i) => ({
+      label: `192.168.77.${String(i + 10)}`,
+      deviceId: null,
+      address: `192.168.77.${String(i + 10)}`,
+      ports: [80],
+    }));
+    mockApi({
+      "GET /api/v1/vulnscan/status": status(),
+      "GET /api/v1/vulnscan/scans": { items: [scan({ targets: many })] },
+      "GET /api/v1/devices": { items: [] },
+    });
+    const openPanel = vi.fn();
+    useWorkspaceStore.setState({ openPanel });
+    renderWith(<VulnScanPanel />, "operator");
+    const history = await screen.findByRole("region", { name: "Scan history" });
+    // Long target lists are shortened, with the full list in the tooltip.
+    const cell = await within(history).findByText("192.168.77.10, 192.168.77.11 +23 more");
+    expect(cell).toHaveAttribute("title", expect.stringContaining("192.168.77.34"));
+    const open = within(history).getByRole("button", { name: /Open results of/ });
+    await userEvent.click(open);
+    expect(openPanel).toHaveBeenCalledWith({
+      id: `vulnscan-result:${VSCAN}`,
+      component: "vulnscanResult",
+      title: "Scan results · 192.168.77.10, 192.168.77.11 +23 more",
+      params: { scanId: VSCAN, label: "192.168.77.10, 192.168.77.11 +23 more" },
+    });
+    openPanel.mockClear();
+    await userEvent.click(within(history).getByText("quick"));
+    expect(openPanel).toHaveBeenCalledWith(
+      expect.objectContaining({ component: "vulnscanResult" }),
+    );
+  });
+
+  it("shows why the history could not load instead of hiding it", async () => {
+    mockApi({
+      "GET /api/v1/vulnscan/status": status(),
+      "GET /api/v1/vulnscan/scans": () => ({
+        status: 500,
+        body: { error: "internal", message: "History unavailable" },
+      }),
+      "GET /api/v1/devices": { items: [] },
+    });
+    renderWith(<VulnScanPanel />, "operator");
+    const history = await screen.findByRole("region", { name: "Scan history" });
+    expect(await within(history).findByRole("alert")).toBeInTheDocument();
+  });
+
   it("is closed to viewers", () => {
     mockApi({});
     renderWith(<VulnScanPanel />, "viewer");
@@ -314,5 +365,54 @@ describe("Discovery → vulnerability scan hand-over", () => {
       { host: "192.168.77.1", ports: [22, 80] },
     ]);
     expect(openPanel).toHaveBeenCalledWith(expect.objectContaining({ component: "vulnscan" }));
+  });
+});
+
+const panelProps = (params: VulnScanResultPanelParams) =>
+  ({ params }) as unknown as IDockviewPanelProps<VulnScanResultPanelParams>;
+
+describe("Scan results tab", () => {
+  it("shows findings and exports for a finished scan", async () => {
+    mockApi({ [`GET /api/v1/vulnscan/scans/${VSCAN}`]: detail });
+    renderWith(<VulnScanResultPanel {...panelProps({ scanId: VSCAN })} />, "operator");
+    const results = await screen.findByRole("region", { name: "Scan results" });
+    expect(await within(results).findByText("Apache 2.4.49 - Path Traversal")).toBeInTheDocument();
+    expect(within(results).getByTestId("vuln-state")).toHaveTextContent("Finished");
+    expect(within(results).getByRole("link", { name: "Export CSV" })).toBeInTheDocument();
+    // Already in its own tab: no "open in tab" button.
+    expect(within(results).queryByRole("button", { name: /View results|own tab/ })).toBeNull();
+  });
+
+  it("opens a failed scan with its error message and partial findings", async () => {
+    mockApi({
+      [`GET /api/v1/vulnscan/scans/${VSCAN}`]: {
+        ...detail,
+        state: "failed",
+        error: "The engine stopped (exit code 1)",
+      },
+    });
+    renderWith(<VulnScanResultPanel {...panelProps({ scanId: VSCAN })} />, "operator");
+    const results = await screen.findByRole("region", { name: "Scan results" });
+    expect(
+      await within(results).findByText("The engine stopped (exit code 1)"),
+    ).toBeInTheDocument();
+    expect(within(results).getByTestId("vuln-state")).toHaveTextContent("Failed");
+    expect(within(results).getByText("Apache 2.4.49 - Path Traversal")).toBeInTheDocument();
+  });
+
+  it("shows loading, then an error with a retry instead of a blank tab", async () => {
+    mockApi({});
+    renderWith(<VulnScanResultPanel {...panelProps({ scanId: VSCAN })} />, "operator");
+    expect(screen.getByText("Loading scan results…")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    mockApi({ [`GET /api/v1/vulnscan/scans/${VSCAN}`]: detail });
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Apache 2.4.49 - Path Traversal")).toBeInTheDocument();
+  });
+
+  it("is closed to viewers", () => {
+    mockApi({});
+    renderWith(<VulnScanResultPanel {...panelProps({ scanId: VSCAN })} />, "viewer");
+    expect(screen.getByText(/need the operator or admin role/)).toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   VULN_INTRUSIVE_TAGS,
@@ -18,6 +18,8 @@ import type {
 import { Button, ErrorText, SelectField, TextField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
 import { useHasRole, useSession } from "../../lib/session";
+import { useWorkspaceStore } from "../../stores/workspace";
+import { targetsSummary, vulnScanResultPanelRequest } from "./links";
 import { useVulnDraftStore } from "./vulnDraft";
 import type { VulnDraftAddress } from "./vulnDraft";
 
@@ -111,12 +113,7 @@ function VulnScanWorkspace() {
         />
       ) : null}
       {scanId !== null ? <ScanView id={scanId} /> : null}
-      <History
-        currentId={scanId}
-        onOpen={(id) => {
-          setScanId(id);
-        }}
-      />
+      <History currentId={scanId} />
       {isAdmin && data ? <AdminSection status={data} /> : null}
     </div>
   );
@@ -466,8 +463,22 @@ function ScanForm({
   );
 }
 
-function ScanView({ id }: { id: string }) {
+const STATE_LABELS: Record<VulnScan["state"], string> = {
+  running: "Running",
+  done: "Finished",
+  cancelled: "Cancelled",
+  failed: "Failed",
+  interrupted: "Interrupted (the server restarted during the scan)",
+};
+
+/**
+ * One scan's progress and findings. Inline under the form for the scan just started, or on its
+ * own in a "Scan results" tab (`standalone`). Always shows something: loading, an error with a
+ * retry, or the results — also for failed, cancelled and interrupted scans.
+ */
+export function ScanView({ id, standalone = false }: { id: string; standalone?: boolean }) {
   const queryClient = useQueryClient();
+  const openPanel = useWorkspaceStore((state) => state.openPanel);
   const scan = useQuery({
     queryKey: queryKeys.vulnScan(id),
     queryFn: ({ signal }) => apiClient.getVulnScan(id, signal),
@@ -481,24 +492,54 @@ function ScanView({ id }: { id: string }) {
   });
   const [minimum, setMinimum] = useState<VulnSeverity>("info");
   const data = scan.data;
-  if (!data) return <ErrorText error={scan.error} />;
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const loaded = data !== undefined;
+  // Bring the inline results into view when they appear (they sit above the history).
+  useEffect(() => {
+    if (!standalone && loaded) sectionRef.current?.scrollIntoView({ block: "start" });
+  }, [standalone, loaded, id]);
+  if (!data) {
+    if (scan.isError) {
+      return (
+        <section className="mb-6 max-w-6xl" aria-label="Scan results">
+          <ErrorText error={scan.error} />
+          <Button
+            className="mt-2"
+            onClick={() => {
+              void scan.refetch();
+            }}
+          >
+            Try again
+          </Button>
+        </section>
+      );
+    }
+    return (
+      <section className="mb-6 max-w-6xl" aria-label="Scan results" aria-busy="true">
+        <p className="text-slate-500">Loading scan results…</p>
+      </section>
+    );
+  }
   const running = data.state === "running";
   const order: VulnSeverity[] = ["critical", "high", "medium", "low", "info", "unknown"];
   const findings = data.findings.filter(
     (f) => order.indexOf(f.severity) <= order.indexOf(minimum) || minimum === "unknown",
   );
   return (
-    <section className="mb-6 max-w-6xl" aria-label="Scan results">
+    <section ref={sectionRef} className="mb-6 max-w-6xl scroll-mt-2" aria-label="Scan results">
       <div className="mb-2 flex flex-wrap items-center gap-3">
-        <h3 className="text-sm font-semibold">
-          Scan of {data.targets.map((t) => t.label).join(", ")}
+        <h3 className="text-sm font-semibold" title={data.targets.map((t) => t.label).join(", ")}>
+          Scan of {targetsSummary(data.targets)}
         </h3>
+        <span className="text-xs text-slate-500">
+          {new Date(data.startedAt).toLocaleString()} · {data.profile} · by {data.username}
+        </span>
         <span className="text-xs text-slate-500" data-testid="vuln-state">
           {running
             ? data.phase === "loading"
               ? "Loading checks… (this takes a minute or two)"
               : `Scanning… ${String(data.percent)}%`
-            : data.state}
+            : STATE_LABELS[data.state]}
         </span>
         {running ? (
           <Button
@@ -523,6 +564,16 @@ function ScanView({ id }: { id: string }) {
               </a>
             ))}
           </span>
+        )}
+        {standalone ? null : (
+          <Button
+            variant="ghost"
+            onClick={() => {
+              openPanel(vulnScanResultPanelRequest(data));
+            }}
+          >
+            {running ? "Open in its own tab" : "View results"}
+          </Button>
         )}
       </div>
       {running ? (
@@ -642,16 +693,11 @@ function FindingsTable({ findings }: { findings: VulnFinding[] }) {
   );
 }
 
-function History({
-  currentId,
-  onOpen,
-}: {
-  currentId: string | null;
-  onOpen: (id: string) => void;
-}) {
+function History({ currentId }: { currentId: string | null }) {
   const queryClient = useQueryClient();
   const isAdmin = useHasRole("admin");
   const me = useSession();
+  const openPanel = useWorkspaceStore((state) => state.openPanel);
   const scans = useQuery({
     queryKey: queryKeys.vulnScans,
     queryFn: ({ signal }) => apiClient.listVulnScans(signal),
@@ -665,64 +711,92 @@ function History({
     },
   });
   const items = scans.data ?? [];
-  if (items.length === 0) return null;
+  const open = (s: VulnScan) => {
+    openPanel(vulnScanResultPanelRequest(s));
+  };
   return (
     <section className="mb-6 max-w-5xl" aria-label="Scan history">
       <h3 className="mb-1 text-sm font-semibold">History</h3>
-      <table className="w-full text-left text-xs">
-        <thead className="text-slate-500">
-          <tr>
-            <th className="pb-1">Started</th>
-            <th>By</th>
-            <th>Targets</th>
-            <th>Profile</th>
-            <th>State</th>
-            <th>Findings</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((s) => (
-            <tr
-              key={s.id}
-              className={`border-t border-slate-200 dark:border-slate-800 ${s.id === currentId ? "bg-sky-50 dark:bg-sky-950/30" : ""}`}
-            >
-              <td className="py-1">{new Date(s.startedAt).toLocaleString()}</td>
-              <td>{s.userId === me.user.id ? "you" : s.username}</td>
-              <td>{s.targets.map((t) => t.label).join(", ")}</td>
-              <td>{s.profile}</td>
-              <td>{s.state}</td>
-              <td>
-                {s.counts.critical + s.counts.high > 0
-                  ? `${String(s.counts.critical)} critical, ${String(s.counts.high)} high, `
-                  : ""}
-                {Object.values(s.counts).reduce((a, b) => a + b, 0)} total
-              </td>
-              <td className="whitespace-nowrap text-right">
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    onOpen(s.id);
-                  }}
-                >
-                  Open
-                </Button>
-                {isAdmin && s.state !== "running" ? (
-                  <Button
-                    variant="ghost"
-                    aria-label="Delete scan"
+      <ErrorText error={scans.error} />
+      {scans.isSuccess && items.length === 0 ? (
+        <p className="text-xs text-slate-500">No scans yet.</p>
+      ) : null}
+      {items.length > 0 ? (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-left text-xs">
+            <thead className="text-slate-500">
+              <tr>
+                <th className="pb-1">
+                  <span className="sr-only">Actions</span>
+                </th>
+                <th>Started</th>
+                <th>By</th>
+                <th>Targets</th>
+                <th>Profile</th>
+                <th>State</th>
+                <th>Findings</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((s) => {
+                const allTargets = s.targets.map((t) => t.label).join(", ");
+                return (
+                  <tr
+                    key={s.id}
+                    className={`cursor-pointer border-t border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900 ${s.id === currentId ? "bg-sky-50 dark:bg-sky-950/30" : ""}`}
                     onClick={() => {
-                      if (window.confirm("Delete this scan and its findings?")) remove.mutate(s.id);
+                      open(s);
                     }}
                   >
-                    Delete
-                  </Button>
-                ) : null}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                    <td className="whitespace-nowrap py-1 pr-2">
+                      <Button
+                        variant="secondary"
+                        aria-label={`Open results of ${targetsSummary(s.targets)}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          open(s);
+                        }}
+                      >
+                        Open
+                      </Button>
+                      {isAdmin && s.state !== "running" ? (
+                        <Button
+                          variant="ghost"
+                          aria-label="Delete scan"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (window.confirm("Delete this scan and its findings?"))
+                              remove.mutate(s.id);
+                          }}
+                        >
+                          Delete
+                        </Button>
+                      ) : null}
+                    </td>
+                    <td className="whitespace-nowrap pr-2">
+                      {new Date(s.startedAt).toLocaleString()}
+                    </td>
+                    <td className="pr-2">{s.userId === me.user.id ? "you" : s.username}</td>
+                    <td className="max-w-[16rem] truncate pr-2" title={allTargets}>
+                      {targetsSummary(s.targets)}
+                    </td>
+                    <td className="pr-2">{s.profile}</td>
+                    <td className="pr-2">
+                      {s.state === "running" ? `running ${String(s.percent)}%` : s.state}
+                    </td>
+                    <td className="whitespace-nowrap pr-2">
+                      {s.counts.critical + s.counts.high > 0
+                        ? `${String(s.counts.critical)} critical, ${String(s.counts.high)} high, `
+                        : ""}
+                      {Object.values(s.counts).reduce((a, b) => a + b, 0)} total
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
       <ErrorText error={remove.error} />
     </section>
   );
