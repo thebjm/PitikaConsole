@@ -2,6 +2,7 @@
   "name": "@pitikaconsole/server",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "PitikaConsole API server: Fastify REST + WebSocket tunnels.",
   "type": "module",
   "main": "dist/index.js",

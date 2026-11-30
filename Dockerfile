@@ -9,7 +9,8 @@
 #   open https://<host>:8443
 #
 # Full guide (tags, push to Docker Hub, arm64, upgrade, backup): docs/DOCKER_IMAGE.md
-# Third-party licences: THIRD_PARTY_NOTICES.md (copied to /licenses in the image).
+# Licences: PitikaConsole's own LICENSE/NOTICE (Apache-2.0) go to /licenses/pitikaconsole/;
+# third-party licences: THIRD_PARTY_NOTICES.md (copied to /licenses in the image).
 #
 # Docker Hub pull errors ("tls: bad record MAC")? Use Google's mirror for both base images:
 #   --build-arg NODE_IMAGE=mirror.gcr.io/library/node:22.22.2-alpine \
@@ -128,6 +129,9 @@ ARG VERSION=0.1.0
 LABEL org.opencontainers.image.title="PitikaConsole" \
       org.opencontainers.image.description="Self-hosted remote access hub: SSH, RDP, VNC, Telnet, web UIs and services in one browser tab" \
       org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.authors="Bhaskar J Mudoi <bhaskarmudoi.bjm@gmail.com>" \
+      org.opencontainers.image.url="https://github.com/thebjm/PitikaConsole" \
       org.opencontainers.image.source="https://github.com/thebjm/PitikaConsole"
 
 # tini: PID 1 (reaps zombies, forwards signals). samba-client: SMB recording storage.
@@ -155,6 +159,7 @@ RUN cp -a /opt/engine/etc/fonts /etc/fonts \
 WORKDIR /app
 COPY --from=build --chown=node:node /out /app
 COPY --chown=root:root deploy/image/supervisor.mjs deploy/image/healthcheck.mjs /usr/local/lib/pitikaconsole/
+COPY LICENSE NOTICE /licenses/pitikaconsole/
 COPY THIRD_PARTY_NOTICES.md /licenses/THIRD_PARTY_NOTICES.md
 COPY packages/remote-client/LICENSE /licenses/remote-client/LICENSE
 COPY packages/remote-client/NOTICE /licenses/remote-client/NOTICE

@@ -19,6 +19,9 @@ export function AboutDialog() {
   const [notices, setNotices] = useState<string | null>(null);
   const [showNotices, setShowNotices] = useState(false);
   const [noticeError, setNoticeError] = useState(false);
+  const [licenceText, setLicenceText] = useState<string | null>(null);
+  const [showLicence, setShowLicence] = useState(false);
+  const [licenceError, setLicenceError] = useState(false);
   const href = contactHref(PRODUCT_CONTACT);
   const websiteHref = PRODUCT_WEBSITE.startsWith("https://") ? contactHref(PRODUCT_WEBSITE) : null;
 
@@ -37,6 +40,23 @@ export function AboutDialog() {
       cancelled = true;
     };
   }, [showNotices, notices]);
+
+  useEffect(() => {
+    if (!showLicence || licenceText !== null) return;
+    let cancelled = false;
+    // The repository's NOTICE and LICENSE files, bundled at build time; loaded only when asked.
+    Promise.all([import("../../../../NOTICE?raw"), import("../../../../LICENSE?raw")])
+      .then(([notice, licence]) => {
+        if (!cancelled)
+          setLicenceText(`${notice.default}\n${"─".repeat(40)}\n\n${licence.default}`);
+      })
+      .catch(() => {
+        if (!cancelled) setLicenceError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showLicence, licenceText]);
 
   return (
     <Dialog open={open} title={`About ${PRODUCT_NAME}`} onClose={hide}>
@@ -64,7 +84,16 @@ export function AboutDialog() {
           <dt className="text-slate-500">Copyright</dt>
           <dd>{COPYRIGHT_NOTICE}</dd>
           <dt className="text-slate-500">Licence</dt>
-          <dd>{PRODUCT_LICENCE ?? "All rights reserved."}</dd>
+          <dd data-testid="about-licence">
+            <a
+              href={PRODUCT_LICENCE.url}
+              target="_blank"
+              rel="noreferrer"
+              className="text-sky-600 hover:underline dark:text-sky-400"
+            >
+              {PRODUCT_LICENCE.name} ({PRODUCT_LICENCE.spdx})
+            </a>
+          </dd>
           {href !== null ? (
             <>
               <dt className="text-slate-500">Contact</dt>
@@ -96,10 +125,35 @@ export function AboutDialog() {
           ) : null}
         </dl>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          {PRODUCT_NAME} includes third-party software that stays under its own licences (Apache
-          License 2.0 and GPL notices below). An organisation logo set in Settings does not change
-          this notice.
+          {PRODUCT_NAME} is licensed under the Apache License 2.0. It includes third-party software
+          that stays under its own licences (Apache License 2.0 and GPL notices below). An
+          organisation logo set in Settings does not change this notice.
         </p>
+        <div>
+          <Button
+            onClick={() => {
+              setShowLicence((v) => !v);
+            }}
+            aria-expanded={showLicence}
+          >
+            {showLicence ? "Hide licence" : "Licence and NOTICE"}
+          </Button>
+          {showLicence ? (
+            licenceError ? (
+              <p role="alert" className="mt-2 text-xs text-rose-600">
+                Could not load the licence. It is in the LICENSE and NOTICE files and, in the Docker
+                image, in /licenses/pitikaconsole.
+              </p>
+            ) : (
+              <pre
+                data-testid="licence-text"
+                className="mt-2 max-h-64 overflow-auto rounded-md border border-slate-200 bg-slate-50 p-2 text-[11px] whitespace-pre-wrap dark:border-slate-700 dark:bg-slate-950"
+              >
+                {licenceText ?? "Loading…"}
+              </pre>
+            )
+          ) : null}
+        </div>
         <div>
           <Button
             onClick={() => {

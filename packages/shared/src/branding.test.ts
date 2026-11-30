@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   BRANDING_LOGO_MAX_BYTES,
   COPYRIGHT_NOTICE,
+  FOOTER_NOTICE,
+  LICENCE_LINE,
+  PRODUCT_LICENCE,
   UpdateBrandingRequestSchema,
   contactHref,
   detectImageType,
@@ -69,7 +72,17 @@ function webpVp8x(width: number, height: number): Uint8Array {
 
 describe("copyright notice", () => {
   it("names the owner exactly", () => {
-    expect(COPYRIGHT_NOTICE).toBe("© 2026 Bhaskar J Mudoi. All rights reserved.");
+    expect(COPYRIGHT_NOTICE).toBe("© 2026 Bhaskar J Mudoi");
+  });
+
+  it("is licensed under Apache-2.0", () => {
+    expect(PRODUCT_LICENCE).toEqual({
+      spdx: "Apache-2.0",
+      name: "Apache License 2.0",
+      url: "https://www.apache.org/licenses/LICENSE-2.0",
+    });
+    expect(LICENCE_LINE).toBe("Licensed under Apache-2.0");
+    expect(FOOTER_NOTICE).toBe("© 2026 Bhaskar J Mudoi · Licensed under Apache-2.0");
   });
 });
 

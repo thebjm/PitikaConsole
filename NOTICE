@@ -1,0 +1,20 @@
+PitikaConsole
+Copyright 2026 Bhaskar J Mudoi
+
+Licensed under the Apache License, Version 2.0 (see the LICENSE file).
+Contact: bhaskarmudoi.bjm@gmail.com - https://github.com/thebjm
+
+This product includes third-party software that stays under its own licences.
+See THIRD_PARTY_NOTICES.md (in the Docker image: /licenses/THIRD_PARTY_NOTICES.md).
+
+In particular, it includes Apache Guacamole components (the browser client
+library in packages/remote-client and, in the Docker image, the guacd remote
+engine), whose NOTICE reads:
+
+  Apache Guacamole
+
+  Copyright 2020 The Apache Software Foundation
+
+
+  This product includes software developed at
+  The Apache Software Foundation (https://www.apache.org/).

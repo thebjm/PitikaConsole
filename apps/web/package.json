@@ -2,6 +2,7 @@
   "name": "@pitikaconsole/web",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "PitikaConsole web app (React SPA / PWA).",
   "type": "module",
   "scripts": {
