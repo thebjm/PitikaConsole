@@ -145,7 +145,10 @@ PITIKA_TLS_SAN=192.168.1.129
 then `docker compose -f deploy/docker-compose.yml up -d` and open **https://192.168.1.129:8443**.
 Changing `PITIKA_TLS_SAN` makes a new self-signed certificate on the next start (trust it again).
 
-- Every account must use 2FA (PitikaConsole treats the container as exposed in both modes).
+- A fresh install starts with 2FA **required for every account** (PitikaConsole treats the
+  container as exposed in both modes). The superuser can change this later in Settings →
+  **Two-factor authentication** (see [USERS_AND_ACCESS.md](USERS_AND_ACCESS.md#two-factor-authentication-policy));
+  the page warns when people could sign in from the network with only a password.
 - Only port 8443 is published.
 - If a host firewall is on: `sudo ufw allow 8443/tcp` (only if you use ufw).
 

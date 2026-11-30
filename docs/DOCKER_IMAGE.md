@@ -92,8 +92,9 @@ Useful options:
 | `--read-only --tmpfs /tmp --tmpfs /var/cache/samba:uid=1000 --tmpfs /var/lib/samba:uid=1000 --tmpfs /run/samba:uid=1000 --cap-drop ALL --security-opt no-new-privileges` | hardening (what Compose uses)                              |
 
 Inside the container `127.0.0.1` is the container itself; devices on the Docker host must use the
-host's LAN IP or `host.docker.internal`. Every account needs 2FA (the server listens beyond
-loopback).
+host's LAN IP or `host.docker.internal`. A fresh install starts with 2FA required for every
+account (the server listens beyond loopback); the superuser can relax it in Settings →
+Two-factor authentication.
 
 ## Push to Docker Hub
 

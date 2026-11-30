@@ -8,6 +8,7 @@ import { PasswordChecklist } from "./PasswordChecklist";
 import { meetsPolicy } from "../../lib/passwordPolicy";
 import { ChangePasswordForm } from "./AccountScreens";
 import { RecoveryCodesView } from "./RecoveryCodes";
+import { MfaEnroll } from "./MfaEnroll";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -251,8 +252,70 @@ function TwoFactorSection() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.me });
     },
   });
+  const [enrolling, setEnrolling] = useState(false);
+  const [confirmOff, setConfirmOff] = useState(false);
+  const required = session.user.mfaRequired !== false;
+  const disable = useMutation({
+    mutationFn: () => apiClient.disableOwnMfa({ password, ...secondFactor(factor) }),
+    onSuccess: () => {
+      setPassword("");
+      setFactor("");
+      setConfirmOff(false);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+    },
+  });
+  if (session.user.mfaRequirement === "off") {
+    return (
+      <div className="max-w-sm space-y-2" data-testid="mfa-off-by-admin">
+        <p>Two-factor authentication is turned off by your administrator.</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {session.user.mfaEnabled
+            ? "You are not asked for a code at sign-in. Your authenticator app and recovery codes are kept and work again if 2FA is turned back on."
+            : "You are not asked for a code at sign-in."}
+        </p>
+      </div>
+    );
+  }
   if (!session.user.mfaEnabled) {
-    return <p>Two-factor authentication is off for this account.</p>;
+    if (enrolling) {
+      return (
+        <div className="max-w-sm" data-testid="mfa-turn-on">
+          <MfaEnroll
+            onEnrolled={() => {
+              setEnrolling(false);
+              void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+            }}
+          />
+          <Button
+            variant="ghost"
+            className="mt-2"
+            onClick={() => {
+              setEnrolling(false);
+            }}
+          >
+            Cancel
+          </Button>
+        </div>
+      );
+    }
+    return (
+      <div className="max-w-sm space-y-3">
+        <p>Two-factor authentication is off for this account.</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {required
+            ? "Your organisation requires it: you will be asked to set it up at your next sign-in."
+            : "It is optional for you. Turning it on means a code from an authenticator app is asked for at every sign-in."}
+        </p>
+        <Button
+          variant="primary"
+          onClick={() => {
+            setEnrolling(true);
+          }}
+        >
+          Turn on 2FA
+        </Button>
+      </div>
+    );
   }
   if (codes !== null) {
     return (
@@ -307,6 +370,60 @@ function TwoFactorSection() {
         New recovery codes replace the old ones. Moving to a new authenticator signs out your other
         sessions and shows a new QR code.
       </p>
+      <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
+        {required ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400" data-testid="mfa-off-blocked">
+            Your organisation&apos;s 2FA policy requires two-factor authentication for your account,
+            so it cannot be turned off.
+          </p>
+        ) : confirmOff ? (
+          <div className="space-y-2" data-testid="mfa-turn-off">
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              Turning 2FA off removes your authenticator and recovery codes; you will sign in with
+              only your password. Enter your password and a current code above, then confirm.
+            </p>
+            {!local ? (
+              <TextField
+                label="Your AD/LDAP password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                }}
+              />
+            ) : null}
+            <ErrorText error={disable.error} />
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="danger"
+                disabled={factor.trim() === "" || password === "" || disable.isPending}
+                onClick={() => {
+                  disable.mutate();
+                }}
+              >
+                Turn off 2FA
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setConfirmOff(false);
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button
+            onClick={() => {
+              setConfirmOff(true);
+            }}
+          >
+            Turn off 2FA…
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

@@ -14,6 +14,35 @@ when an existing install is upgraded (including the Docker image).
 | Viewer          | Read-only, and only for allocated devices. Can be given vault access (read-only service panels use saved SSH logins).                                                                             |
 
 Admins cannot demote, disable, reset the password, 2FA or vault access of, or delete the superuser.
+See [Disable or delete a user](#disable-or-delete-a-user).
+
+## Disable or delete a user
+
+Users → the user's row has two options:
+
+- **Disable** (reversible): the account stays, but they cannot sign in and their open sessions end.
+  **Enable** brings them back with everything as it was.
+- **Delete** (permanent): type the username to confirm. Their sign-in, 2FA authenticator and
+  recovery codes, reset links, vault access (their own copy of the vault key), preferences, user
+  group memberships, device-access rules and 2FA policy rules are removed, and every open session,
+  terminal and tunnel of theirs ends. The username can be used again for a new account.
+
+What stays: the audit log is append-only, so their entries remain and still show their username;
+the deletion itself is logged as `user.delete` with their username and role. Session recordings
+and vulnerability-scan reports they made are kept and keep their name (the Recordings list shows
+"deleted user _name_"). Credentials they saved belong to the shared vault, so everyone else with
+vault access can still use them.
+
+Rules (the same as for disabling):
+
+- Nobody can delete themselves, and nobody can delete the superuser (transfer the role first).
+- Once a superuser exists, only the superuser can delete another admin.
+- The last active admin, and the last active local admin, cannot be deleted.
+- **Vault safety:** someone who holds the **only** copy of the vault key cannot be deleted, because
+  every saved credential would become unreadable for good. Give another user vault access first.
+- **AD/LDAP users:** deleting removes only the PitikaConsole account. If their directory groups
+  still give them access, their next sign-in creates a new account; remove them from those groups
+  (or disable them instead) to keep them out.
 
 ## Per-user vault master password
 
@@ -70,6 +99,55 @@ next unlock. When an admin resets someone's password, it must be changed at the 
 for new users the **Must choose their own password at first sign-in** box (on by default) does
 the same. AD/LDAP sign-in passwords are managed by the directory and are not checked.
 
+## Two-factor authentication policy
+
+Settings → **Two-factor authentication** decides who is asked for a code from an authenticator
+app. Admins can see it; only the **superuser** can change it. It applies to local and AD/LDAP
+accounts alike.
+
+| Mode                      | What happens                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| **Required for everyone** | Everyone must use 2FA. People without it set it up at their next sign-in.            |
+| **Optional for everyone** | Each user decides under Account security whether to turn 2FA on.                     |
+| **Off for everyone**      | Nobody is asked for a code at sign-in, even with 2FA set up (the real off switch).   |
+| **Custom**                | A default (Required / Optional / Off) plus rules for roles, groups and single users. |
+
+In Custom mode the rule that wins is, in order: the **user's own rule**, then **any group or role
+saying Required**, then **Optional**, then **Off**, then the **default**. AD/LDAP users
+are matched by the PitikaConsole user groups they are in (synced at each directory sign-in). Users
+→ **2FA policy** shows the effective rule for each person and which rule decided it. Deleting a
+user or group removes its rule.
+
+- **Optional for someone without 2FA:** they sign in with their password only. They can turn it on
+  under Account security → **Turn on 2FA** (QR code + first code + recovery codes).
+- **Optional for someone with 2FA:** they are still asked for a code at every sign-in until they
+  turn it off under Account security → **Turn off 2FA…**, which needs their sign-in password (the
+  AD/LDAP password for directory users) plus a current code or a recovery code. The authenticator
+  and recovery codes are removed.
+- **Required for someone without 2FA:** they set it up at their next sign-in. People already waiting
+  on the "set up 2FA" screen are let through as soon as a saved policy no longer requires it.
+- **Required for someone with 2FA:** they cannot turn it off.
+- **Off for someone (with or without 2FA):** they sign in with their password only and are never
+  forced to set 2FA up. Their authenticator and recovery codes are **kept**, so when the superuser
+  switches back to Required or Optional they are asked for codes from the same app again. Their
+  Account security page says "Two-factor authentication is turned off by your administrator" and
+  hides the turn on / off buttons. Anyone half-signed-in at the code prompt when 2FA goes off is
+  signed out of that half-finished sign-in and goes straight in at the next try.
+- **Audit log:** `settings.mfa_policy.update` (policy before / after), `mfa.enroll` (turned on),
+  `mfa.disable` (turned off, or a refused / failed attempt). A sign-in while 2FA is off records
+  `mfa: "skipped_by_policy"` (they have an authenticator that was not asked for) or
+  `mfa: "off_by_policy"`.
+- **LAN warning:** when the server is reachable on the network and the policy lets anyone sign in
+  without 2FA, the page shows "Accounts without 2FA can be signed into with only a password from
+  your network"; when 2FA is off for anyone it says "2FA is off: accounts can be signed into with
+  only a password from your network". It does not block saving.
+
+**Starting default (before the superuser saves a policy):** Required for everyone when the server
+listens beyond loopback (Docker Compose / LAN mode — always the case inside the container) or
+`PITIKA_REQUIRE_MFA_FOR_ALL=true`; otherwise Custom with Admins required and everyone else
+optional. This is exactly the behaviour before the feature, so upgrading changes nothing. Once a
+policy is saved, the setting in the panel decides and the env var is ignored.
+
 ## Superuser (organisation head)
 
 - **New installs:** the setup wizard asks for an optional organisation-head e-mail; when given,
@@ -89,7 +167,9 @@ the same. AD/LDAP sign-in passwords are managed by the directory and are not che
   password plus a current code or a recovery code); creating new ones invalidates the old.
 - **New phone:** Account security → **Move to a new authenticator** (password + code or recovery
   code). Your other sessions are signed out and a new QR code is shown.
-- **Admin / superuser reset:** Users → **Reset MFA**. The user enrols again at next sign-in.
+- **Admin / superuser reset:** Users → **Reset MFA**. The authenticator is removed; if the 2FA
+  policy requires it for that user they enrol again at next sign-in, otherwise they sign in with
+  their password only until they turn 2FA on again.
   Admins cannot reset the superuser's 2FA; the superuser uses recovery codes or the e-mail link.
 - **E-mail reset (optional):** when SMTP is set up (Settings → E-mail) and the user has an e-mail
   address, the sign-in page offers **Lost the authenticator? E-mail me a reset link** after the
@@ -140,6 +220,9 @@ The database migration (`0007_users_vault_access`) runs automatically at start. 
   changed at next sign-in / unlock.
 - **Recovery codes:** existing 2FA users have none yet. Each user should create them under Account
   security → **New recovery codes**.
+- **2FA policy** (migration `0010_mfa_policy`): nothing changes until the superuser saves a policy
+  in Settings → Two-factor authentication; until then the old rule (everyone under Compose / LAN)
+  is the starting default.
 
 ### Docker image / Compose
 

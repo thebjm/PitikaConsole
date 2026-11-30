@@ -82,6 +82,37 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
   });
 
   /**
+   * Delete a user for good (Disable is the reversible option). Refused when they hold the only
+   * copy of the vault key, since every saved credential would become unreadable. Their open
+   * sessions, terminals and vault unlocks end first; the audit log keeps their name.
+   */
+  app.delete(`${API_ROUTES.users}/:id`, admin, (request, reply) => {
+    const { id } = parse(IdParams, request.params);
+    const actor = authOf(request).user;
+    const target = ctx.auth.assertCanDelete(id, actor);
+    if (ctx.vault.isOnlyKeyHolder(id)) {
+      throw conflict(
+        `${target.username} holds the only copy of the vault key. Give someone else vault access first, or every saved credential becomes unreadable.`,
+        "vault_last_key",
+      );
+    }
+    const deleted = ctx.auth.deleteUser(id, actor);
+    ctx.vault.lockUser(id, "signed_out");
+    ctx.hub.closeWhere((client) => client.userId === id);
+    ctx.access.invalidate();
+    auditFor(
+      ctx,
+      request,
+    )({
+      action: "user.delete",
+      result: "success",
+      target: `user:${id}`,
+      detail: { username: deleted.username, role: deleted.role, source: deleted.source },
+    });
+    return reply.code(204).send();
+  });
+
+  /**
    * Give a user vault access (their own master password), or reset it: the server seals the vault
    * key for them with a new temporary master password, shown once here; they must replace it at
    * their first unlock. First-time access: the superuser or an admin. Resetting someone who

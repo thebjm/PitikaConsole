@@ -12,3 +12,4 @@ export * from "./admin.js";
 export * from "./accounts.js";
 export * from "./branding.js";
 export * from "./vulnscan.js";
+export * from "./mfa-policy.js";

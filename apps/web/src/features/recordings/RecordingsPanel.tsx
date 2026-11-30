@@ -309,7 +309,11 @@ function RecordingsList() {
                 <td className="py-1.5 pr-3 whitespace-nowrap">
                   {new Date(r.startedAt).toLocaleString()}
                 </td>
-                <td className="py-1.5 pr-3">{r.username}</td>
+                <td className="py-1.5 pr-3">
+                  {users.data !== undefined && !users.data.some((u) => u.id === r.userId)
+                    ? `deleted user ${r.username}`
+                    : r.username}
+                </td>
                 <td className="py-1.5 pr-3">
                   {r.deviceName} <span className="text-xs text-slate-500">{r.host}</span>
                 </td>

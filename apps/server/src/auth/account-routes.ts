@@ -3,6 +3,7 @@ import {
   API_ROUTES,
   ChangePasswordRequestSchema,
   DesignateSuperuserRequestSchema,
+  DisableMfaRequestSchema,
   MailTestRequestSchema,
   RegenerateRecoveryCodesRequestSchema,
   ReplaceAuthenticatorRequestSchema,
@@ -170,6 +171,53 @@ export const accountRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, {
       const resolved = ctx.auth.resolveSession(token);
       if (resolved === null) throw new Error("session vanished right after creation");
       return { state: resolved.session.state, csrfToken: resolved.session.csrfToken };
+    },
+  );
+
+  /**
+   * Turn your own 2FA off. Only when the organisation's 2FA policy makes it optional for you;
+   * needs your sign-in password (AD/LDAP users: the directory password) and a current code or a
+   * recovery code. The authenticator and its recovery codes are removed.
+   */
+  app.post(
+    API_ROUTES.meDisableMfa,
+    { ...signedIn, config: rateLimit },
+    async (request): Promise<User> => {
+      const auth = authOf(request);
+      const audit = auditFor(ctx, request);
+      const body = parse(DisableMfaRequestSchema, request.body);
+      if (auth.user.totpSecret === null) {
+        throw conflict("Two-factor authentication is not turned on", "mfa_not_enrolled");
+      }
+      if (ctx.auth.mfaRequiredFor(auth.user)) {
+        audit({
+          action: "mfa.disable",
+          result: "denied",
+          detail: { reason: "required_by_policy" },
+        });
+        throw forbidden(
+          "Two-factor authentication is required for your account by the organisation policy",
+          "mfa_required_by_policy",
+        );
+      }
+      if (!(await ctx.auth.verifyAnyPassword(auth.user, body.password))) {
+        audit({ action: "mfa.disable", result: "failure", detail: { factor: "password" } });
+        throw unauthorized("Wrong password", "invalid_credentials");
+      }
+      const proof =
+        "recoveryCode" in body ? { recoveryCode: body.recoveryCode } : { code: body.code };
+      if (!ctx.auth.verifySecondFactor(auth.user, proof)) {
+        audit({ action: "mfa.disable", result: "failure", detail: { factor: "mfa" } });
+        throw unauthorized("That code is not valid", "invalid_code");
+      }
+      const updated = ctx.auth.disableOwnMfa(auth.user);
+      audit({
+        action: "mfa.disable",
+        result: "success",
+        target: `user:${auth.user.id}`,
+        detail: { via: "recoveryCode" in body ? "recovery_code" : "code" },
+      });
+      return ctx.auth.toUser(updated);
     },
   );
 

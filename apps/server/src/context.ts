@@ -32,6 +32,7 @@ import type { SettingsStore } from "./settings/store.js";
 import type { AccessService } from "./access/service.js";
 import type { MailService } from "./mail/service.js";
 import type { BrandingService } from "./branding/service.js";
+import type { MfaPolicyStore } from "./auth/mfa-policy.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -73,6 +74,8 @@ export interface AppContext {
   mail: MailService;
   /** Organisation name + logo (superuser); the copyright notice itself is fixed in the code. */
   branding: BrandingService;
+  /** Two-factor authentication policy (superuser). */
+  mfaPolicy: MfaPolicyStore;
   /** End open tunnels to devices their user may no longer access (after a grant is removed). */
   closeUnauthorizedSessions: () => void;
   cookieName: string;

@@ -53,6 +53,10 @@ export const API_ROUTES = {
   meEmail: `${API_PREFIX}/me/email`,
   meRecoveryCodes: `${API_PREFIX}/me/recovery-codes`,
   meReplaceAuthenticator: `${API_PREFIX}/me/mfa/replace`,
+  /** Turn your own 2FA off, when the 2FA policy makes it optional for you. */
+  meDisableMfa: `${API_PREFIX}/me/mfa/disable`,
+  /** Superuser: the two-factor authentication policy (GET for admins). */
+  mfaPolicy: `${API_PREFIX}/settings/mfa-policy`,
   mfaOptions: `${API_PREFIX}/auth/mfa/options`,
   mfaEmailReset: `${API_PREFIX}/auth/mfa/email-reset`,
   mfaEmailResetConfirm: `${API_PREFIX}/auth/mfa/email-reset/confirm`,

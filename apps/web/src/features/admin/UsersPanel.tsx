@@ -3,7 +3,8 @@ import type { SyntheticEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RoleSchema } from "@pitikaconsole/shared";
 import type { Role, UpdateUserRequest, User } from "@pitikaconsole/shared";
-import { Button, ErrorText, SelectField, TextField } from "../../components/ui";
+import { REQUIREMENT_LABELS, describeEffective, mfaPolicyKey } from "../../lib/mfaPolicy";
+import { Button, Dialog, ErrorText, SelectField, TextField } from "../../components/ui";
 import { PasswordChecklist } from "../auth/PasswordChecklist";
 import { apiClient, queryKeys } from "../../lib/api";
 import { useSession } from "../../lib/session";
@@ -134,7 +135,87 @@ function TemporaryMasterPassword({ value, onDone }: { value: string; onDone: () 
   );
 }
 
-function UserRow({ user, isSelf }: { user: User; isSelf: boolean }) {
+/** Permanent delete, confirmed by typing the username. Disable stays the reversible option. */
+function DeleteUserDialog({
+  user,
+  open,
+  onClose,
+}: {
+  user: User;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [typed, setTyped] = useState("");
+  const remove = useMutation({
+    mutationFn: () => apiClient.deleteUser(user.id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.users });
+      setTyped("");
+      onClose();
+    },
+  });
+  const close = () => {
+    setTyped("");
+    remove.reset();
+    onClose();
+  };
+  const matches = typed === user.username;
+  return (
+    <Dialog open={open} title={`Delete ${user.username}?`} onClose={close}>
+      <div className="space-y-3 text-sm">
+        <p>
+          This permanently deletes the account: their sign-in, 2FA, vault access, group memberships
+          and device access go, and their open sessions end. It cannot be undone.
+        </p>
+        <p className="text-xs text-slate-500">
+          To keep the account but stop them signing in, use <strong>Disable</strong> instead (you
+          can enable it again later). The audit log, recordings and scan reports keep their name.
+        </p>
+        {user.source === "ldap" ? (
+          <p className="text-xs text-amber-700 dark:text-amber-400">
+            This is an AD/LDAP user: if their directory groups still give them access, signing in
+            again creates a new account for them. Remove them from those groups to keep them out.
+          </p>
+        ) : null}
+        <TextField
+          label={`Type ${user.username} to confirm`}
+          value={typed}
+          autoComplete="off"
+          onChange={(e) => {
+            setTyped(e.target.value);
+          }}
+        />
+        <ErrorText error={remove.error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            disabled={!matches || remove.isPending}
+            onClick={() => {
+              remove.mutate();
+            }}
+          >
+            Delete user
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function UserRow({
+  user,
+  isSelf,
+  mfaRule,
+}: {
+  user: User;
+  isSelf: boolean;
+  /** The effective 2FA rule for this user, e.g. "Optional (group: Night shift)". */
+  mfaRule: string;
+}) {
   const queryClient = useQueryClient();
   const session = useSession();
   const iAmSuperuser = session.user.isSuperuser === true;
@@ -144,6 +225,7 @@ function UserRow({ user, isSelf }: { user: User; isSelf: boolean }) {
     (user.isSuperuser === true && !isSelf) ||
     (superuserExists && !iAmSuperuser && user.role === "admin" && !isSelf);
   const [temporary, setTemporary] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.users });
   };
@@ -214,6 +296,15 @@ function UserRow({ user, isSelf }: { user: User; isSelf: boolean }) {
           <div className="text-xs text-slate-500">{user.recoveryCodesRemaining} codes</div>
         ) : null}
       </td>
+      <td className="py-2 pr-3" data-testid={`mfa-rule-${user.username}`}>
+        {mfaRule}
+        {user.mfaRequired === true && !user.mfaEnabled ? (
+          <div className="text-xs text-amber-700 dark:text-amber-400">Set up at next sign-in</div>
+        ) : null}
+        {user.mfaRequirement === "off" && user.mfaEnabled ? (
+          <div className="text-xs text-slate-500">Authenticator kept, not asked</div>
+        ) : null}
+      </td>
       <td className="py-2 pr-3">
         {vaultAccess === "active" ? "Yes" : vaultAccess === "must_change" ? "Temporary" : "No"}
       </td>
@@ -236,6 +327,17 @@ function UserRow({ user, isSelf }: { user: User; isSelf: boolean }) {
               }}
             >
               {user.disabled ? "Enable" : "Disable"}
+            </Button>
+          ) : null}
+          {!isSelf && !protectedRow && user.isSuperuser !== true ? (
+            <Button
+              variant="ghost"
+              title="Delete this account permanently (Disable is reversible)"
+              onClick={() => {
+                setDeleting(true);
+              }}
+            >
+              <span className="text-rose-700 dark:text-rose-400">Delete</span>
             </Button>
           ) : null}
           {user.locked === true && !protectedRow ? (
@@ -313,6 +415,13 @@ function UserRow({ user, isSelf }: { user: User; isSelf: boolean }) {
           />
         ) : null}
         <ErrorText error={update.error ?? grant.error ?? revoke.error} />
+        <DeleteUserDialog
+          user={user}
+          open={deleting}
+          onClose={() => {
+            setDeleting(false);
+          }}
+        />
       </td>
     </tr>
   );
@@ -325,6 +434,21 @@ export function UsersPanel() {
     queryKey: queryKeys.users,
     queryFn: ({ signal }) => apiClient.listUsers(signal),
   });
+  const mfaPolicy = useQuery({
+    queryKey: mfaPolicyKey,
+    queryFn: ({ signal }) => apiClient.getMfaPolicy(signal),
+  });
+  const userGroups = useQuery({
+    queryKey: queryKeys.userGroups,
+    queryFn: ({ signal }) => apiClient.listUserGroups(signal),
+  });
+  const ruleOf = (user: User): string => {
+    const effective = mfaPolicy.data?.effective.find((e) => e.userId === user.id);
+    if (effective !== undefined) return describeEffective(effective, userGroups.data);
+    if (user.mfaRequirement !== undefined) return REQUIREMENT_LABELS[user.mfaRequirement];
+    if (user.mfaRequired === undefined) return "";
+    return user.mfaRequired ? "Required" : "Optional";
+  };
   return (
     <div className="h-full overflow-y-auto p-6 text-sm text-slate-800 dark:text-slate-200">
       <div className="mb-4 flex items-center">
@@ -351,17 +475,19 @@ export function UsersPanel() {
         Admins manage users; operators manage the devices allocated to them; viewers can only look.
         Everyone unlocks the shared vault with their own master password: give new users vault
         access here (your vault must be unlocked). The superuser (organisation head) is the only one
-        who can reset existing vault access, make admins or change other admins. Users are disabled
-        rather than deleted so the audit log stays complete.
+        who can reset existing vault access, make admins or change other admins. Disable stops
+        someone signing in and can be undone; Delete removes the account for good (the audit log
+        keeps their name).
       </p>
       <ErrorText error={users.error} />
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[760px] text-left">
+        <table className="w-full min-w-[880px] text-left">
           <thead className="text-xs text-slate-500">
             <tr>
               <th className="pb-1">User</th>
               <th>Role</th>
               <th>MFA</th>
+              <th title="Settings → Two-factor authentication">2FA policy</th>
               <th>Vault</th>
               <th>Status</th>
               <th>Last sign-in</th>
@@ -370,7 +496,12 @@ export function UsersPanel() {
           </thead>
           <tbody>
             {users.data?.map((user) => (
-              <UserRow key={user.id} user={user} isSelf={user.id === session.user.id} />
+              <UserRow
+                key={user.id}
+                user={user}
+                isSelf={user.id === session.user.id}
+                mfaRule={ruleOf(user)}
+              />
             ))}
           </tbody>
         </table>

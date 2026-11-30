@@ -6,7 +6,10 @@ import { auditFor, authOf, parse, requireRole } from "../context.js";
 import { forbidden } from "../lib/errors.js";
 
 /** After requireRole(admin): only the superuser (organisation head) gets through; others 403. */
-export function requireSuperuser(ctx: AppContext): preHandlerAsyncHookHandler {
+export function requireSuperuser(
+  ctx: AppContext,
+  what = "change the branding",
+): preHandlerAsyncHookHandler {
   // eslint-disable-next-line @typescript-eslint/require-await -- Fastify wants an async hook here.
   return async (request: FastifyRequest) => {
     const auth = authOf(request);
@@ -20,10 +23,7 @@ export function requireSuperuser(ctx: AppContext): preHandlerAsyncHookHandler {
         detail: { required: "superuser", role: auth.user.role },
         clientIp: request.ip,
       });
-      throw forbidden(
-        "Only the organisation head (superuser) can change the branding",
-        "superuser_required",
-      );
+      throw forbidden(`Only the organisation head (superuser) can ${what}`, "superuser_required");
     }
   };
 }
