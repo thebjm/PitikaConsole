@@ -369,3 +369,32 @@ See [BRANDING.md](BRANDING.md).
   audited (`service.*`, protocol `winrm`); Test is audited as `service.test`.
 - **Tested only against an in-process fake WinRM server**, not real Windows, at the time of
   writing.
+
+## Vulnerability scans (Nuclei)
+
+See [VULN_SCAN.md](VULN_SCAN.md).
+
+- Admins and operators only; viewers get 403. Devices are only scannable by users with access to
+  them (`assertDeviceAccess`, hidden devices return 404). Every start needs `authorised: true`
+  (the "I own or am authorised to test" tick), which is recorded in the `vulnscan.scan` audit
+  entry.
+- Targets: IPv4 only; names are resolved on the server and every resulting address must be
+  private unless an admin enabled public ranges for discovery. `0.0.0.0` and 224.0.0.0 and above (multicast, reserved, broadcast)
+  are refused. At most 64 targets × 32 ports. One scan per user, two per server, starts
+  rate-limited.
+- Intrusive, DoS, fuzzing and brute-force templates are always excluded unless an admin allows
+  them (audited `vulnscan.settings`) and the scan opts in.
+- The engine runs as the server's unprivileged user, spawned with an argument array (no shell),
+  a minimal environment of its own (`HOME` in the work folder, no inherited variables but
+  `PATH`), unsigned templates disabled, interactsh/out-of-band, update checks, template downloads
+  and redirects off, raw requests/responses omitted. Per-request timeout, host error cap, a
+  per-scan time limit enforced by the engine and a server backstop; SIGTERM then SIGKILL on cancel
+  and on shutdown.
+- Findings are parsed as JSON lines with length caps; at most 5000 per scan. The HTML report is
+  fully escaped, has its own `default-src 'none'` CSP and is served as an attachment with
+  `Content-Security-Policy: sandbox`. CSV export neutralises formula cells.
+- Template updates are admin-only. Online updates are off by default and only fetch from
+  GitHub (`api.github.com` for the release name, `codeload.github.com` for the archive). Uploaded
+  or downloaded archives are listed before unpacking: plain files and folders only, no absolute
+  paths or `..`, ≤ 1 GB, ≤ 200 000 entries; unpacked without owners and checked again.
+- No vault secret is ever passed to the engine; audit entries hold ids, targets and options only.

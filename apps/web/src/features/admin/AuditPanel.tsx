@@ -30,6 +30,7 @@ const ACTION_PRESETS = [
   ["vault.*", "Vault"],
   ["access.denied", "Access denied"],
   ["discovery.*", "Discovery scans"],
+  ["vulnscan.*", "Vulnerability scans"],
   ["inventory.import", "Imports"],
   ["recording.*", "Recordings (views, deletes, cleanup)"],
   ["settings.*", "Server settings (vault lock, AD/LDAP, HTTPS)"],

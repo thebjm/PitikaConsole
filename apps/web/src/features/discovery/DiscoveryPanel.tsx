@@ -5,6 +5,8 @@ import type { ImportCandidateInput, ImportCommitResponse, ScanHost } from "@piti
 import { Button, ErrorText, TextField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
 import { useHasRole } from "../../lib/session";
+import { useWorkspaceStore } from "../../stores/workspace";
+import { useVulnDraftStore } from "../vulnscan/vulnDraft";
 
 function parsePorts(text: string): number[] | null {
   const parts = text
@@ -70,6 +72,8 @@ function DiscoveryWorkspace() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [group, setGroup] = useState("Discovered");
   const [result, setResult] = useState<ImportCommitResponse | null>(null);
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
+  const setVulnDraft = useVulnDraftStore((s) => s.setAddresses);
 
   const defaultPorts = settings.data?.discovery.defaultPorts ?? [];
   const portsValue = portsText ?? defaultPorts.join(", ");
@@ -273,6 +277,20 @@ function DiscoveryWorkspace() {
                   }}
                 >
                   Add {chosen.length} as devices
+                </Button>
+                <Button
+                  disabled={chosen.length === 0}
+                  title="Check the selected hosts for known vulnerabilities (Nuclei)"
+                  onClick={() => {
+                    setVulnDraft(chosen.map((h) => ({ host: h.ip, ports: [...h.openPorts] })));
+                    openPanel({
+                      id: "vulnscan",
+                      component: "vulnscan",
+                      title: "Vulnerability scan",
+                    });
+                  }}
+                >
+                  Vulnerability scan {chosen.length} selected
                 </Button>
               </div>
               <ErrorText error={commit.error} />

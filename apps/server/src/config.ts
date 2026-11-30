@@ -171,6 +171,10 @@ const EnvSchema = z.object({
   PITIKA_DISCOVERY_CONCURRENCY: z.coerce.number().int().min(1).max(256).default(64),
   PITIKA_DISCOVERY_TIMEOUT_MS: z.coerce.number().int().min(100).max(10_000).default(800),
   PITIKA_DISCOVERY_RATE_PER_SECOND: z.coerce.number().int().min(10).max(5000).default(400),
+  /** Nuclei (vulnerability scans): binary name on PATH or full path. */
+  PITIKA_NUCLEI_PATH: z.string().trim().min(1).default("nuclei"),
+  /** The bundled, read-only nuclei-templates folder (the image sets /opt/nuclei/templates). */
+  PITIKA_NUCLEI_TEMPLATES_DIR: optionalString,
   /** Built-in HTTPS: "on" serves TLS on PITIKA_PORT, "off" (default) leaves it to a proxy. */
   PITIKA_TLS: z.enum(["on", "off", "true", "false", "1", "0", ""]).default("off"),
   /** Extra names/IPs for the auto-generated certificate (comma separated). */
@@ -284,6 +288,9 @@ export interface ServerConfig {
   discoveryConcurrency: number;
   discoveryTimeoutMs: number;
   discoveryRatePerSecond: number;
+  /** Nuclei binary and the bundled templates folder (null: none bundled). */
+  nucleiPath: string;
+  nucleiTemplatesDir: string | null;
   /** Built-in HTTPS (the single Docker image and Compose turn it on). */
   tlsEnabled: boolean;
   /** Names and IP addresses for the auto-generated certificate, besides localhost/127.0.0.1. */
@@ -419,6 +426,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     discoveryConcurrency: parsed.PITIKA_DISCOVERY_CONCURRENCY,
     discoveryTimeoutMs: parsed.PITIKA_DISCOVERY_TIMEOUT_MS,
     discoveryRatePerSecond: parsed.PITIKA_DISCOVERY_RATE_PER_SECOND,
+    nucleiPath: parsed.PITIKA_NUCLEI_PATH,
+    nucleiTemplatesDir: parsed.PITIKA_NUCLEI_TEMPLATES_DIR ?? null,
     tlsEnabled,
     tlsSans,
     httpRedirectPort: parsed.PITIKA_HTTP_REDIRECT_PORT ?? null,

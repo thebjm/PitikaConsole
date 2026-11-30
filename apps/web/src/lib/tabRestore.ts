@@ -32,6 +32,7 @@ const PAGE_PANELS = new Set<string>([
   "certificate",
   "device",
   "discovery",
+  "vulnscan",
   "import",
   "recordings",
   // A replay only reads a saved file (no connection to a device), so it comes back as it was.

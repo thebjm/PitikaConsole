@@ -79,6 +79,12 @@ badge in the tab. SSH sessions are recorded as asciicast (output only, never key
 RDP/VNC/Telnet by remote engine into a shared folder. In-app playback, role-checked and audited, with
 retention and size caps. Details: [docs/PHASE_6.md](docs/PHASE_6.md#phase-6-part-b-discovery-importers-session-recording).
 
+**Vulnerability scan (Nuclei).** Scan discovered hosts or inventory devices you are authorised to
+test with the open-source Nuclei engine and nuclei-templates (both MIT, bundled in the image,
+SHA-256-pinned, no internet needed). Quick / Standard / Custom profiles, intrusive checks off
+unless an admin allows them, private ranges only by default, progress, cancel, history and
+CSV/JSON/HTML reports, all audited. Details: [docs/VULN_SCAN.md](docs/VULN_SCAN.md).
+
 Phase 0 still applies:
 single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 [docs/PHASE_1.md](docs/PHASE_1.md).
