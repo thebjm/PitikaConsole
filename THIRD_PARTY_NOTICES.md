@@ -91,11 +91,11 @@ https://github.com/LibVNC/libvncserver/releases, built with the unmodified build
 https://github.com/apache/guacamole-server/blob/1.6.0/src/guacd-docker/bin/autobuild.sh and the
 options in https://github.com/apache/guacamole-server/blob/1.6.0/Dockerfile.
 
-> **Written offer (to be completed by whoever publishes the image).** For at least three years
-> after distributing the image, the publisher will provide, on request, a copy of the complete
-> corresponding source code for the GPL-licensed components in the image, for no more than the
-> cost of physically performing the distribution. Contact: `<add a contact e-mail here before
-publishing the image>`.
+> **Written offer.** For at least three years after distributing the image, Bhaskar J Mudoi (the
+> publisher of PitikaConsole) will provide, on request, a copy of the complete corresponding source
+> code for the GPL-licensed components in the image, for no more than the cost of physically
+> performing the distribution. Send requests by e-mail to bhaskarmudoi.bjm@gmail.com
+> (profile: https://github.com/thebjm).
 
 The Alpine Linux packages in the image (including BusyBox and the Samba client below, both GPL)
 are unmodified Alpine packages; their sources are published by Alpine Linux at

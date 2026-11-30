@@ -255,6 +255,10 @@ branding, superuser only). The footer "Powered by PitikaConsole · © 2026 Bhask
 rights reserved." and Help → About stay on every screen and cannot be changed or hidden. See
 [docs/BRANDING.md](docs/BRANDING.md).
 
+## Contact
+
+Bhaskar J Mudoi — bhaskarmudoi.bjm@gmail.com · https://github.com/thebjm
+
 ## Licence
 
 _The licence for PitikaConsole's own code has not been chosen yet; the project owner will add it

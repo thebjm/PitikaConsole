@@ -58,10 +58,11 @@ version, the organisation name (if set), the copyright, the licence and the thir
 - **Licence:** "All rights reserved." until a licence is chosen. To set one, change
   `PRODUCT_LICENCE` in `packages/shared/src/branding.ts` (e.g. `"Proprietary"` or `"MIT"`) and
   update the Licence section of `README.md`.
-- **Contact:** hidden while empty. To show it, set `PRODUCT_CONTACT` in
-  `packages/shared/src/branding.ts` to an e-mail address (shown as a `mailto:` link) or an
-  `https://` URL, and fill in the same contact in `THIRD_PARTY_NOTICES.md` (it is needed for the
-  GPL source offer before the Docker image is published).
+- **Contact:** bhaskarmudoi.bjm@gmail.com, shown as a `mailto:` link (`PRODUCT_CONTACT` in
+  `packages/shared/src/branding.ts`). The same address is in the GPL written source offer in
+  `THIRD_PARTY_NOTICES.md`; change both together.
+- **Website:** https://github.com/thebjm, opens in a new tab (`PRODUCT_WEBSITE` in the same file;
+  empty hides the line).
 
 ## API
 

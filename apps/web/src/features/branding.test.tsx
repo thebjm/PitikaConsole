@@ -61,8 +61,14 @@ describe("copyright footer and About", () => {
     const about = await screen.findByTestId("about-dialog");
     expect(about).toHaveTextContent(NOTICE);
     expect(about).toHaveTextContent("All rights reserved.");
-    // No contact is set yet, so no contact line.
-    expect(about).not.toHaveTextContent("Contact");
+    // Owner contact: e-mail as mailto, GitHub profile in a new tab.
+    expect(within(about).getByRole("link", { name: "bhaskarmudoi.bjm@gmail.com" })).toHaveAttribute(
+      "href",
+      "mailto:bhaskarmudoi.bjm@gmail.com",
+    );
+    const site = within(about).getByRole("link", { name: "github.com/thebjm" });
+    expect(site).toHaveAttribute("href", "https://github.com/thebjm");
+    expect(site).toHaveAttribute("target", "_blank");
     await userEvent.click(within(about).getByRole("button", { name: "Third-party notices" }));
     await waitFor(
       () => {
