@@ -9,7 +9,14 @@ import type {
   Role,
   TlsCertificateInfo,
 } from "@pitikaconsole/shared";
-import { Button, ErrorText, SelectField, TextArea, TextField } from "../../components/ui";
+import {
+  Button,
+  ErrorText,
+  FilePicker,
+  SelectField,
+  TextArea,
+  TextField,
+} from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
 import {
   MailSection,
@@ -212,6 +219,7 @@ export function LdapSection() {
 function LdapForm({ saved }: { saved: LdapSettingsResponse }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<LdapConfig>(saved.config);
+  const [caFile, setCaFile] = useState<string | null>(null);
   const [bindPassword, setBindPassword] = useState("");
   const [testUser, setTestUser] = useState({ username: "", password: "" });
   const set = (patch: Partial<LdapConfig>) => {
@@ -312,15 +320,16 @@ function LdapForm({ saved }: { saved: LdapSettingsResponse }) {
           set({ caCertificate: event.target.value === "" ? null : event.target.value });
         }}
       />
-      <input
-        type="file"
+      <FilePicker
+        inputLabel="Load CA certificate file"
+        buttonLabel="Load from file…"
         accept=".pem,.crt,.cer"
-        aria-label="Load CA certificate file"
-        className="text-xs"
-        onChange={(event) => {
-          const file = event.target.files?.[0];
+        selected={caFile}
+        onFiles={(files) => {
+          const file = files[0];
           if (file)
             void file.text().then((text) => {
+              setCaFile(file.name);
               set({ caCertificate: text });
             });
         }}
@@ -579,6 +588,9 @@ export function CertificateSection() {
   const [kind, setKind] = useState<"pem" | "pfx">("pem");
   const [pem, setPem] = useState({ certificate: "", privateKey: "", chain: "", passphrase: "" });
   const [pfx, setPfx] = useState<{ name: string; base64: string } | null>(null);
+  const [loaded, setLoaded] = useState<
+    Partial<Record<"certificate" | "privateKey" | "chain", string>>
+  >({});
   const [pfxPassword, setPfxPassword] = useState("");
   const upload = useMutation({
     mutationFn: () =>
@@ -600,6 +612,7 @@ export function CertificateSection() {
       setPem({ certificate: "", privateKey: "", chain: "", passphrase: "" });
       setPfx(null);
       setPfxPassword("");
+      setLoaded({});
     },
   });
   const selfSigned = useMutation({
@@ -611,6 +624,7 @@ export function CertificateSection() {
     if (file)
       void file.text().then((text) => {
         setPem((p) => ({ ...p, [field]: text }));
+        setLoaded((l) => ({ ...l, [field]: file.name }));
       });
   };
 
@@ -704,13 +718,13 @@ export function CertificateSection() {
                     setPem((p) => ({ ...p, certificate: event.target.value }));
                   }}
                 />
-                <input
-                  type="file"
+                <FilePicker
+                  inputLabel="Load certificate file"
+                  buttonLabel="Load from file…"
                   accept=".pem,.crt,.cer"
-                  aria-label="Load certificate file"
-                  className="text-xs"
-                  onChange={(event) => {
-                    loadInto("certificate")(event.target.files?.[0]);
+                  selected={loaded.certificate}
+                  onFiles={(files) => {
+                    loadInto("certificate")(files[0]);
                   }}
                 />
                 <TextArea
@@ -720,13 +734,13 @@ export function CertificateSection() {
                     setPem((p) => ({ ...p, privateKey: event.target.value }));
                   }}
                 />
-                <input
-                  type="file"
+                <FilePicker
+                  inputLabel="Load private key file"
+                  buttonLabel="Load from file…"
                   accept=".pem,.key"
-                  aria-label="Load private key file"
-                  className="text-xs"
-                  onChange={(event) => {
-                    loadInto("privateKey")(event.target.files?.[0]);
+                  selected={loaded.privateKey}
+                  onFiles={(files) => {
+                    loadInto("privateKey")(files[0]);
                   }}
                 />
                 <TextArea
@@ -748,13 +762,13 @@ export function CertificateSection() {
               </div>
             ) : (
               <div className="space-y-2">
-                <input
-                  type="file"
+                <FilePicker
+                  label=".pfx / .p12 file"
+                  inputLabel="Choose .pfx file"
                   accept=".pfx,.p12"
-                  aria-label="Choose .pfx file"
-                  className="text-xs"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
+                  selected={pfx ? pfx.name : undefined}
+                  onFiles={(files) => {
+                    const file = files[0];
                     if (file) {
                       void readBase64(file).then((base64) => {
                         setPfx({ name: file.name, base64 });
@@ -762,7 +776,6 @@ export function CertificateSection() {
                     }
                   }}
                 />
-                {pfx ? <p className="text-xs">{pfx.name}</p> : null}
                 <TextField
                   label=".pfx password"
                   type="password"

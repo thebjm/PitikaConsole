@@ -8,7 +8,7 @@ import {
   logoProblem,
 } from "@pitikaconsole/shared";
 import type { Branding, BrandingLogoType } from "@pitikaconsole/shared";
-import { Button, ErrorText, TextField } from "../../components/ui";
+import { Button, ErrorText, FilePicker, TextField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
 import { DEFAULT_MARK, logoSrc, useBranding } from "../../lib/branding";
 import { useSession } from "../../lib/session";
@@ -136,19 +136,16 @@ export function BrandingSection() {
       {isSuperuser ? (
         <div className="mt-3 space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
-              Logo file
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                disabled={busy}
-                className="mt-1 block w-full text-sm"
-                onChange={(event) => {
-                  pick(event.target.files?.[0]);
-                  event.target.value = "";
-                }}
-              />
-            </label>
+            <FilePicker
+              label="Logo file"
+              inputLabel="Logo file"
+              accept="image/png,image/jpeg,image/webp"
+              disabled={busy}
+              selected={pending ? pending.name : undefined}
+              onFiles={(files) => {
+                pick(files[0]);
+              }}
+            />
             <p className={HINT}>
               PNG, JPEG or WebP, at most 1 MB and {String(BRANDING_LOGO_MAX_PIXELS)} ×{" "}
               {String(BRANDING_LOGO_MAX_PIXELS)} px. SVG is not accepted (it can carry scripts). A

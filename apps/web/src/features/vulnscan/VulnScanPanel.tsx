@@ -4,6 +4,7 @@ import {
   VULN_INTRUSIVE_TAGS,
   VULN_MAX_TARGETS,
   VULN_PROFILE_LABELS,
+  VULN_TEMPLATES_MAX_UPLOAD_BYTES,
   ipv4ToInt,
 } from "@pitikaconsole/shared";
 import type {
@@ -15,7 +16,8 @@ import type {
   VulnScan,
   VulnSeverity,
 } from "@pitikaconsole/shared";
-import { Button, ErrorText, SelectField, TextField } from "../../components/ui";
+import { Button, ErrorText, FilePicker, SelectField, TextField } from "../../components/ui";
+import { formatFileSize } from "../../lib/fileSize";
 import { apiClient, queryKeys } from "../../lib/api";
 import { useHasRole, useSession } from "../../lib/session";
 import { useWorkspaceStore } from "../../stores/workspace";
@@ -829,6 +831,8 @@ function AdminSection({ status }: { status: VulnEngineStatus }) {
   const [rate, setRate] = useState(String(settings.defaultRateLimit));
   const [conc, setConc] = useState(String(settings.defaultConcurrency));
   const busy = status.updating || update.isPending || upload.isPending || revert.isPending;
+  const [archive, setArchive] = useState<File | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
 
   return (
     <section
@@ -929,20 +933,6 @@ function AdminSection({ status }: { status: VulnEngineStatus }) {
         >
           {update.isPending || status.updating ? "Updating…" : "Update checks"}
         </Button>
-        <label className="text-sm">
-          <span className="mr-2">Upload templates archive (.tar.gz)</span>
-          <input
-            type="file"
-            accept=".tar.gz,.tgz,application/gzip"
-            disabled={busy}
-            aria-label="Upload templates archive"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) upload.mutate(file);
-              e.target.value = "";
-            }}
-          />
-        </label>
         {status.templatesSource === "downloaded" || status.templatesSource === "uploaded" ? (
           <Button
             variant="ghost"
@@ -953,6 +943,72 @@ function AdminSection({ status }: { status: VulnEngineStatus }) {
           >
             Use built-in checks
           </Button>
+        ) : null}
+      </div>
+      <div className="mt-3 rounded-md border border-slate-200 p-3 dark:border-slate-800">
+        <FilePicker
+          label="Upload templates archive (.tar.gz)"
+          inputLabel="Upload templates archive"
+          accept=".tar.gz,.tgz,application/gzip"
+          disabled={busy}
+          testId="vuln-templates-file"
+          selected={archive ? `${archive.name} (${formatFileSize(archive.size)})` : undefined}
+          onFiles={(files) => {
+            const file = files[0];
+            if (!file) return;
+            setArchiveError(null);
+            if (!/\.(tar\.gz|tgz)$/i.test(file.name)) {
+              setArchive(null);
+              setArchiveError("Choose a .tar.gz or .tgz file (nuclei-templates-<version>.tar.gz).");
+              return;
+            }
+            if (file.size > VULN_TEMPLATES_MAX_UPLOAD_BYTES) {
+              setArchive(null);
+              setArchiveError(
+                `That file is ${formatFileSize(file.size)}; the limit is ${formatFileSize(VULN_TEMPLATES_MAX_UPLOAD_BYTES)}.`,
+              );
+              return;
+            }
+            upload.reset();
+            setArchive(file);
+          }}
+        />
+        {archiveError !== null ? (
+          <p role="alert" className="mt-1 text-sm text-rose-600 dark:text-rose-400">
+            {archiveError}
+          </p>
+        ) : null}
+        {archive ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() => {
+                upload.mutate(archive, {
+                  onSuccess: () => {
+                    setArchive(null);
+                  },
+                });
+              }}
+            >
+              {upload.isPending ? "Uploading…" : "Upload"}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={upload.isPending}
+              onClick={() => {
+                setArchive(null);
+                upload.reset();
+              }}
+            >
+              Remove
+            </Button>
+          </div>
+        ) : null}
+        {upload.isSuccess && !archive ? (
+          <p className="mt-1 text-sm text-emerald-700 dark:text-emerald-400" role="status">
+            Templates uploaded. New scans use them.
+          </p>
         ) : null}
       </div>
       <p className="mt-1 text-xs text-slate-500">

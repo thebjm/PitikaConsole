@@ -225,6 +225,57 @@ describe("Vulnerability scan panel", () => {
     expect(screen.getByRole("region", { name: "Scan history" })).toHaveTextContent("192.168.77.1");
   });
 
+  it("uploads a templates archive through a Choose file button, then an explicit Upload", async () => {
+    let uploads = 0;
+    mockApi({
+      "GET /api/v1/vulnscan/status": status(),
+      "GET /api/v1/vulnscan/scans": { items: [] },
+      "GET /api/v1/devices": { items: [] },
+      "POST /api/v1/vulnscan/templates/upload": () => {
+        uploads += 1;
+        return { body: status({ templatesSource: "uploaded", templatesVersion: "10.6.0" }) };
+      },
+    });
+    renderWith(<VulnScanPanel />, "admin");
+    const section = await screen.findByRole("region", { name: "Vulnerability scan settings" });
+    const choose = within(section).getByRole("button", {
+      name: "Choose file: Upload templates archive",
+    });
+    expect(choose).toBeEnabled();
+    expect(within(section).getByTestId("vuln-templates-file-selected")).toHaveTextContent(
+      "No file chosen",
+    );
+    const input = within(section).getByLabelText("Upload templates archive");
+    const click = vi.spyOn(input, "click");
+    await userEvent.click(choose);
+    expect(click).toHaveBeenCalled();
+
+    await userEvent.upload(input, new File(["x"], "notes.txt"), { applyAccept: false });
+    expect(within(section).getByRole("alert")).toHaveTextContent(/\.tar\.gz or \.tgz/);
+    expect(within(section).queryByRole("button", { name: "Upload" })).toBeNull();
+
+    await userEvent.upload(
+      input,
+      new File([new Uint8Array(2048)], "nuclei-templates-10.6.0.tar.gz"),
+    );
+    expect(within(section).getByTestId("vuln-templates-file-selected")).toHaveTextContent(
+      "nuclei-templates-10.6.0.tar.gz (2.0 KB)",
+    );
+    expect(uploads).toBe(0);
+    await userEvent.click(within(section).getByRole("button", { name: "Remove" }));
+    expect(within(section).getByTestId("vuln-templates-file-selected")).toHaveTextContent(
+      "No file chosen",
+    );
+
+    await userEvent.upload(input, new File([new Uint8Array(10)], "templates.tgz"));
+    await userEvent.click(within(section).getByRole("button", { name: "Upload" }));
+    expect(await within(section).findByRole("status")).toHaveTextContent("Templates uploaded");
+    expect(uploads).toBe(1);
+    expect(within(section).getByTestId("vuln-templates-file-selected")).toHaveTextContent(
+      "No file chosen",
+    );
+  });
+
   it("opens a finished scan from History in its own results tab (button and row)", async () => {
     const many = Array.from({ length: 25 }, (_, i) => ({
       label: `192.168.77.${String(i + 10)}`,

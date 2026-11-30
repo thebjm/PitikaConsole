@@ -13,7 +13,7 @@ import type {
   ImportPreviewResponse,
   ImportPreviewRow,
 } from "@pitikaconsole/shared";
-import { Button, ErrorText, SelectField, TextArea } from "../../components/ui";
+import { Button, ErrorText, FilePicker, SelectField, TextArea } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
 import { useHasRole } from "../../lib/session";
 
@@ -131,8 +131,8 @@ export function ImportPanel() {
     },
   });
 
-  const readFiles = async (list: FileList | null) => {
-    if (!list) return;
+  const readFiles = async (list: File[]) => {
+    if (list.length === 0) return;
     const read = await Promise.all(
       Array.from(list).map(async (file) => ({ name: file.name, text: await file.text() })),
     );
@@ -211,25 +211,17 @@ export function ImportPanel() {
           ))}
         </SelectField>
         <p className="text-xs text-slate-600 dark:text-slate-300">{FORMAT_HELP[format]}</p>
-        <label className="block">
-          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
-            File{format === "remmina" ? "s" : ""}
-          </span>
-          <input
-            type="file"
-            multiple={format === "remmina" || format === "csv"}
-            accept={ACCEPT[format] || undefined}
-            aria-label="Import files"
-            onChange={(e) => {
-              void readFiles(e.target.files);
-            }}
-          />
-          {files.length > 0 ? (
-            <span className="mt-1 block text-xs text-slate-500">
-              {files.map((f) => f.name).join(", ")}
-            </span>
-          ) : null}
-        </label>
+        <FilePicker
+          label={format === "remmina" ? "Files" : "File"}
+          inputLabel="Import files"
+          buttonLabel={format === "remmina" || format === "csv" ? "Choose files…" : "Choose file…"}
+          multiple={format === "remmina" || format === "csv"}
+          accept={ACCEPT[format] || undefined}
+          selected={files.length > 0 ? files.map((f) => f.name).join(", ") : undefined}
+          onFiles={(list) => {
+            void readFiles(list);
+          }}
+        />
         {format === "csv" || format === "ssh-config" ? (
           <TextArea
             label="…or paste the text"

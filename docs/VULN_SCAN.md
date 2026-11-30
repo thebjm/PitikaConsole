@@ -99,7 +99,9 @@ goes back to the bundled set. The version in use is shown at the top of the page
   GitHub only.
 - **Upload templates archive** (offline): download a release's `.tar.gz` source archive on another
   computer, e.g. `https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/v10.5.3.tar.gz`,
-  and upload it (max 200 MB). The version is read from the archive's folder name.
+  and upload it (max 200 MB): **Choose file…** picks the archive (its name and size are shown,
+  **Remove** clears it), then **Upload** sends it. Nothing is uploaded until you press Upload.
+  The version is read from the archive's folder name.
 
 Archives are checked before anything is unpacked: only plain files and folders, no absolute
 paths, no `..`, no links or devices, at most 1 GB unpacked and 200 000 entries. They are unpacked
