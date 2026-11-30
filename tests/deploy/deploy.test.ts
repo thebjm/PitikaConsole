@@ -205,13 +205,32 @@ describe("Dockerfile (all-in-one image)", () => {
     expect(exists("THIRD_PARTY_NOTICES.md")).toBe(true);
   });
 
+  it("ships PitikaConsole's own Apache-2.0 LICENSE and NOTICE and labels the image", () => {
+    expect(dockerfile).toContain("COPY LICENSE NOTICE /licenses/pitikaconsole/");
+    expect(dockerfile).toContain('org.opencontainers.image.licenses="Apache-2.0"');
+    expect(exists("LICENSE")).toBe(true);
+    expect(read("LICENSE")).toContain("Version 2.0, January 2004");
+    expect(read("NOTICE")).toContain("Copyright 2026 Bhaskar J Mudoi");
+    // Section 4(d): the bundled Apache Guacamole NOTICE travels with ours.
+    expect(read("NOTICE")).toContain("Copyright 2020 The Apache Software Foundation");
+    const pkg = JSON.parse(read("package.json")) as { license?: string };
+    expect(pkg.license).toBe("Apache-2.0");
+  });
+
   it("never ships runtime data from the build context", () => {
     expect(dockerfile).toContain("rm -rf /out/data /out/recordings");
     const dockerignore = read(".dockerignore").split("\n");
     for (const pattern of ["**/data", "**/.env", "**/*.key", "**/*.cast", "deploy/archive"]) {
       expect(dockerignore).toContain(pattern);
     }
-    for (const pattern of ["deploy", "deploy/image", "THIRD_PARTY_NOTICES.md", "packages"]) {
+    for (const pattern of [
+      "deploy",
+      "deploy/image",
+      "THIRD_PARTY_NOTICES.md",
+      "LICENSE",
+      "NOTICE",
+      "packages",
+    ]) {
       expect(dockerignore).not.toContain(pattern);
     }
   });

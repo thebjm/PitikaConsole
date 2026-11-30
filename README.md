@@ -10,7 +10,7 @@ PitikaConsole server to your devices.
 > **Only use PitikaConsole for devices you own or are authorized to manage.** See
 > [Authorized use](#authorized-use).
 
-© 2026 Bhaskar J Mudoi. All rights reserved.
+© 2026 Bhaskar J Mudoi · Licensed under the [Apache License 2.0](LICENSE).
 
 ## Status
 
@@ -248,12 +248,12 @@ so you can review what was done and by whom.
 
 ## Copyright and branding
 
-PitikaConsole © 2026 Bhaskar J Mudoi. All rights reserved.
+PitikaConsole © 2026 Bhaskar J Mudoi, licensed under Apache-2.0 (see [Licence](#licence)).
 
 An organisation running PitikaConsole can show its own logo and name (Settings → Organisation
-branding, superuser only). The footer "Powered by PitikaConsole · © 2026 Bhaskar J Mudoi. All
-rights reserved." and Help → About stay on every screen and cannot be changed or hidden. See
-[docs/BRANDING.md](docs/BRANDING.md).
+branding, superuser only). The footer "Powered by PitikaConsole · © 2026 Bhaskar J Mudoi ·
+Licensed under Apache-2.0" and Help → About stay on every screen; no setting, role or environment
+variable changes or hides them. See [docs/BRANDING.md](docs/BRANDING.md).
 
 ## Contact
 
@@ -261,15 +261,34 @@ Bhaskar J Mudoi — bhaskarmudoi.bjm@gmail.com · https://github.com/thebjm
 
 ## Licence
 
-_The licence for PitikaConsole's own code has not been chosen yet; the project owner will add it
-here (and as a `LICENSE` file). Until then, all rights are reserved by the owner._
+PitikaConsole's own code is licensed under the **Apache License, Version 2.0**: you may use,
+modify and redistribute it, including commercially, as long as you keep the copyright and licence
+notices. See [LICENSE](LICENSE) for the full text and [NOTICE](NOTICE) for the attribution that
+must travel with copies and derivative works (section 4 of the licence).
+
+    Copyright 2026 Bhaskar J Mudoi
+
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this project except in compliance with the License.
+    You may obtain a copy of the License at
+
+        https://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
+
+The licence does not grant rights to the PitikaConsole name or logo beyond describing where the
+software comes from (section 6 of the licence).
 
 PitikaConsole includes and runs third-party software under its own licences, which stay in force
 and are not claimed as part of PitikaConsole: the bundled remote-client library
 (`packages/remote-client`, Apache-2.0 with its NOTICE), the remote engine in the Docker image
 (Apache-2.0, with FreeRDP, libvncclient (GPL-2.0+), libssh2 and others), Node.js, Alpine Linux and
 the npm packages. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the Docker image carries the
-same file in `/licenses`.
+same file in `/licenses`, and PitikaConsole's own `LICENSE` and `NOTICE` in `/licenses/pitikaconsole/`.
 
 ## Logo
 

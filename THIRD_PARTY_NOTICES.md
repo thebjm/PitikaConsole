@@ -8,8 +8,10 @@ In the Docker image this file is at `/licenses/THIRD_PARTY_NOTICES.md`; the vend
 client's `LICENSE` and `NOTICE` are at `/licenses/remote-client/`, and the Nuclei and
 nuclei-templates licences are at `/licenses/nuclei/` and `/licenses/nuclei-templates/`.
 
-The licence of PitikaConsole's own code is set by its owner; see the "Licence" section of
-`README.md`.
+PitikaConsole's own code is © 2026 Bhaskar J Mudoi and licensed under the Apache License 2.0;
+see `LICENSE` and `NOTICE` in the repository root (in the Docker image:
+`/licenses/pitikaconsole/`). That licence covers only PitikaConsole's own code, not the
+components below.
 
 ---
 

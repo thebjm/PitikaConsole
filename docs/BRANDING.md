@@ -1,6 +1,6 @@
 # Organisation branding and the copyright notice
 
-© 2026 Bhaskar J Mudoi. All rights reserved.
+© 2026 Bhaskar J Mudoi · Licensed under the Apache License 2.0 (see `LICENSE` and `NOTICE`).
 
 PitikaConsole can carry the logo and name of the organisation that runs it, while the product's
 own copyright notice stays fixed on every screen.
@@ -37,7 +37,7 @@ and logs `access.denied`):
 
 A slim footer at the bottom of every screen, including setup and sign-in:
 
-> [PitikaConsole mark] Powered by PitikaConsole v<version> · © 2026 Bhaskar J Mudoi. All rights reserved. · About
+> [PitikaConsole mark] Powered by PitikaConsole v<version> · © 2026 Bhaskar J Mudoi · Licensed under Apache-2.0 · About
 
 - It always uses the **default PitikaConsole mark**, never the organisation logo.
 - There is no setting, role or environment variable that hides or edits it; the text is a
@@ -55,9 +55,11 @@ Opens from the footer's **About**, the user menu (**Help & About**) and the comm
 version, the organisation name (if set), the copyright, the licence and the third-party notices
 (the full `THIRD_PARTY_NOTICES.md`, loaded only when you open it).
 
-- **Licence:** "All rights reserved." until a licence is chosen. To set one, change
-  `PRODUCT_LICENCE` in `packages/shared/src/branding.ts` (e.g. `"Proprietary"` or `"MIT"`) and
-  update the Licence section of `README.md`.
+- **Licence:** Apache License 2.0 (Apache-2.0), linked to its canonical text; **Licence and NOTICE**
+  shows the repository's `NOTICE` and `LICENSE` files. Set by `PRODUCT_LICENCE` in
+  `packages/shared/src/branding.ts`; the footer's "Licensed under Apache-2.0" comes from the same
+  constant. Keep it in step with `LICENSE`, `NOTICE`, the `license` field of the `package.json`
+  files, the Docker image label and the Licence section of `README.md`.
 - **Contact:** bhaskarmudoi.bjm@gmail.com, shown as a `mailto:` link (`PRODUCT_CONTACT` in
   `packages/shared/src/branding.ts`). The same address is in the GPL written source offer in
   `THIRD_PARTY_NOTICES.md`; change both together.

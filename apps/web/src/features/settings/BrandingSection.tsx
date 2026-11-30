@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   BRANDING_LOGO_MAX_PIXELS,
   BrandingLogoTypeSchema,
-  COPYRIGHT_NOTICE,
+  FOOTER_NOTICE,
   ORGANIZATION_NAME_MAX,
   logoProblem,
 } from "@pitikaconsole/shared";
@@ -104,7 +104,7 @@ export function BrandingSection() {
       <p className={HINT}>
         Your organisation&apos;s logo and name replace the PitikaConsole logo in the header, on the
         sign-in screens, on the Welcome tab and as the browser tab icon. The footer notice
-        &quot;Powered by PitikaConsole · {COPYRIGHT_NOTICE}&quot; always stays.
+        &quot;Powered by PitikaConsole · {FOOTER_NOTICE}&quot; always stays.
       </p>
       {!isSuperuser ? (
         <p

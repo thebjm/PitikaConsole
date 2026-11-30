@@ -1,4 +1,4 @@
-import { COPYRIGHT_NOTICE, POWERED_BY } from "@pitikaconsole/shared";
+import { FOOTER_NOTICE, POWERED_BY } from "@pitikaconsole/shared";
 import { DEFAULT_MARK, useBranding } from "../lib/branding";
 import { useAboutStore } from "../stores/about";
 
@@ -22,7 +22,7 @@ export function CopyrightFooter() {
         {branding.version === "" ? "" : ` v${branding.version}`}
       </span>
       <span aria-hidden="true">·</span>
-      <span>{COPYRIGHT_NOTICE}</span>
+      <span>{FOOTER_NOTICE}</span>
       <span aria-hidden="true">·</span>
       <button
         type="button"

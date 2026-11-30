@@ -10,16 +10,16 @@ Docker Hub account.
 
 ## What's inside
 
-| Part               | Where                                             | Notes                                                                                                       |
-| ------------------ | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Server + web app   | `/app`                                            | Node 22 (official `node:22.22.2-alpine` image), runs as `node` (uid 1000)                                   |
-| Remote engine      | `/opt/guacamole`, `/opt/engine`                   | unmodified upstream guacd 1.6.0 with its own libraries (see below), on 127.0.0.1:4822 only                  |
-| Supervisor         | `/usr/local/lib/pitikaconsole/supervisor.mjs`     | under `tini`; starts and restarts both processes, forwards stop signals                                     |
-| Health check       | `/usr/local/lib/pitikaconsole/healthcheck.mjs`    | `/api/v1/health` over HTTPS **and** the engine port                                                         |
-| smbclient          | Alpine `samba-client`                             | SMB recording storage                                                                                       |
-| Vulnerability scan | `/opt/nuclei/bin/nuclei`, `/opt/nuclei/templates` | Nuclei 3.11.1 + nuclei-templates 10.5.3 (MIT), SHA-256-checked at build time ([VULN_SCAN.md](VULN_SCAN.md)) |
-| Licences           | `/licenses`                                       | `THIRD_PARTY_NOTICES.md`, the client's `LICENSE` / `NOTICE`, `nuclei/`, `nuclei-templates/`                 |
-| Data               | `/data` (volume)                                  | `pitikaconsole.db`, `auth.key`, recordings, sealed certificate key                                          |
+| Part               | Where                                             | Notes                                                                                                                               |
+| ------------------ | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Server + web app   | `/app`                                            | Node 22 (official `node:22.22.2-alpine` image), runs as `node` (uid 1000)                                                           |
+| Remote engine      | `/opt/guacamole`, `/opt/engine`                   | unmodified upstream guacd 1.6.0 with its own libraries (see below), on 127.0.0.1:4822 only                                          |
+| Supervisor         | `/usr/local/lib/pitikaconsole/supervisor.mjs`     | under `tini`; starts and restarts both processes, forwards stop signals                                                             |
+| Health check       | `/usr/local/lib/pitikaconsole/healthcheck.mjs`    | `/api/v1/health` over HTTPS **and** the engine port                                                                                 |
+| smbclient          | Alpine `samba-client`                             | SMB recording storage                                                                                                               |
+| Vulnerability scan | `/opt/nuclei/bin/nuclei`, `/opt/nuclei/templates` | Nuclei 3.11.1 + nuclei-templates 10.5.3 (MIT), SHA-256-checked at build time ([VULN_SCAN.md](VULN_SCAN.md))                         |
+| Licences           | `/licenses`                                       | `pitikaconsole/` (`LICENSE`, `NOTICE`), `THIRD_PARTY_NOTICES.md`, the client's `LICENSE` / `NOTICE`, `nuclei/`, `nuclei-templates/` |
+| Data               | `/data` (volume)                                  | `pitikaconsole.db`, `auth.key`, recordings, sealed certificate key                                                                  |
 
 **Why the engine has its own libraries.** The official `guacamole/guacd:1.6.0` image is built on
 Alpine 3.18 because FreeRDP 2 needs OpenSSL 1.1, which newer Alpine releases dropped. Node 22 images
@@ -106,7 +106,8 @@ Before making the repository public:
 
 - ~~Fill in the contact line of the written offer in `THIRD_PARTY_NOTICES.md`~~ Done: requests go
   to bhaskarmudoi.bjm@gmail.com (also shown in Help → About with https://github.com/thebjm).
-- Choose the licence for PitikaConsole's own code (README → Licence).
+- ~~Choose the licence for PitikaConsole's own code~~ Done: Apache-2.0 (`LICENSE`, `NOTICE`; in
+  the image at `/licenses/pitikaconsole/`, label `org.opencontainers.image.licenses`).
 - Never build from a folder that contains real data: `.dockerignore` keeps `data/`, `*.key`,
   `.env` and recordings out, and the build deletes `data/` from the package, but check
   `docker run --rm --entrypoint ls <image> -la /app /data` once anyway.

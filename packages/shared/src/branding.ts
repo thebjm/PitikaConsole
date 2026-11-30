@@ -11,7 +11,7 @@ export const PRODUCT_NAME = "PitikaConsole";
 /** Copyright holder of PitikaConsole's own code, exactly as the owner asked for it. */
 export const COPYRIGHT_HOLDER = "Bhaskar J Mudoi";
 export const COPYRIGHT_YEAR = 2026;
-export const COPYRIGHT_NOTICE = `© ${String(COPYRIGHT_YEAR)} ${COPYRIGHT_HOLDER}. All rights reserved.`;
+export const COPYRIGHT_NOTICE = `© ${String(COPYRIGHT_YEAR)} ${COPYRIGHT_HOLDER}`;
 export const POWERED_BY = `Powered by ${PRODUCT_NAME}`;
 
 /**
@@ -23,11 +23,28 @@ export const PRODUCT_CONTACT: string = "bhaskarmudoi.bjm@gmail.com";
 /** Owner's web page shown in Help → About (an https:// URL). Empty = the line is not shown. */
 export const PRODUCT_WEBSITE: string = "https://github.com/thebjm";
 
+/** A licence: its SPDX identifier, full name and canonical text URL. */
+export interface ProductLicence {
+  spdx: string;
+  name: string;
+  url: string;
+}
+
 /**
- * Licence of PitikaConsole's own code, e.g. "MIT" or "Proprietary". null until the owner chooses
- * one; Help → About then says "All rights reserved."
+ * Licence of PitikaConsole's own code (full text in the repository's LICENSE file, attribution in
+ * NOTICE). Keep LICENSE, NOTICE, package.json "license" and the Docker image label in step.
  */
-export const PRODUCT_LICENCE: string | null = null;
+export const PRODUCT_LICENCE: ProductLicence = {
+  spdx: "Apache-2.0",
+  name: "Apache License 2.0",
+  url: "https://www.apache.org/licenses/LICENSE-2.0",
+};
+
+/** The short licence line shown after the copyright, e.g. "Licensed under Apache-2.0". */
+export const LICENCE_LINE = `Licensed under ${PRODUCT_LICENCE.spdx}`;
+
+/** The footer's notice: copyright plus the licence line. */
+export const FOOTER_NOTICE = `${COPYRIGHT_NOTICE} · ${LICENCE_LINE}`;
 
 /** The contact as a link target, or null when it is empty or not an e-mail / https URL. */
 export function contactHref(contact: string = PRODUCT_CONTACT): string | null {
