@@ -104,8 +104,8 @@ docker push <dockerhub-user>/pitikaconsole:latest
 
 Before making the repository public:
 
-- Fill in the contact line of the written offer in `THIRD_PARTY_NOTICES.md` (GPL source offer for
-  libvncclient, see that file) and rebuild.
+- ~~Fill in the contact line of the written offer in `THIRD_PARTY_NOTICES.md`~~ Done: requests go
+  to bhaskarmudoi.bjm@gmail.com (also shown in Help → About with https://github.com/thebjm).
 - Choose the licence for PitikaConsole's own code (README → Licence).
 - Never build from a folder that contains real data: `.dockerignore` keeps `data/`, `*.key`,
   `.env` and recordings out, and the build deletes `data/` from the package, but check

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   COPYRIGHT_NOTICE,
   PRODUCT_CONTACT,
+  PRODUCT_WEBSITE,
   PRODUCT_LICENCE,
   PRODUCT_NAME,
   contactHref,
@@ -19,6 +20,7 @@ export function AboutDialog() {
   const [showNotices, setShowNotices] = useState(false);
   const [noticeError, setNoticeError] = useState(false);
   const href = contactHref(PRODUCT_CONTACT);
+  const websiteHref = PRODUCT_WEBSITE.startsWith("https://") ? contactHref(PRODUCT_WEBSITE) : null;
 
   useEffect(() => {
     if (!showNotices || notices !== null) return;
@@ -73,6 +75,21 @@ export function AboutDialog() {
                   {...(href.startsWith("https:") ? { target: "_blank", rel: "noreferrer" } : {})}
                 >
                   {PRODUCT_CONTACT}
+                </a>
+              </dd>
+            </>
+          ) : null}
+          {websiteHref !== null ? (
+            <>
+              <dt className="text-slate-500">Website</dt>
+              <dd>
+                <a
+                  href={websiteHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sky-600 hover:underline dark:text-sky-400"
+                >
+                  {PRODUCT_WEBSITE.replace(/^https:\/\//, "")}
                 </a>
               </dd>
             </>

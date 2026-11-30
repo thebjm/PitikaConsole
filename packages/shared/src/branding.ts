@@ -16,9 +16,12 @@ export const POWERED_BY = `Powered by ${PRODUCT_NAME}`;
 
 /**
  * Contact shown in Help → About: an e-mail address or an https:// URL. Empty = the contact line is
- * not shown. Set it here (and in THIRD_PARTY_NOTICES.md) before publishing.
+ * not shown. Keep it in step with THIRD_PARTY_NOTICES.md (the GPL source offer uses it).
  */
-export const PRODUCT_CONTACT: string = "";
+export const PRODUCT_CONTACT: string = "bhaskarmudoi.bjm@gmail.com";
+
+/** Owner's web page shown in Help → About (an https:// URL). Empty = the line is not shown. */
+export const PRODUCT_WEBSITE: string = "https://github.com/thebjm";
 
 /**
  * Licence of PitikaConsole's own code, e.g. "MIT" or "Proprietary". null until the owner chooses
