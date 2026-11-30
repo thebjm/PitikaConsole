@@ -3,6 +3,7 @@ import type { SyntheticEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RoleSchema } from "@pitikaconsole/shared";
 import type { Role, UpdateUserRequest, User } from "@pitikaconsole/shared";
+import { describeEffective, mfaPolicyKey } from "../../lib/mfaPolicy";
 import { Button, ErrorText, SelectField, TextField } from "../../components/ui";
 import { PasswordChecklist } from "../auth/PasswordChecklist";
 import { apiClient, queryKeys } from "../../lib/api";
@@ -134,7 +135,16 @@ function TemporaryMasterPassword({ value, onDone }: { value: string; onDone: () 
   );
 }
 
-function UserRow({ user, isSelf }: { user: User; isSelf: boolean }) {
+function UserRow({
+  user,
+  isSelf,
+  mfaRule,
+}: {
+  user: User;
+  isSelf: boolean;
+  /** The effective 2FA rule for this user, e.g. "Optional (group: Night shift)". */
+  mfaRule: string;
+}) {
   const queryClient = useQueryClient();
   const session = useSession();
   const iAmSuperuser = session.user.isSuperuser === true;
@@ -212,6 +222,12 @@ function UserRow({ user, isSelf }: { user: User; isSelf: boolean }) {
         {user.mfaEnabled ? "On" : "Off"}
         {user.mfaEnabled && user.recoveryCodesRemaining !== undefined ? (
           <div className="text-xs text-slate-500">{user.recoveryCodesRemaining} codes</div>
+        ) : null}
+      </td>
+      <td className="py-2 pr-3" data-testid={`mfa-rule-${user.username}`}>
+        {mfaRule}
+        {user.mfaRequired === true && !user.mfaEnabled ? (
+          <div className="text-xs text-amber-700 dark:text-amber-400">Set up at next sign-in</div>
         ) : null}
       </td>
       <td className="py-2 pr-3">
@@ -325,6 +341,20 @@ export function UsersPanel() {
     queryKey: queryKeys.users,
     queryFn: ({ signal }) => apiClient.listUsers(signal),
   });
+  const mfaPolicy = useQuery({
+    queryKey: mfaPolicyKey,
+    queryFn: ({ signal }) => apiClient.getMfaPolicy(signal),
+  });
+  const userGroups = useQuery({
+    queryKey: queryKeys.userGroups,
+    queryFn: ({ signal }) => apiClient.listUserGroups(signal),
+  });
+  const ruleOf = (user: User): string => {
+    const effective = mfaPolicy.data?.effective.find((e) => e.userId === user.id);
+    if (effective !== undefined) return describeEffective(effective, userGroups.data);
+    if (user.mfaRequired === undefined) return "";
+    return user.mfaRequired ? "Required" : "Optional";
+  };
   return (
     <div className="h-full overflow-y-auto p-6 text-sm text-slate-800 dark:text-slate-200">
       <div className="mb-4 flex items-center">
@@ -356,12 +386,13 @@ export function UsersPanel() {
       </p>
       <ErrorText error={users.error} />
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[760px] text-left">
+        <table className="w-full min-w-[880px] text-left">
           <thead className="text-xs text-slate-500">
             <tr>
               <th className="pb-1">User</th>
               <th>Role</th>
               <th>MFA</th>
+              <th title="Settings → Two-factor authentication">2FA policy</th>
               <th>Vault</th>
               <th>Status</th>
               <th>Last sign-in</th>
@@ -370,7 +401,12 @@ export function UsersPanel() {
           </thead>
           <tbody>
             {users.data?.map((user) => (
-              <UserRow key={user.id} user={user} isSelf={user.id === session.user.id} />
+              <UserRow
+                key={user.id}
+                user={user}
+                isSelf={user.id === session.user.id}
+                mfaRule={ruleOf(user)}
+              />
             ))}
           </tbody>
         </table>

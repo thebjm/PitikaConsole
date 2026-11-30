@@ -73,6 +73,10 @@ describe("Phase 1 settings", () => {
     expect(
       loadConfig({ PITIKA_HOST: "0.0.0.0", PITIKA_ALLOW_NON_LOOPBACK: "true" }).requireMfaForAll,
     ).toBe(true);
+    expect(
+      loadConfig({ PITIKA_HOST: "0.0.0.0", PITIKA_ALLOW_NON_LOOPBACK: "true" }).lanExposed,
+    ).toBe(true);
+    expect(loadConfig({}).lanExposed).toBe(false);
     expect(loadConfig({ PITIKA_REQUIRE_MFA_FOR_ALL: "true" }).requireMfaForAll).toBe(true);
   });
 

@@ -459,4 +459,54 @@ describe("AD / LDAP sign-in", () => {
     });
     expect(locked.statusCode).toBe(423);
   });
+
+  it("follows the 2FA policy, and lets a directory user turn 2FA off with their AD password", async () => {
+    const { app, admin, clock } = await setup();
+    // The 2FA policy is the superuser's: make the first admin the superuser.
+    const me = (await admin.get("/api/v1/auth/me")).json<{ user: { id: string } }>();
+    const designate = await admin.post("/api/v1/superuser", {
+      userId: me.user.id,
+      email: "head@example.test",
+    });
+    expect(designate.statusCode, designate.body).toBe(200);
+    const asha = new TestClient(app);
+    const first = await asha.post("/api/v1/auth/login", {
+      username: "asha",
+      password: "Asha-AD-pass-1",
+    });
+    expect(first.json()).toMatchObject({ state: "authenticated" });
+    const enroll = await asha.post("/api/v1/auth/mfa/enroll");
+    const { secret } = enroll.json<{ secret: string }>();
+    expect(
+      (await asha.post("/api/v1/auth/mfa/verify", { code: totpCode(secret, clock.now()) }))
+        .statusCode,
+    ).toBe(200);
+    clock.advance(30_000);
+    const wrong = await asha.post("/api/v1/me/mfa/disable", {
+      password: "not-her-password",
+      code: totpCode(secret, clock.now()),
+    });
+    expect(wrong.statusCode).toBe(401);
+    const off = await asha.post("/api/v1/me/mfa/disable", {
+      password: "Asha-AD-pass-1",
+      code: totpCode(secret, clock.now()),
+    });
+    expect(off.statusCode, off.body).toBe(200);
+    clock.advance(30_000);
+    // Now the superuser requires 2FA for her: forced enrolment at the next sign-in.
+    const ashaId = app.ctx.auth.findUserByName("asha")?.id ?? "";
+    const saved = await admin.put("/api/v1/settings/mfa-policy", {
+      mode: "custom",
+      defaultRequirement: "optional",
+      roles: {},
+      groups: [],
+      users: [{ userId: ashaId, requirement: "required" }],
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const again = await new TestClient(app).post("/api/v1/auth/login", {
+      username: "asha",
+      password: "Asha-AD-pass-1",
+    });
+    expect(again.json()).toMatchObject({ state: "mfa_enrollment_required" });
+  });
 });

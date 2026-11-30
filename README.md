@@ -200,39 +200,39 @@ export formats are described in [docs/SETTINGS.md](docs/SETTINGS.md).
 
 ## Configuration
 
-| Variable                                | Default              | Meaning                                                                                         |
-| --------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
-| `PITIKA_HOST`                           | `127.0.0.1`          | Server bind address                                                                             |
-| `PITIKA_PORT`                           | `8080`               | Server port                                                                                     |
-| `PITIKA_ALLOW_NON_LOOPBACK`             | `false`              | Required to bind anything other than loopback                                                   |
-| `PITIKA_LOG_LEVEL`                      | `info`               | `fatal`…`trace`, `silent`                                                                       |
-| `PITIKA_ALLOWED_ORIGINS`                | (empty)              | Extra origins allowed to open WebSockets, comma-separated                                       |
-| `PITIKA_TRUST_PROXY`                    | `false`              | Trust `X-Forwarded-*` (only behind your own reverse proxy)                                      |
-| `PITIKA_WEB_DIST_DIR`                   | (empty)              | Built web app to serve; empty = API only                                                        |
-| `PITIKA_DATA_DIR`                       | `./data`             | SQLite database and `auth.key` (relative to the server's folder)                                |
-| `PITIKA_COOKIE_SECURE`                  | `auto`               | `auto` = Secure cookies when `NODE_ENV=production`; `true/false`                                |
-| `PITIKA_SESSION_TTL_HOURS`              | `12`                 | Absolute session lifetime                                                                       |
-| `PITIKA_SESSION_IDLE_MINUTES`           | `120`                | Sign out after this long without requests                                                       |
-| `PITIKA_VAULT_IDLE_MINUTES`             | `15`                 | Default vault auto-lock; `0` = never (admins can override it in Settings)                       |
-| `PITIKA_REQUIRE_MFA_FOR_ALL`            | `false`              | Require 2FA for every user (forced on for non-loopback binds)                                   |
-| `PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE`    | `10`                 | Per-IP limit on setup/login/2FA/unlock requests                                                 |
-| `PITIKA_STATUS_INTERVAL_SECONDS`        | `30`                 | Device reachability check interval; `0` = off                                                   |
-| `PITIKA_STATUS_TIMEOUT_MS`              | `3000`               | TCP connect timeout for the reachability check                                                  |
-| `PITIKA_DATABASE_URL`                   | (empty)              | Reserved for PostgreSQL (planned); setting it is rejected today                                 |
-| `PITIKA_ENGINE_HOST` / `_PORT`          | `127.0.0.1` / `4822` | Remote engine address (inside the image: its own engine); old `PITIKA_GUACD_*` names still work |
-| `PITIKA_WEB_MAX_SESSIONS_PER_USER`      | `10`                 | Open web tabs per user; see docs/PHASE_4.md for the other limits                                |
-| `PITIKA_RECORDING_DIR`                  | `<data>/recordings`  | SSH session recordings (asciicast files)                                                        |
-| `PITIKA_RECORDING_MAX_MB` / `_TOTAL_MB` | `100` / `10240`      | Size cap per recording / for all recordings                                                     |
-| `PITIKA_ENGINE_RECORDING_DIR`           | (empty)              | RDP/VNC/Telnet recordings: folder as the remote engine sees it                                  |
-| `PITIKA_RECORDING_LOCAL_DIR`            | (empty)              | The same folder as the server sees it; both needed for engine recordings                        |
-| `PITIKA_DISCOVERY_MAX_HOSTS`            | `1024`               | Largest scan; also `_CONCURRENCY` 64, `_TIMEOUT_MS` 800, `_RATE_PER_SECOND` 400                 |
-| `PITIKA_HTTPS_PORT`                     | `8443`               | Compose: host port for HTTPS                                                                    |
-| `PITIKA_BIND_ADDRESS`                   | `127.0.0.1`          | Compose: host interface for HTTPS                                                               |
-| `PITIKA_TLS`                            | `off` (image: `on`)  | Serve HTTPS directly; certificate from Settings or self-signed                                  |
-| `PITIKA_TLS_SAN`                        | (empty)              | Extra names/IPs for the self-signed certificate, comma-separated                                |
-| `PITIKA_HTTP_REDIRECT_PORT`             | (empty)              | Optional plain-HTTP port that redirects to HTTPS                                                |
-| `PITIKA_TLS_PUBLIC_PORT`                | (= port)             | HTTPS port used in redirects when Docker maps it differently                                    |
-| `PITIKA_LDAP_TIMEOUT_SECONDS`           | `10`                 | Time limit for each AD/LDAP step                                                                |
+| Variable                                | Default              | Meaning                                                                                                                                          |
+| --------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PITIKA_HOST`                           | `127.0.0.1`          | Server bind address                                                                                                                              |
+| `PITIKA_PORT`                           | `8080`               | Server port                                                                                                                                      |
+| `PITIKA_ALLOW_NON_LOOPBACK`             | `false`              | Required to bind anything other than loopback                                                                                                    |
+| `PITIKA_LOG_LEVEL`                      | `info`               | `fatal`…`trace`, `silent`                                                                                                                        |
+| `PITIKA_ALLOWED_ORIGINS`                | (empty)              | Extra origins allowed to open WebSockets, comma-separated                                                                                        |
+| `PITIKA_TRUST_PROXY`                    | `false`              | Trust `X-Forwarded-*` (only behind your own reverse proxy)                                                                                       |
+| `PITIKA_WEB_DIST_DIR`                   | (empty)              | Built web app to serve; empty = API only                                                                                                         |
+| `PITIKA_DATA_DIR`                       | `./data`             | SQLite database and `auth.key` (relative to the server's folder)                                                                                 |
+| `PITIKA_COOKIE_SECURE`                  | `auto`               | `auto` = Secure cookies when `NODE_ENV=production`; `true/false`                                                                                 |
+| `PITIKA_SESSION_TTL_HOURS`              | `12`                 | Absolute session lifetime                                                                                                                        |
+| `PITIKA_SESSION_IDLE_MINUTES`           | `120`                | Sign out after this long without requests                                                                                                        |
+| `PITIKA_VAULT_IDLE_MINUTES`             | `15`                 | Default vault auto-lock; `0` = never (admins can override it in Settings)                                                                        |
+| `PITIKA_REQUIRE_MFA_FOR_ALL`            | `false`              | Starting 2FA policy only: 2FA for every user (also for non-loopback binds) until the superuser saves one in Settings → Two-factor authentication |
+| `PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE`    | `10`                 | Per-IP limit on setup/login/2FA/unlock requests                                                                                                  |
+| `PITIKA_STATUS_INTERVAL_SECONDS`        | `30`                 | Device reachability check interval; `0` = off                                                                                                    |
+| `PITIKA_STATUS_TIMEOUT_MS`              | `3000`               | TCP connect timeout for the reachability check                                                                                                   |
+| `PITIKA_DATABASE_URL`                   | (empty)              | Reserved for PostgreSQL (planned); setting it is rejected today                                                                                  |
+| `PITIKA_ENGINE_HOST` / `_PORT`          | `127.0.0.1` / `4822` | Remote engine address (inside the image: its own engine); old `PITIKA_GUACD_*` names still work                                                  |
+| `PITIKA_WEB_MAX_SESSIONS_PER_USER`      | `10`                 | Open web tabs per user; see docs/PHASE_4.md for the other limits                                                                                 |
+| `PITIKA_RECORDING_DIR`                  | `<data>/recordings`  | SSH session recordings (asciicast files)                                                                                                         |
+| `PITIKA_RECORDING_MAX_MB` / `_TOTAL_MB` | `100` / `10240`      | Size cap per recording / for all recordings                                                                                                      |
+| `PITIKA_ENGINE_RECORDING_DIR`           | (empty)              | RDP/VNC/Telnet recordings: folder as the remote engine sees it                                                                                   |
+| `PITIKA_RECORDING_LOCAL_DIR`            | (empty)              | The same folder as the server sees it; both needed for engine recordings                                                                         |
+| `PITIKA_DISCOVERY_MAX_HOSTS`            | `1024`               | Largest scan; also `_CONCURRENCY` 64, `_TIMEOUT_MS` 800, `_RATE_PER_SECOND` 400                                                                  |
+| `PITIKA_HTTPS_PORT`                     | `8443`               | Compose: host port for HTTPS                                                                                                                     |
+| `PITIKA_BIND_ADDRESS`                   | `127.0.0.1`          | Compose: host interface for HTTPS                                                                                                                |
+| `PITIKA_TLS`                            | `off` (image: `on`)  | Serve HTTPS directly; certificate from Settings or self-signed                                                                                   |
+| `PITIKA_TLS_SAN`                        | (empty)              | Extra names/IPs for the self-signed certificate, comma-separated                                                                                 |
+| `PITIKA_HTTP_REDIRECT_PORT`             | (empty)              | Optional plain-HTTP port that redirects to HTTPS                                                                                                 |
+| `PITIKA_TLS_PUBLIC_PORT`                | (= port)             | HTTPS port used in redirects when Docker maps it differently                                                                                     |
+| `PITIKA_LDAP_TIMEOUT_SECONDS`           | `10`                 | Time limit for each AD/LDAP step                                                                                                                 |
 
 ## Documentation
 

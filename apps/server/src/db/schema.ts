@@ -503,3 +503,36 @@ export const vulnFindings = sqliteTable(
 );
 
 export type VulnFindingRow = typeof vulnFindings.$inferSelect;
+
+/**
+ * Two-factor authentication policy (superuser). One row (id 1); no row = the starting default
+ * (required for everyone when the server is reachable from the network or
+ * PITIKA_REQUIRE_MFA_FOR_ALL is set, else required for admins only). See shared mfa-policy.ts.
+ */
+export const mfaPolicy = sqliteTable("mfa_policy", {
+  id: integer("id").primaryKey(),
+  mode: text("mode", { enum: ["required", "optional", "custom"] }).notNull(),
+  defaultRequirement: text("default_requirement", { enum: ["required", "optional"] }).notNull(),
+  /** Custom mode: {"admin":"required",...}; missing roles have no rule. */
+  roleRules: text("role_rules", { mode: "json" })
+    .$type<Partial<Record<"admin" | "operator" | "viewer", "required" | "optional">>>()
+    .notNull(),
+  updatedAt: text("updated_at").notNull(),
+  updatedBy: text("updated_by"),
+});
+
+/** Custom 2FA rule for one user; removed with the user. */
+export const mfaUserRules = sqliteTable("mfa_user_rules", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  requirement: text("requirement", { enum: ["required", "optional"] }).notNull(),
+});
+
+/** Custom 2FA rule for one user group; removed with the group. */
+export const mfaGroupRules = sqliteTable("mfa_group_rules", {
+  groupId: text("group_id")
+    .primaryKey()
+    .references(() => userGroups.id, { onDelete: "cascade" }),
+  requirement: text("requirement", { enum: ["required", "optional"] }).notNull(),
+});

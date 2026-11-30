@@ -236,7 +236,7 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
       state: auth.session.state,
       user: ctx.auth.toUser(auth.user),
       csrfToken: auth.session.csrfToken,
-      mfaRequiredForAll: ctx.auth.policy.mfaRequiredForAll,
+      mfaRequiredForAll: ctx.auth.mfaRequiredForEveryone(),
       superuserExists: ctx.auth.findSuperuser() !== undefined,
       passwordPolicies: ctx.auth.passwordPolicies(),
     };

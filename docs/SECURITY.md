@@ -47,9 +47,16 @@ server like a bastion host.
 - TOTP: RFC 6238 (SHA-1, 6 digits, 30 s, ±1 step), each step accepted once (replay-protected).
   5 wrong codes end the half-signed-in session. Enrolment shows an otpauth URI and a QR code
   (SVG rendered server-side) and must be confirmed with a valid code.
-- MFA policy: **admins must enrol** — until they do, their session can only enrol, view itself
-  or log out. When the server binds to a non-loopback address, or
-  `PITIKA_REQUIRE_MFA_FOR_ALL=true`, every user must enrol.
+- MFA policy: set by the superuser in Settings → **Two-factor authentication** (Required for
+  everyone / Optional for everyone / Custom with per-role, per-group and per-user rules; table
+  `mfa_policy` + `mfa_user_rules` + `mfa_group_rules`, migration `0010`). Whoever the policy
+  requires must enrol — until they do, their session can only enrol, view itself or log out.
+  Anyone who has an authenticator is always asked for it. Until a policy is saved the starting
+  default applies: **every user** must enrol when the server binds to a non-loopback address or
+  `PITIKA_REQUIRE_MFA_FOR_ALL=true`, otherwise **admins** must. Every policy change
+  (`settings.mfa_policy.update`, with before/after) and every user turning 2FA on (`mfa.enroll`)
+  or off (`mfa.disable`, needs the sign-in password — the directory password for AD/LDAP users —
+  plus a current code or recovery code) is audited.
 - Sessions: random 256-bit token in an HTTP-only, `SameSite=Strict`, `Path=/` cookie;
   `Secure` with the `__Host-` prefix when `PITIKA_COOKIE_SECURE` is on (default: on when
   `NODE_ENV=production`). Only the token's SHA-256 is stored. Absolute lifetime 12 h, idle
@@ -228,9 +235,11 @@ choices:
 
 - **Only the HTTPS port is published**, bound to `127.0.0.1` in Compose unless
   `PITIKA_BIND_ADDRESS` is changed in `deploy/.env`. With plain `docker run -p 8443:8443` it is
-  reachable from the LAN: that is the point, and 2FA is then required for everyone.
-- **2FA for every account.** The server listens on `0.0.0.0` inside the container, so the existing
-  rule "non-loopback bind ⇒ MFA for all" applies in every mode.
+  reachable from the LAN: that is the point, and a fresh install then requires 2FA for everyone.
+- **2FA for every account by default.** The server listens on `0.0.0.0` inside the container, so
+  the starting 2FA policy is "required for everyone" in every mode. The superuser can relax it in
+  Settings → Two-factor authentication; when the server is LAN-exposed the page then warns that
+  accounts without 2FA can be signed into with only a password from the network.
 - **One container, two processes.** tini is PID 1; a small Node supervisor starts the remote engine
   (bound to `127.0.0.1` only, with a minimal environment that carries none of the server's settings)
   and the server, and restarts either on a crash with backoff. Both run as uid 1000 (`node`), never

@@ -71,6 +71,13 @@
       "when": 1795974620268,
       "tag": "0009_vuln_scans",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796032939900,
+      "tag": "0010_mfa_policy",
+      "breakpoints": true
     }
   ]
 }

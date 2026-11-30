@@ -5,15 +5,16 @@ settings. **AD / LDAP sign-in** and **HTTPS certificate** have their own pages i
 (**Directory (AD / LDAP)** and **HTTPS certificate**, also in Ctrl+K). Only admins see them; every
 change is written to the audit log.
 
-| Section                | What it changes                            | Takes effect                     | Audit action                                                            |
-| ---------------------- | ------------------------------------------ | -------------------------------- | ----------------------------------------------------------------------- |
-| Superuser              | Designate / transfer the organisation head | at once                          | `superuser.designate`, `superuser.transfer`                             |
-| Password complexity    | Sign-in and master password policies       | next password change / sign-in   | `settings.update`                                                       |
-| Vault auto-lock        | Idle time before a session's vault locks   | at once                          | `settings.update`                                                       |
-| E-mail (SMTP)          | Optional mail for authenticator reset      | at once                          | `settings.mail.update`, `settings.mail.test`                            |
-| AD / LDAP sign-in ¹    | Directory login, group → role mapping      | next sign-in                     | `settings.ldap.update`, `settings.ldap.test`, `settings.ldap.test_user` |
-| HTTPS certificate ¹    | Certificate the built-in HTTPS server uses | new connections, without restart | `settings.tls.upload`, `settings.tls.self_signed`                       |
-| Audit log → **Export** | (Audit page) download of all matching rows | —                                | `audit.export`                                                          |
+| Section                | What it changes                                 | Takes effect                     | Audit action                                                            |
+| ---------------------- | ----------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------- |
+| Superuser              | Designate / transfer the organisation head      | at once                          | `superuser.designate`, `superuser.transfer`                             |
+| Password complexity    | Sign-in and master password policies            | next password change / sign-in   | `settings.update`                                                       |
+| Two-factor auth ²      | Who must use 2FA (everyone / optional / custom) | next sign-in                     | `settings.mfa_policy.update`                                            |
+| Vault auto-lock        | Idle time before a session's vault locks        | at once                          | `settings.update`                                                       |
+| E-mail (SMTP)          | Optional mail for authenticator reset           | at once                          | `settings.mail.update`, `settings.mail.test`                            |
+| AD / LDAP sign-in ¹    | Directory login, group → role mapping           | next sign-in                     | `settings.ldap.update`, `settings.ldap.test`, `settings.ldap.test_user` |
+| HTTPS certificate ¹    | Certificate the built-in HTTPS server uses      | new connections, without restart | `settings.tls.upload`, `settings.tls.self_signed`                       |
+| Audit log → **Export** | (Audit page) download of all matching rows      | —                                | `audit.export`                                                          |
 
 ¹ Own page in the user menu: **Directory (AD / LDAP)** and **HTTPS certificate**.
 
@@ -138,6 +139,14 @@ Organisation logo (PNG / JPEG / WebP, ≤ 1 MB, ≤ 4096 × 4096 px, no SVG) and
 header, on the sign-in screens, on the Welcome tab and as the browser tab icon; **Reset to
 default** goes back to PitikaConsole. Other admins see the section read-only. The copyright
 footer and Help → About are fixed. Details: [BRANDING.md](BRANDING.md).
+
+## Two-factor authentication (superuser only)
+
+² Required for everyone (the default under Compose / LAN), Optional for everyone, or Custom: a
+default plus rules for roles, user groups and single users. Other admins see it read-only; Users
+shows each person's effective rule. A non-blocking warning appears when the server is on the
+network and the policy lets anyone sign in without 2FA. Details:
+[USERS_AND_ACCESS.md](USERS_AND_ACCESS.md#two-factor-authentication-policy).
 
 ## Superuser, password complexity, e-mail (SMTP), old shared master password
 

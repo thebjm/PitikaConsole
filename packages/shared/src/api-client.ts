@@ -87,6 +87,8 @@ import type {
   WsTicketResponse,
 } from "./domain.js";
 import { API_ROUTES, ApiErrorBodySchema, CSRF_HEADER, HealthResponseSchema } from "./schemas.js";
+import { MfaPolicyResponseSchema } from "./mfa-policy.js";
+import type { DisableMfaRequest, MfaPolicyResponse, UpdateMfaPolicyRequest } from "./mfa-policy.js";
 import {
   CreateSessionResponseSchema,
   HostKeyListSchema,
@@ -225,6 +227,11 @@ export interface ApiClient {
   recoveryCodesStatus(signal?: AbortSignal): Promise<RecoveryCodesStatus>;
   regenerateRecoveryCodes(body: RegenerateRecoveryCodesRequest): Promise<RecoveryCodesResponse>;
   replaceAuthenticator(body: ReplaceAuthenticatorRequest): Promise<LoginResponse>;
+  /** Turn your own 2FA off (only when the 2FA policy makes it optional for you). */
+  disableOwnMfa(body: DisableMfaRequest): Promise<User>;
+  /** Admins can read the 2FA policy; only the superuser can change it. */
+  getMfaPolicy(signal?: AbortSignal): Promise<MfaPolicyResponse>;
+  updateMfaPolicy(body: UpdateMfaPolicyRequest): Promise<MfaPolicyResponse>;
   changeMasterPassword(body: ChangeMasterPasswordRequest): Promise<VaultStatus>;
   grantVaultAccess(userId: string): Promise<GrantVaultAccessResponse>;
   revokeVaultAccess(userId: string): Promise<void>;
@@ -516,6 +523,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       send("POST", API_ROUTES.meRecoveryCodes, RecoveryCodesResponseSchema, body),
     replaceAuthenticator: (body) =>
       remember(send("POST", API_ROUTES.meReplaceAuthenticator, LoginResponseSchema, body)),
+    disableOwnMfa: (body) => send("POST", API_ROUTES.meDisableMfa, UserSchema, body),
+    getMfaPolicy: (signal) => get(API_ROUTES.mfaPolicy, MfaPolicyResponseSchema, signal),
+    updateMfaPolicy: (body) => send("PUT", API_ROUTES.mfaPolicy, MfaPolicyResponseSchema, body),
     changeMasterPassword: (body) =>
       send("POST", API_ROUTES.vaultMasterPassword, VaultStatusSchema, body),
     grantVaultAccess: (userId) =>

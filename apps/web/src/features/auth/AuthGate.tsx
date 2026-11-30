@@ -92,9 +92,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return (
       <AuthCard title="Set up two-factor authentication">
         <p className="mb-3 text-sm text-slate-600 dark:text-slate-400">
-          {me.data.user.role === "admin"
-            ? "Admin accounts must use an authenticator app."
-            : "This server requires an authenticator app for every account."}
+          Your organisation&apos;s two-factor policy requires an authenticator app for this account.
         </p>
         <MfaEnroll onEnrolled={refresh} />
         <Button

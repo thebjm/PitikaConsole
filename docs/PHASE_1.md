@@ -22,7 +22,8 @@
 - Argon2id password hashes, shared strength rules (`packages/shared/src/domain.ts`).
 - TOTP enrolment (otpauth URI + server-rendered QR SVG) and verification; MFA step at login;
   replay protection; admins must enrol; MFA for everyone when exposed beyond loopback or
-  `PITIKA_REQUIRE_MFA_FOR_ALL=true`.
+  `PITIKA_REQUIRE_MFA_FOR_ALL=true`. (Since the 2FA policy feature this is only the starting
+  default; the superuser's policy in Settings decides — see USERS_AND_ACCESS.md.)
 - Server-side sessions (hashed tokens, 12 h absolute / 2 h idle), HTTP-only `SameSite=Strict`
   cookie, `__Host-` + `Secure` in production, CSRF header token + Origin check, `text/plain`
   refused.

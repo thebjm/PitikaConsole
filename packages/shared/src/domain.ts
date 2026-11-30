@@ -175,6 +175,8 @@ export const UserSchema = z.object({
   /** Temporarily locked after too many wrong passwords. */
   locked: z.boolean().optional(),
   recoveryCodesRemaining: z.number().int().nonnegative().optional(),
+  /** The 2FA policy makes an authenticator compulsory for this user (Settings → 2FA policy). */
+  mfaRequired: z.boolean().optional(),
 });
 export type User = z.infer<typeof UserSchema>;
 
@@ -191,7 +193,7 @@ export const MeResponseSchema = z.object({
   state: SessionStateSchema,
   user: UserSchema,
   csrfToken: z.string().min(16),
-  /** True when this server requires every user (not only admins) to use MFA. */
+  /** True when the 2FA policy is "Required for everyone". */
   mfaRequiredForAll: z.boolean(),
   /** False until an organisation head (superuser) has been designated. */
   superuserExists: z.boolean().optional(),

@@ -233,8 +233,15 @@ export interface ServerConfig {
   sessionIdleMs: number;
   /** 0 disables vault auto-lock. */
   vaultIdleMs: number;
-  /** TOTP for every role. Always true when the server listens beyond loopback. */
+  /**
+   * Starting 2FA policy for a fresh install (or one upgraded from before the panel policy):
+   * "required for everyone" when true (PITIKA_REQUIRE_MFA_FOR_ALL, or listening beyond
+   * loopback), else "required for admins". Once the superuser saves a policy in Settings →
+   * Two-factor authentication, the panel decides and this is ignored.
+   */
   requireMfaForAll: boolean;
+  /** Listens beyond loopback (LAN mode); the 2FA policy page warns when 2FA can be skipped. */
+  lanExposed: boolean;
   loginRateLimitPerMinute: number;
   /** 0 disables periodic device status checks. */
   statusIntervalMs: number;
@@ -382,6 +389,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     // Beyond loopback, every account must use MFA: the spec allows LAN access only behind
     // HTTPS + login + MFA.
     requireMfaForAll: parsed.PITIKA_REQUIRE_MFA_FOR_ALL || exposed,
+    lanExposed: exposed,
     loginRateLimitPerMinute: parsed.PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE,
     statusIntervalMs: parsed.PITIKA_STATUS_INTERVAL_SECONDS * 1000,
     statusTimeoutMs: parsed.PITIKA_STATUS_TIMEOUT_MS,

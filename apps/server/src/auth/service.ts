@@ -17,6 +17,7 @@ import type { PasswordHasher } from "./password.js";
 import { generateTotpSecret, otpauthUri, verifyTotp } from "./totp.js";
 import type { DirectoryLogin } from "./ldap.js";
 import { RecoveryStore } from "./recovery.js";
+import type { MfaPolicyStore } from "./mfa-policy.js";
 
 export interface AuthPolicy {
   /** Absolute session lifetime. */
@@ -30,7 +31,10 @@ export interface AuthPolicy {
   /** Consecutive wrong passwords before the account is temporarily locked. */
   maxLoginFailures: number;
   lockoutMs: number;
-  /** Require TOTP for every role, not only admins (forced on when bound beyond loopback). */
+  /**
+   * Without a 2FA policy store (unit tests): require TOTP for every role, not only admins.
+   * The app wires MfaPolicyStore, which decides instead (Settings → Two-factor authentication).
+   */
   mfaRequiredForAll: boolean;
 }
 
@@ -94,6 +98,8 @@ export class AuthService {
   onSessionRotated: ((oldId: string, newId: string) => void) | null = null;
   /** After an AD/LDAP sign-in: sync user-group membership from the directory groups. */
   onDirectoryLogin: ((user: UserRow, groups: string[]) => void) | null = null;
+  /** The superuser's 2FA policy; app.ts wires it. Null = the legacy rule in `policy`. */
+  mfaPolicy: MfaPolicyStore | null = null;
   readonly recovery: RecoveryStore;
 
   constructor(
@@ -128,11 +134,65 @@ export class AuthService {
       vaultAccess: this.vaultAccessOf?.(row.id) ?? "none",
       locked: row.lockedUntil !== null && Date.parse(row.lockedUntil) > this.now(),
       recoveryCodesRemaining: this.recovery.remaining(row.id),
+      mfaRequired: this.mfaRequiredFor(row),
     };
   }
 
-  mfaRequiredFor(user: Pick<UserRow, "role">): boolean {
+  /** Must this user use an authenticator (the 2FA policy)? */
+  mfaRequiredFor(user: Pick<UserRow, "id" | "role">): boolean {
+    if (this.mfaPolicy !== null) return this.mfaPolicy.required(user);
     return user.role === "admin" || this.policy.mfaRequiredForAll;
+  }
+
+  /** True when the 2FA policy is "required for everyone" (for /auth/me). */
+  mfaRequiredForEveryone(): boolean {
+    if (this.mfaPolicy !== null) return this.mfaPolicy.get().policy.mode === "required";
+    return this.policy.mfaRequiredForAll;
+  }
+
+  /**
+   * After the 2FA policy changed: sessions waiting at "set up 2FA" whose user no longer has to
+   * (and has no authenticator) may carry on. Returns how many were released.
+   */
+  releaseEnrollmentSessions(): number {
+    const waiting = this.db
+      .select({ id: sessions.id, userId: sessions.userId })
+      .from(sessions)
+      .where(eq(sessions.state, "mfa_enrollment_required"))
+      .all();
+    let released = 0;
+    for (const session of waiting) {
+      const user = this.findUser(session.userId);
+      if (user === undefined || user.totpSecret !== null || this.mfaRequiredFor(user)) continue;
+      this.db
+        .update(sessions)
+        .set({ state: "authenticated" })
+        .where(eq(sessions.id, session.id))
+        .run();
+      this.markLoggedIn(user.id);
+      released += 1;
+    }
+    return released;
+  }
+
+  /**
+   * Turn your own 2FA off. Only when the policy does not require it for you; the caller has
+   * checked your password and a current code. The authenticator and recovery codes go.
+   */
+  disableOwnMfa(user: UserRow): UserRow {
+    if (user.totpSecret === null) {
+      throw conflict("Two-factor authentication is not turned on", "mfa_not_enrolled");
+    }
+    if (this.mfaRequiredFor(user)) {
+      throw forbidden(
+        "Two-factor authentication is required for your account by the organisation policy",
+        "mfa_required_by_policy",
+      );
+    }
+    this.clearAuthenticator(user.id);
+    const updated = this.findUser(user.id);
+    if (updated === undefined) throw new Error("user vanished");
+    return updated;
   }
 
   findUser(id: string): UserRow | undefined {
@@ -622,6 +682,14 @@ export class AuthService {
   async verifyPassword(user: UserRow, password: string): Promise<boolean> {
     if (user.source !== "local") return false;
     return this.hasher.verify(user.passwordHash, password);
+  }
+
+  /** Local password, or for AD/LDAP users their directory password (asks the directory). */
+  async verifyAnyPassword(user: UserRow, password: string): Promise<boolean> {
+    if (user.source === "local") return this.hasher.verify(user.passwordHash, password);
+    if (this.directory?.enabled() !== true) return false;
+    const result = await this.directory.authenticate(user.username, password);
+    return result.ok && result.username.toLowerCase() === user.username.toLowerCase();
   }
 
   /** Remove the authenticator and its recovery codes (the user enrols again at next sign-in). */

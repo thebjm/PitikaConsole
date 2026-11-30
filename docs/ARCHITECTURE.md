@@ -304,6 +304,14 @@ Migration `0007_users_vault_access` adds these and the Everyone → All devices 
   updated at/by. Migration `0008_org_branding`. The copyright notice is not stored: it is a
   constant in `packages/shared/src/branding.ts`. See [BRANDING.md](BRANDING.md).
 
+### Two-factor policy (mfa-policy)
+
+- `mfa_policy`: one row (`id = 1`): mode (required | optional | custom), default requirement, role
+  rules (JSON), updated at/by. `mfa_user_rules` (user → required | optional) and `mfa_group_rules`
+  (user group → required | optional), both deleted with their user / group. Migration
+  `0010_mfa_policy`. No row = the starting default from `PITIKA_REQUIRE_MFA_FOR_ALL` / LAN mode.
+  The resolver is `resolveMfaRequirement` in `packages/shared/src/mfa-policy.ts`.
+
 ### Vulnerability scans (vuln-scan-nuclei)
 
 - `vuln_scans`: id, user, profile, severities/tags/exclude tags (JSON), intrusive flag, rate and
@@ -369,6 +377,8 @@ All bodies are JSON validated by zod schemas in `packages/shared`. "Role" is the
 | `GET /tls/certificate.pem`                                                                                                                        | none                                 | settings    | The public certificate the server presents (to trust it)                                                        |
 | `GET /branding`, `GET /branding/logo?v=`                                                                                                          | none                                 | branding    | Organisation name + logo URL (sign-in screen, tab icon); logo file with content-hash caching                    |
 | `PUT /branding`, `DELETE /branding`                                                                                                               | superuser                            | branding    | Set name / logo (PNG, JPEG, WebP ≤ 1 MB, no SVG) or reset; audited `settings.branding.*` (see BRANDING.md)      |
+| `GET /settings/mfa-policy`, `PUT /settings/mfa-policy`                                                                                            | admin (PUT: superuser)               | auth        | 2FA policy + effective rule per user + LAN flag; PUT audited `settings.mfa_policy.update`                       |
+| `POST /me/mfa/disable`                                                                                                                            | signed in, rate-limited              | auth        | Turn your own 2FA off when the policy allows (password + code / recovery code); audited `mfa.disable`           |
 | `GET /vulnscan/status`, `PUT /vulnscan/settings`                                                                                                  | operator / admin                     | vulnscan    | Engine + checks version, availability hint, settings; PUT audited `vulnscan.settings`                           |
 | `POST /vulnscan/templates/update`, `POST /vulnscan/templates/upload`, `DELETE /vulnscan/templates`                                                | admin                                | vulnscan    | Online update (only when allowed), offline `.tar.gz` upload (≤ 200 MB, octet-stream), back to built-in; audited |
 | `POST /vulnscan/scans`, `GET /vulnscan/scans[/:id]`, `POST /vulnscan/scans/:id/cancel`, `DELETE /vulnscan/scans/:id`                              | operator (delete: admin)             | vulnscan    | Start (needs `authorised: true`, device access checked), progress + findings, cancel; audited                   |

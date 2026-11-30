@@ -71,6 +71,8 @@ import { recordingStorageRoutes } from "./recordings/storage-routes.js";
 import { recordingRoutes } from "./recordings/routes.js";
 import { SettingsStore } from "./settings/store.js";
 import { adminSettingsRoutes } from "./settings/admin-routes.js";
+import { MfaPolicyStore, initialMfaPolicy } from "./auth/mfa-policy.js";
+import { mfaPolicyRoutes } from "./auth/mfa-policy-routes.js";
 import { DirectoryService } from "./auth/ldap.js";
 import type { LdapClientFactory } from "./auth/ldap.js";
 import { TlsManager } from "./tls/manager.js";
@@ -223,6 +225,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     ...(options.ldapClientFactory ? { clientFactory: options.ldapClientFactory } : {}),
   });
   auth.directory = directory;
+  // The superuser's 2FA policy decides who must use an authenticator. Until one is saved, the
+  // starting default comes from PITIKA_REQUIRE_MFA_FOR_ALL / LAN mode (config.requireMfaForAll).
+  const mfaPolicy = new MfaPolicyStore(database.db, initialMfaPolicy(config.requireMfaForAll), now);
+  auth.mfaPolicy = mfaPolicy;
   const vault = new Vault({
     db: database.db,
     idleTimeoutMs: config.vaultIdleMs,
@@ -461,6 +467,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     web,
     services,
     settings,
+    mfaPolicy,
     recordings,
     storageDeps,
     discovery,
@@ -495,9 +502,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     recordings.start();
     discovery.start();
     vulnscan.start();
-    if (config.requireMfaForAll) {
-      app.log.info("MFA is required for every account on this server");
-    }
+    const mfa = mfaPolicy.get();
+    app.log.info(
+      { mode: mfa.policy.mode, source: mfa.source },
+      mfa.source === "saved"
+        ? "Two-factor authentication policy (set in Settings)"
+        : "Two-factor authentication policy (starting default; the superuser can change it in Settings)",
+    );
     done();
   });
   app.addHook("onClose", (_instance, done) => {
@@ -611,6 +622,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(preferenceRoutes, { ctx, now });
   await app.register(settingsRoutes, { ctx });
   await app.register(adminSettingsRoutes, { ctx });
+  await app.register(mfaPolicyRoutes, { ctx });
   await app.register(discoveryRoutes, { ctx });
   await app.register(vulnScanRoutes, { ctx });
   await app.register(importRoutes, { ctx });
