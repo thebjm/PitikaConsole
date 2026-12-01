@@ -573,6 +573,14 @@ export function resolveWebTarget(
 export const RDP_RESIZE_METHODS = ["display-update", "reconnect", "none"] as const;
 export type RdpResizeMethod = (typeof RDP_RESIZE_METHODS)[number];
 
+/** RDP `normalize-clipboard` choices (line endings of copied text); unset = engine default (preserve). */
+export const RDP_CLIPBOARD_NORMALIZE = ["preserve", "windows", "unix"] as const;
+export type RdpClipboardNormalize = (typeof RDP_CLIPBOARD_NORMALIZE)[number];
+
+/** VNC `clipboard-encoding` choices; unset = the VNC standard ISO 8859-1 (basic Latin only). */
+export const VNC_CLIPBOARD_ENCODINGS = ["ISO8859-1", "UTF-8", "UTF-16", "CP1252"] as const;
+export type VncClipboardEncoding = (typeof VNC_CLIPBOARD_ENCODINGS)[number];
+
 /** How PitikaConsole signs in to WinRM (Kerberos is not supported). */
 export const WINRM_AUTH_METHODS = ["ntlm", "basic"] as const;
 export type WinrmAuthMethod = (typeof WINRM_AUTH_METHODS)[number];
@@ -632,6 +640,27 @@ export const ConnectionOptionsSchemas = {
     /** Connect to the administrative console session (mstsc /admin). */
     console: z.boolean().default(false),
     /**
+     * Trust the RDP server's certificate the first time it is seen and refuse a changed one later
+     * (`cert-tofu`). "Ignore the server certificate" wins when both are on. The engine keeps what it
+     * learned in temporary storage inside the container, so it is learned again after a restart.
+     */
+    certTofu: z.boolean().optional(),
+    /** Line endings of copied text (`normalize-clipboard`). Unset = keep them as they are. */
+    normalizeClipboard: z.enum(RDP_CLIPBOARD_NORMALIZE).optional(),
+    /** Turn off the RDP graphics pipeline (`disable-gfx`); helps with some older or odd servers. */
+    disableGfx: z.boolean().optional(),
+    /** Performance switches (`disable-glyph-caching`, `disable-bitmap-caching`, `disable-offscreen-caching`). */
+    disableGlyphCaching: z.boolean().optional(),
+    disableBitmapCaching: z.boolean().optional(),
+    disableOffscreenCaching: z.boolean().optional(),
+    /** Desktop experience (`enable-wallpaper`, `enable-theming`, …); all off by default for speed. */
+    enableWallpaper: z.boolean().optional(),
+    enableTheming: z.boolean().optional(),
+    enableFontSmoothing: z.boolean().optional(),
+    enableFullWindowDrag: z.boolean().optional(),
+    enableDesktopComposition: z.boolean().optional(),
+    enableMenuAnimations: z.boolean().optional(),
+    /**
      * Record this connection's sessions (Phase 6). Only admins may change it, and it only takes
      * effect when the global recording mode is "per-connection" (or "all", which records every
      * session anyway). SSH records terminal output only, never keystrokes.
@@ -644,6 +673,11 @@ export const ConnectionOptionsSchemas = {
     readOnly: z.boolean().default(false),
     /** "local" draws the mouse pointer in the browser (smoother); "remote" lets the server draw it. */
     cursor: z.enum(["local", "remote"]).default("local"),
+    /**
+     * Clipboard text encoding (`clipboard-encoding`). Unset = ISO 8859-1, the only one every VNC
+     * server supports; pick UTF-8 etc. only when the server is known to accept it.
+     */
+    clipboardEncoding: z.enum(VNC_CLIPBOARD_ENCODINGS).optional(),
     /**
      * Record this connection's sessions (Phase 6). Only admins may change it, and it only takes
      * effect when the global recording mode is "per-connection" (or "all", which records every

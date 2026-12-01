@@ -47,6 +47,18 @@ export const REMOTE_ALLOWED_PARAMS: Record<RemoteProtocol, ReadonlySet<string>> 
     "server-layout",
     "disable-audio",
     "console",
+    "cert-tofu",
+    "normalize-clipboard",
+    "disable-gfx",
+    "disable-glyph-caching",
+    "disable-bitmap-caching",
+    "disable-offscreen-caching",
+    "enable-wallpaper",
+    "enable-theming",
+    "enable-font-smoothing",
+    "enable-full-window-drag",
+    "enable-desktop-composition",
+    "enable-menu-animations",
     "client-name",
     "timezone",
     "recording-path",
@@ -61,6 +73,7 @@ export const REMOTE_ALLOWED_PARAMS: Record<RemoteProtocol, ReadonlySet<string>> 
     "color-depth",
     "read-only",
     "cursor",
+    "clipboard-encoding",
     "disable-copy",
     "disable-paste",
     "recording-path",
@@ -276,6 +289,19 @@ export function buildRemoteParams(
       set("server-layout", options.keyboardLayout);
       set("disable-audio", !options.audio);
       set("console", options.console);
+      // Extra switches; each is only sent when turned on, so older connections send nothing new.
+      set("cert-tofu", options.certTofu);
+      set("normalize-clipboard", options.normalizeClipboard);
+      set("disable-gfx", options.disableGfx);
+      set("disable-glyph-caching", options.disableGlyphCaching);
+      set("disable-bitmap-caching", options.disableBitmapCaching);
+      set("disable-offscreen-caching", options.disableOffscreenCaching);
+      set("enable-wallpaper", options.enableWallpaper);
+      set("enable-theming", options.enableTheming);
+      set("enable-font-smoothing", options.enableFontSmoothing);
+      set("enable-full-window-drag", options.enableFullWindowDrag);
+      set("enable-desktop-composition", options.enableDesktopComposition);
+      set("enable-menu-animations", options.enableMenuAnimations);
       set("client-name", "PitikaConsole");
       set("timezone", context.client.timezone);
       if (plan.drive) {
@@ -294,6 +320,7 @@ export function buildRemoteParams(
       set("color-depth", options.colorDepth);
       set("read-only", options.readOnly);
       set("cursor", options.cursor === "remote" ? "remote" : null);
+      set("clipboard-encoding", options.clipboardEncoding);
       break;
     }
     case "telnet": {
