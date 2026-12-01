@@ -184,7 +184,10 @@ RUN cd /app && node -e "new (require('better-sqlite3'))(':memory:').prepare('sel
 
 # Everything that must survive an upgrade lives on /data: pitikaconsole.db, auth.key (sealed
 # certificate key, LDAP bind password, TOTP secrets), SSH recordings and engine recordings.
+# HOME points at the writable /tmp tmpfs: the root file system is read-only under Compose, so
+# /home/node cannot be written (FreeRDP, smbclient and nuclei keep per-user files under $HOME).
 ENV NODE_ENV=production \
+    HOME=/tmp \
     LC_ALL=C.UTF-8 \
     XDG_CACHE_HOME=/tmp/.cache \
     PITIKA_HOST=0.0.0.0 \

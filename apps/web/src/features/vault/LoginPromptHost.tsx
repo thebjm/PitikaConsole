@@ -101,7 +101,10 @@ function LoginPrompt({ pending }: { pending: LoginRequest }) {
               }}
             />
             <p className="text-xs text-slate-500">
-              Used for this connection only and kept in server memory, never saved.
+              {pending.detail.reason === "ad_password_missing" ||
+              pending.detail.reason === "ad_not_directory_user"
+                ? "Kept in server memory until you sign out, so other AD connections open without asking again. Never saved."
+                : "Used for this connection only and kept in server memory, never saved."}
             </p>
           </>
         ) : null}

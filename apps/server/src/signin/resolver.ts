@@ -81,6 +81,18 @@ export function formatAdUsername(
   }
 }
 
+/** The bare account name: no DOMAIN\\ prefix, no @domain suffix, lower case. */
+export function bareAccount(username: string): string {
+  const afterSlash = username.includes("\\") ? (username.split("\\").pop() ?? username) : username;
+  return (afterSlash.split("@")[0] ?? afterSlash).trim().toLowerCase();
+}
+
+/** Whether a typed AD username names the same account as the signed-in one. */
+export function sameAccount(typed: string, signedIn: string): boolean {
+  const a = bareAccount(typed);
+  return a !== "" && a === bareAccount(signedIn);
+}
+
 export class SignInResolver {
   constructor(
     private readonly memory: SignInMemory,
@@ -105,7 +117,28 @@ export class SignInResolver {
       case "ad": {
         const domain = connection.adDomain ?? domainFromDn(actor.externalDn);
         if (extra.login !== undefined) {
-          // Typed now (e.g. after a server restart): format it like the stored one would be.
+          // Typed now (e.g. after a server restart, or by someone who signed in locally). Hold it
+          // for the rest of this browser session (memory only, like the sign-in copy) so later
+          // "AD password" connections open without asking again. An AD user's own account is
+          // stored under their sign-in name; a different account typed by an AD user is used once.
+          if (this.memory.directoryPassword(actor.sessionId) === null) {
+            if (actor.source === "ldap") {
+              if (sameAccount(extra.login.username, actor.username)) {
+                this.memory.rememberDirectoryPassword(
+                  actor.sessionId,
+                  actor.username,
+                  extra.login.password,
+                );
+              }
+            } else if (extra.login.username.trim() !== "") {
+              this.memory.rememberDirectoryPassword(
+                actor.sessionId,
+                extra.login.username.trim(),
+                extra.login.password,
+              );
+            }
+          }
+          // Format it like the stored one would be.
           const formatted = formatAdUsername(
             extra.login.username,
             connection.adUsernameFormat,

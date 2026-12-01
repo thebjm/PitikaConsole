@@ -675,5 +675,61 @@ describe('AD pass-through for "Sign in with: AD password" (fake directory)', () 
       login: { username: "asha", password: "Asha-AD-pass-1" },
     });
     expect(typed.statusCode, typed.body).toBe(201);
+    // Typed once, held again for this session: the next AD connection opens without a prompt.
+    expect(app.ctx.signin.sizeForTests().passthrough).toBe(1);
+    const again = await asha.post("/api/v1/sessions", { connectionId });
+    expect(again.statusCode, again.body).toBe(201);
+    // Still never in the audit log; sign-out forgets it.
+    expect(JSON.stringify(app.ctx.audit.list({ limit: 500 }).items)).not.toContain(
+      "Asha-AD-pass-1",
+    );
+    await asha.post("/api/v1/auth/logout");
+    expect(app.ctx.signin.sizeForTests().passthrough).toBe(0);
+  });
+
+  it("holds an AD login typed by a local account for the rest of its session", async () => {
+    const { admin } = await setup();
+    const created = await admin.post("/api/v1/devices", {
+      name: "win-4",
+      host: "192.0.2.23",
+      osType: "windows",
+      connections: [{ protocol: "ssh", port: 22, signIn: "ad", adUsernameFormat: "plain" }],
+    });
+    const connectionId = created.json<{ connections: { id: string }[] }>().connections[0]?.id;
+    const first = await admin.post("/api/v1/sessions", { connectionId });
+    expect(first.statusCode).toBe(409);
+    expect(first.json()).toMatchObject({
+      error: { details: { reason: "ad_not_directory_user" } },
+    });
+    const typed = await admin.post("/api/v1/sessions", {
+      connectionId,
+      login: { username: "CORP\\asha", password: "Asha-AD-pass-1" },
+    });
+    expect(typed.statusCode, typed.body).toBe(201);
+    const again = await admin.post("/api/v1/sessions", { connectionId });
+    expect(again.statusCode, again.body).toBe(201);
+  });
+
+  it("does not hold a different account typed by an AD user", async () => {
+    const { app, admin } = await setup();
+    const created = await admin.post("/api/v1/devices", {
+      name: "win-3",
+      host: "192.0.2.22",
+      osType: "windows",
+      connections: [{ protocol: "ssh", port: 22, signIn: "ad", adUsernameFormat: "down_level" }],
+    });
+    const connectionId = created.json<{ connections: { id: string }[] }>().connections[0]?.id;
+    const asha = new TestClient(app);
+    await asha.post("/api/v1/auth/login", { username: "asha", password: "Asha-AD-pass-1" });
+    const memory = app.ctx.signin as unknown as { passthrough: Map<string, unknown> };
+    memory.passthrough.clear();
+    const typed = await asha.post("/api/v1/sessions", {
+      connectionId,
+      login: { username: "CORP\\someone-else", password: "Other-pass-1" },
+    });
+    expect(typed.statusCode, typed.body).toBe(201);
+    expect(app.ctx.signin.sizeForTests().passthrough).toBe(0);
+    const again = await asha.post("/api/v1/sessions", { connectionId });
+    expect(again.statusCode).toBe(409);
   });
 });

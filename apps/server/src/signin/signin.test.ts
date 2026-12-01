@@ -10,7 +10,7 @@ import {
 } from "../vault/recovery-key.js";
 import { Vault } from "../vault/vault.js";
 import { SignInMemory } from "./memory.js";
-import { domainFromDn, formatAdUsername } from "./resolver.js";
+import { bareAccount, domainFromDn, formatAdUsername, sameAccount } from "./resolver.js";
 
 beforeAll(async () => {
   await sodiumReady();
@@ -53,6 +53,17 @@ describe("AD username formats", () => {
       username: "asha",
       domain: null,
     });
+  });
+});
+
+describe("typed AD account matching", () => {
+  it("compares bare account names, ignoring domain and case", () => {
+    expect(bareAccount("CORP\\Asha")).toBe("asha");
+    expect(bareAccount("asha@corp.local")).toBe("asha");
+    expect(sameAccount("CORP\\ASHA", "asha")).toBe(true);
+    expect(sameAccount("Asha@corp.local", "corp\\asha")).toBe(true);
+    expect(sameAccount("ravi", "asha")).toBe(false);
+    expect(sameAccount("", "asha")).toBe(false);
   });
 });
 
