@@ -2,7 +2,7 @@
 
 One image holds the PitikaConsole web app and API server, the remote engine for RDP/VNC/Telnet and
 the built-in HTTPS server. It is built from the root `Dockerfile`. The official image is published on Docker Hub as
-**`theebjm/pitikaconsole`** (tags `1.1.0`, `1.0.0` and `latest`); the commands below are what the publisher
+**`theebjm/pitikaconsole`** (tags `1.2.0`, `1.1.0`, `1.0.0` and `latest`); the commands below are what the publisher
 runs. To publish your own build, replace `theebjm` with your Docker Hub username. The Docker Hub
 page text (short description and overview) lives in [DOCKERHUB.md](DOCKERHUB.md).
 
@@ -40,14 +40,14 @@ On the Docker host (amd64), in the repository:
 ```bash
 cd ~/projects/PitikaConsole
 git checkout main && git pull
-docker build -t theebjm/pitikaconsole:1.1.0 --build-arg VERSION=1.1.0 .
+docker build -t theebjm/pitikaconsole:1.2.0 --build-arg VERSION=1.2.0 .
 ```
 
 The build needs about 2 GB of free disk space and a few minutes. If Docker Hub pulls fail with
 `tls: bad record MAC` (seen on this VM before), use Google's mirror for both base images:
 
 ```bash
-docker build -t theebjm/pitikaconsole:1.1.0 \
+docker build -t theebjm/pitikaconsole:1.2.0 \
   --build-arg NODE_IMAGE=mirror.gcr.io/library/node:22.22.2-alpine \
   --build-arg ENGINE_IMAGE=mirror.gcr.io/guacamole/guacd:1.6.0 .
 ```
@@ -67,7 +67,7 @@ docker run -d --name pitikaconsole --restart unless-stopped \
   -p 8443:8443 \
   -v pitika-data:/data \
   -e PITIKA_TLS_SAN=192.168.1.129 \
-  theebjm/pitikaconsole:1.1.0
+  theebjm/pitikaconsole:1.2.0
 
 docker logs -f pitikaconsole         # "HTTPS on port 8443" and "Listening on host 127.0.0.1, port 4822"
 docker ps                            # STATUS shows (healthy) after ~20 s
@@ -100,8 +100,8 @@ Two-factor authentication.
 
 ```bash
 docker login -u theebjm         # use an access token from hub.docker.com → Account settings → Personal access tokens
-docker tag theebjm/pitikaconsole:1.1.0 theebjm/pitikaconsole:latest
-docker push theebjm/pitikaconsole:1.1.0
+docker tag theebjm/pitikaconsole:1.2.0 theebjm/pitikaconsole:latest
+docker push theebjm/pitikaconsole:1.2.0
 docker push theebjm/pitikaconsole:latest
 ```
 
@@ -124,7 +124,7 @@ platforms with buildx and push in one go:
 ```bash
 docker buildx create --name pitika --use        # once
 docker buildx build --platform linux/amd64,linux/arm64 \
-  -t theebjm/pitikaconsole:1.1.0 -t theebjm/pitikaconsole:latest --push .
+  -t theebjm/pitikaconsole:1.2.0 -t theebjm/pitikaconsole:latest --push .
 ```
 
 On an amd64 host the arm64 half runs under QEMU emulation (install it once with
