@@ -242,6 +242,10 @@ The database migration (`0007_users_vault_access`) runs automatically at start. 
   superuser to give it to them (Users → **Give shared vault access**). Without access the shared
   options disappear for that account; details in
   [SIGN_IN_AND_PERSONAL_VAULT.md](SIGN_IN_AND_PERSONAL_VAULT.md#shared-vault-access-given-and-removed-by-the-superuser-only).
+- **A locked vault hides credentials.** Even with access, shared credentials (and your own My
+  credentials) can only be listed, added, changed or deleted while the vault is unlocked in that
+  browser session. Locked, the pages show only an **Unlock** button and the API refuses with
+  `423 vault_locked`. Deleting a credential asks for its label to be typed to confirm.
 
 ### Docker image / Compose
 

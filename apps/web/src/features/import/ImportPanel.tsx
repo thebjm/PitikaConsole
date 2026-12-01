@@ -391,7 +391,11 @@ export function ImportPanel() {
                                 setCredential(row.key, index, e.target.value);
                               }}
                             >
-                              <option value="">No credential</option>
+                              <option value="">
+                                {credentials.locked
+                                  ? "Unlock the vault to choose"
+                                  : "No credential"}
+                              </option>
                               {(credentials.data ?? []).map((cred) => (
                                 <option key={cred.id} value={cred.id}>
                                   {cred.label}

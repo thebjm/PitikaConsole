@@ -397,7 +397,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   app.delete(`${API_ROUTES.credentials}/:id`, sharedManage, (request, reply) => {
     const credentialId = id(request);
-    repo.deleteCredential(credentialId);
+    const removed = repo.deleteCredential(credentialId);
     auditFor(
       ctx,
       request,
@@ -405,6 +405,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
       action: "credential.delete",
       result: "success",
       target: `credential:${credentialId}`,
+      detail: { label: removed.label },
     });
     changed("credential");
     return reply.code(204).send();

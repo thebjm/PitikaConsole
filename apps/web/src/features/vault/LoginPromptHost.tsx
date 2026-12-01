@@ -72,6 +72,11 @@ function LoginPrompt({ pending }: { pending: LoginRequest }) {
                 </option>
               ))}
             </SelectField>
+            {saved.isError ? (
+              <p className="text-xs text-amber-700 dark:text-amber-400">
+                Unlock the vault to pick a saved login, or type one below.
+              </p>
+            ) : null}
             <p className="text-xs text-slate-500">
               A saved login you pick is remembered for this connection (change it under My
               credentials).

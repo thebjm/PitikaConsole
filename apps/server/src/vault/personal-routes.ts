@@ -1,4 +1,4 @@
-import type { FastifyPluginCallback } from "fastify";
+import type { FastifyPluginCallback, preHandlerAsyncHookHandler } from "fastify";
 import {
   API_ROUTES,
   ConnectionSignInRequestSchema,
@@ -12,9 +12,12 @@ import { z } from "zod";
 import { assertConnectionAccess } from "../access/routes.js";
 import type { AppContext } from "../context.js";
 import { auditFor, authOf, parse, requireRole, signInActorOf } from "../context.js";
-import { badRequest } from "../lib/errors.js";
+import { HttpError, badRequest } from "../lib/errors.js";
 
 const IdParams = z.object({ id: IdSchema });
+
+export const PERSONAL_VAULT_LOCKED_MESSAGE =
+  "Unlock the vault to see or manage your own credentials.";
 
 /**
  * "My credentials": each user's own personal vault. Only the owner, in their own unlocked session,
@@ -23,12 +26,20 @@ const IdParams = z.object({ id: IdSchema });
  */
 export const personalRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx }, done) => {
   const viewer = { preHandler: requireRole(ctx, "viewer") };
+  /** Listing or changing personal logins needs the personal vault unlocked in this session. */
+  // eslint-disable-next-line @typescript-eslint/require-await -- Fastify wants an async hook here.
+  const unlocked: preHandlerAsyncHookHandler = async (request) => {
+    if (!ctx.vault.isPersonalUnlocked(authOf(request).session.id)) {
+      throw new HttpError(423, "vault_locked", PERSONAL_VAULT_LOCKED_MESSAGE);
+    }
+  };
+  const personalOpen = { preHandler: [requireRole(ctx, "viewer"), unlocked] };
 
-  app.get(API_ROUTES.personalCredentials, viewer, (request) => ({
+  app.get(API_ROUTES.personalCredentials, personalOpen, (request) => ({
     items: ctx.personal.list(authOf(request).user.id),
   }));
 
-  app.post(API_ROUTES.personalCredentials, viewer, (request, reply): PersonalCredential => {
+  app.post(API_ROUTES.personalCredentials, personalOpen, (request, reply): PersonalCredential => {
     const auth = authOf(request);
     const body = parse(CreatePersonalCredentialRequestSchema, request.body);
     const created = ctx.personal.create(auth.session.id, auth.user.id, {
@@ -50,26 +61,30 @@ export const personalRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, 
     return created;
   });
 
-  app.patch(`${API_ROUTES.personalCredentials}/:id`, viewer, (request): PersonalCredential => {
-    const auth = authOf(request);
-    const { id } = parse(IdParams, request.params);
-    const body = parse(UpdatePersonalCredentialRequestSchema, request.body);
-    const updated = ctx.personal.update(auth.session.id, auth.user.id, id, body);
-    auditFor(
-      ctx,
-      request,
-    )({
-      action: "personal_credential.update",
-      result: "success",
-      detail: {
-        label: updated.label,
-        fields: Object.keys(body).filter((key) => body[key as keyof typeof body] !== undefined),
-      },
-    });
-    return updated;
-  });
+  app.patch(
+    `${API_ROUTES.personalCredentials}/:id`,
+    personalOpen,
+    (request): PersonalCredential => {
+      const auth = authOf(request);
+      const { id } = parse(IdParams, request.params);
+      const body = parse(UpdatePersonalCredentialRequestSchema, request.body);
+      const updated = ctx.personal.update(auth.session.id, auth.user.id, id, body);
+      auditFor(
+        ctx,
+        request,
+      )({
+        action: "personal_credential.update",
+        result: "success",
+        detail: {
+          label: updated.label,
+          fields: Object.keys(body).filter((key) => body[key as keyof typeof body] !== undefined),
+        },
+      });
+      return updated;
+    },
+  );
 
-  app.delete(`${API_ROUTES.personalCredentials}/:id`, viewer, (request, reply) => {
+  app.delete(`${API_ROUTES.personalCredentials}/:id`, personalOpen, (request, reply) => {
     const auth = authOf(request);
     const { id } = parse(IdParams, request.params);
     const removed = ctx.personal.delete(auth.user.id, id);

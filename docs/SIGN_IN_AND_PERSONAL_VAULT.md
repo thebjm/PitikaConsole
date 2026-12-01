@@ -137,6 +137,25 @@ Removing access takes effect at once: that person's unlocked sessions are locked
 browser refreshes the account, so the shared options disappear without signing out. Their
 personal vault (My credentials) is not affected.
 
+### Locked vault: nothing is listed or changed
+
+Having access is not enough on its own: the shared vault must also be **unlocked in that browser
+session**. While it is locked (by hand, by the auto-lock timeout, after sign-out or a server
+restart) the server refuses to list, add, change, delete or attach shared credentials, with `423`
+and code `vault_locked` ("Unlock the vault to see or manage shared credentials"). The same goes for
+**My credentials**: the personal vault must be unlocked to list, add, change or delete personal
+logins.
+
+In the web app a locked vault shows only a short message and an **Unlock** button on the Shared
+credentials and My credentials pages — no list, no New, Edit or Delete. Pickers say **"Unlock the
+vault to choose a shared credential."**, and a connection already on a shared password shows
+**"Shared password — unlock the vault to see or change it"** and is saved unchanged. When the vault
+locks while a page is open (auto-lock, Lock in the menu), the page switches to the locked view
+straight away.
+
+Deleting a shared or personal credential asks you to **type its label** to confirm. Deletes are
+audited as `credential.delete` / `personal_credential.delete` with the label (never a secret).
+
 The **old shared master password** (from before per-user master passwords) can only still be used
 by the superuser, or by an admin before any superuser is designated, so someone whose access was
 removed cannot get it back that way.
@@ -151,6 +170,8 @@ Migration `0011_credential_modes` runs automatically at start:
 - **Only the superuser gives or removes shared vault access.** Everyone who already has it keeps
   it. After upgrading, admins who should manage shared passwords and do not have access yet need
   the superuser to give it to them (Users → **Give shared vault access**).
+- Shared credentials and My credentials are now listed and changed **only while the vault is
+  unlocked** in that browser session; deletes need the label typed to confirm.
 - People with shared access get their personal vault at their next unlock.
 - After upgrading, the superuser should unlock and make a **vault recovery key** (Settings), then
   ask everyone to unlock once so their personal vaults are covered.

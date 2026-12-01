@@ -28,6 +28,7 @@ import { ProtocolOptionsFields } from "./ProtocolOptionsFields";
 import { parseOptionsText } from "./protocolOptions";
 import { WebTargetFields } from "./WebTargetFields";
 import { WinrmTestButton } from "./WinrmTestButton";
+import { SHARED_LOCKED_PICKER_TEXT } from "../../lib/sharedCredentials";
 
 export interface ConnectionResult {
   /** Present for connections that already exist on the server. */
@@ -187,6 +188,11 @@ interface DeviceFormProps {
    * shown read-only and kept as it is.
    */
   sharedAccess?: boolean;
+  /**
+   * Shared vault access but the vault is locked in this session: shared credentials can't be
+   * listed, picked or changed until it is unlocked (one already on a connection is kept).
+   */
+  sharedLocked?: boolean;
   submitting?: boolean;
   error?: unknown;
   onSubmit: (result: DeviceFormResult) => void;
@@ -201,11 +207,14 @@ export function DeviceForm({
   jumpTargets = [],
   readOnly = false,
   sharedAccess = true,
+  sharedLocked = false,
   submitting = false,
   error,
   onSubmit,
   onDelete,
 }: DeviceFormProps) {
+  // Shared credentials can be picked or changed only with access and an unlocked vault.
+  const canPickShared = sharedAccess && !sharedLocked;
   const [name, setName] = useState(initial?.name ?? "");
   const [host, setHost] = useState(initial?.host ?? "");
   const [tags, setTags] = useState(initial?.tags.join(", ") ?? "");
@@ -480,7 +489,7 @@ export function DeviceForm({
                   label="Sign in with"
                   value={draft.signIn}
                   // A shared credential already on the connection stays as it is without access.
-                  disabled={!sharedAccess && draft.credentialId !== ""}
+                  disabled={!canPickShared && draft.credentialId !== ""}
                   onChange={(e) => {
                     patchConnection(draft.key, { signIn: SignInModeSchema.parse(e.target.value) });
                   }}
@@ -496,14 +505,25 @@ export function DeviceForm({
                     ))}
                 </SelectField>
               ) : null}
-              {!sharedAccess && draft.credentialId !== "" ? (
+              {!canPickShared && draft.credentialId !== "" ? (
                 <p
                   className="self-end pb-2 text-xs text-slate-600 dark:text-slate-400"
                   data-testid="shared-credential-readonly"
                 >
-                  Shared password — managed by people with shared vault access
+                  {sharedAccess
+                    ? "Shared password — unlock the vault to see or change it"
+                    : "Shared password — managed by people with shared vault access"}
                 </p>
-              ) : sharedAccess &&
+              ) : sharedLocked &&
+                sharedAccess &&
+                (!supportsSignInModes(draft.protocol) || draft.signIn === "shared") ? (
+                <p
+                  className="self-end pb-2 text-xs text-amber-700 dark:text-amber-400"
+                  data-testid="shared-credential-locked"
+                >
+                  {SHARED_LOCKED_PICKER_TEXT}
+                </p>
+              ) : canPickShared &&
                 (!supportsSignInModes(draft.protocol) || draft.signIn === "shared") ? (
                 <SelectField
                   label={supportsSignInModes(draft.protocol) ? "Shared credential" : "Credential"}

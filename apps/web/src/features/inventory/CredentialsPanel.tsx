@@ -1,11 +1,13 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { SecretTypeSchema } from "@pitikaconsole/shared";
 import type { Credential, SecretType } from "@pitikaconsole/shared";
 import { Button, ErrorText, SelectField, TextArea, TextField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
-import { useSharedCredentials } from "../../lib/sharedCredentials";
+import { useSharedCredentials, useSharedVaultUnlocked } from "../../lib/sharedCredentials";
+import { ConfirmDeleteDialog } from "../../components/ConfirmDeleteDialog";
+import { UnlockVaultDialog } from "../vault/VaultBanner";
 import { useHasRole, useSharedVaultAccess } from "../../lib/session";
 
 const SECRET_LABEL: Record<SecretType, string> = {
@@ -176,22 +178,22 @@ function CredentialForm({
 export function CredentialsPanel() {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<string | null>(null); // a credential id, "new", or null;
+  const [deleting, setDeleting] = useState<Credential | null>(null);
+  const [unlockOpen, setUnlockOpen] = useState(false);
   const credentials = useSharedCredentials();
-  const vault = useQuery({
-    queryKey: queryKeys.vault,
-    queryFn: ({ signal }) => apiClient.getVaultStatus(signal),
-  });
+  const unlocked = useSharedVaultUnlocked();
   const remove = useMutation({
     mutationFn: (id: string) => apiClient.deleteCredential(id),
     onSuccess: () => {
+      setDeleting(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.credentials });
       void queryClient.invalidateQueries({ queryKey: queryKeys.allDevices });
     },
   });
-  const vaultLocked = vault.data?.locked ?? true;
-  // Shared credentials ("Shared password" sign-in): admins with shared vault access manage them.
+  // Shared credentials ("Shared password" sign-in): admins with shared vault access manage them,
+  // and only while the shared vault is unlocked in this session.
   const sharedAccess = useSharedVaultAccess();
-  const canManage = useHasRole("admin") && sharedAccess;
+  const canManage = useHasRole("admin") && sharedAccess && unlocked;
 
   if (!sharedAccess) {
     return (
@@ -201,6 +203,35 @@ export function CredentialsPanel() {
           You don&apos;t have shared vault access, so the shared credentials are not available to
           you. Only the superuser can give it. Your own logins are under My credentials.
         </p>
+      </div>
+    );
+  }
+
+  if (!unlocked) {
+    // Locked (by hand, auto-lock or a restart): nothing is listed and nothing can be changed.
+    return (
+      <div className="h-full overflow-y-auto p-6 text-slate-800 dark:text-slate-200">
+        <h1 className="mb-4 text-lg font-semibold">Shared credentials</h1>
+        <div
+          className="flex max-w-prose flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
+          data-testid="shared-credentials-locked"
+        >
+          <span>The vault is locked. Unlock it to see or manage shared credentials.</span>
+          <Button
+            className="ml-auto py-0.5"
+            onClick={() => {
+              setUnlockOpen(true);
+            }}
+          >
+            Unlock
+          </Button>
+        </div>
+        <UnlockVaultDialog
+          open={unlockOpen}
+          onClose={() => {
+            setUnlockOpen(false);
+          }}
+        />
       </div>
     );
   }
@@ -227,20 +258,20 @@ export function CredentialsPanel() {
         set to &quot;Sign in with: Shared password&quot; use them on the server side: people can
         connect with them but never see them.{" "}
         {canManage
-          ? "Only admins and the superuser can add, change or delete them."
-          : "Only admins and the superuser can add, change or delete them. Your own logins go under My credentials."}
+          ? "Only admins and the superuser with shared vault access can add, change or delete them."
+          : "Only admins and the superuser with shared vault access can add, change or delete them. Your own logins go under My credentials."}
       </p>
       {editing === "new" ? (
         <div className="mb-4">
           <CredentialForm
-            vaultLocked={vaultLocked}
+            vaultLocked={false}
             onDone={() => {
               setEditing(null);
             }}
           />
         </div>
       ) : null}
-      <ErrorText error={credentials.error ?? remove.error} />
+      <ErrorText error={credentials.error} />
       {credentials.data?.length === 0 ? (
         <p className="text-sm text-slate-500">No credentials yet.</p>
       ) : null}
@@ -250,7 +281,7 @@ export function CredentialsPanel() {
             <li key={credential.id}>
               <CredentialForm
                 initial={credential}
-                vaultLocked={vaultLocked}
+                vaultLocked={false}
                 onDone={() => {
                   setEditing(null);
                 }}
@@ -269,33 +300,51 @@ export function CredentialsPanel() {
               {credential.hasPassphrase ? (
                 <span className="text-xs text-slate-500">+ passphrase</span>
               ) : null}
-              <span className={canManage ? "ml-auto flex gap-1" : "hidden"}>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setEditing(credential.id);
-                  }}
-                >
-                  Edit
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `Delete ${credential.label}? Connections using it will have no credential.`,
-                      )
-                    )
-                      remove.mutate(credential.id);
-                  }}
-                >
-                  Delete
-                </Button>
-              </span>
+              {canManage ? (
+                <span className="ml-auto flex gap-1">
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setEditing(credential.id);
+                    }}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      remove.reset();
+                      setDeleting(credential);
+                    }}
+                  >
+                    Delete
+                  </Button>
+                </span>
+              ) : null}
             </li>
           ),
         )}
       </ul>
+      {deleting !== null ? (
+        <ConfirmDeleteDialog
+          key={deleting.id}
+          name={deleting.label}
+          title={`Delete ${deleting.label}?`}
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => {
+            remove.mutate(deleting.id);
+          }}
+          onClose={() => {
+            setDeleting(null);
+          }}
+        >
+          <p>
+            This permanently deletes the shared credential. Connections using it will have no
+            credential until someone picks another one. It cannot be undone.
+          </p>
+        </ConfirmDeleteDialog>
+      ) : null}
     </div>
   );
 }

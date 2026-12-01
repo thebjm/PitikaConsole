@@ -24,11 +24,24 @@ export const brandingBody = {
   version: "0.1.0",
 };
 
+export const unlockedVault = {
+  initialized: true,
+  locked: false,
+  idleTimeoutSeconds: 900,
+  autoLockAt: null,
+  access: "active",
+  personal: "active",
+  sharedUnlocked: true,
+  personalUnlocked: true,
+};
+
 /** Replace fetch with a tiny router over JSON responses. Unknown routes answer 404. */
 export function mockApi(routes: Routes) {
   const all: Routes = {
     "GET /api/v1/health": healthBody,
     "GET /api/v1/branding": brandingBody,
+    // Unlocked by default (shared credential lists need it); tests override it to lock.
+    "GET /api/v1/vault/status": unlockedVault,
     ...routes,
   };
   const fetchMock = vi.fn<typeof fetch>().mockImplementation((input, init) => {

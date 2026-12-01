@@ -183,6 +183,7 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
           jumpTargets={jumpTargets}
           readOnly={!canEdit}
           sharedAccess={sharedAccess}
+          sharedLocked={credentials.locked}
           submitting={save.isPending}
           error={save.error ?? remove.error}
           onSubmit={(result) => {

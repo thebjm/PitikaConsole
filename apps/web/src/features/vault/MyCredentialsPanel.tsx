@@ -5,6 +5,7 @@ import { PersonalSecretTypeSchema } from "@pitikaconsole/shared";
 import type { PersonalCredential, PersonalSecretType } from "@pitikaconsole/shared";
 import { Button, ErrorText, SelectField, TextArea, TextField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
+import { ConfirmDeleteDialog } from "../../components/ConfirmDeleteDialog";
 import { CreatePersonalVaultForm } from "./CreatePersonalVaultForm";
 import { UnlockVaultDialog } from "./VaultBanner";
 
@@ -142,6 +143,7 @@ export function MyCredentialsPanel() {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<string | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
+  const [deleting, setDeleting] = useState<PersonalCredential | null>(null);
   const vault = useQuery({
     queryKey: queryKeys.vault,
     queryFn: ({ signal }) => apiClient.getVaultStatus(signal),
@@ -151,7 +153,8 @@ export function MyCredentialsPanel() {
   const credentials = useQuery({
     queryKey: queryKeys.personalCredentials,
     queryFn: ({ signal }) => apiClient.listPersonalCredentials(signal),
-    enabled: hasPersonal,
+    // Locked: the server refuses the list (423), so it is not asked for and not shown.
+    enabled: hasPersonal && unlocked,
   });
   const logins = useQuery({
     queryKey: queryKeys.personalConnectionLogins,
@@ -166,6 +169,7 @@ export function MyCredentialsPanel() {
   const remove = useMutation({
     mutationFn: (id: string) => apiClient.deletePersonalCredential(id),
     onSuccess: () => {
+      setDeleting(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.personalCredentials });
       void queryClient.invalidateQueries({ queryKey: queryKeys.personalConnectionLogins });
     },
@@ -216,8 +220,11 @@ export function MyCredentialsPanel() {
       ) : (
         <>
           {!unlocked ? (
-            <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
-              <span>Your vault is locked: unlock it to add, change or use your logins.</span>
+            <div
+              data-testid="personal-credentials-locked"
+              className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
+            >
+              <span>Your vault is locked. Unlock it to see, add, change or use your logins.</span>
               <Button
                 className="ml-auto py-0.5"
                 onClick={() => {
@@ -228,7 +235,7 @@ export function MyCredentialsPanel() {
               </Button>
             </div>
           ) : null}
-          {editing === "new" ? (
+          {unlocked && editing === "new" ? (
             <div className="mb-4">
               <PersonalCredentialForm
                 onDone={() => {
@@ -237,12 +244,12 @@ export function MyCredentialsPanel() {
               />
             </div>
           ) : null}
-          <ErrorText error={credentials.error ?? remove.error ?? forget.error} />
-          {credentials.data?.length === 0 ? (
+          <ErrorText error={unlocked ? (credentials.error ?? forget.error) : null} />
+          {unlocked && credentials.data?.length === 0 ? (
             <p className="text-sm text-slate-500">No logins saved yet.</p>
           ) : null}
           <ul className="space-y-2">
-            {credentials.data?.map((credential) =>
+            {(unlocked ? (credentials.data ?? []) : []).map((credential) =>
               editing === credential.id ? (
                 <li key={credential.id}>
                   <PersonalCredentialForm
@@ -275,8 +282,8 @@ export function MyCredentialsPanel() {
                     <Button
                       variant="ghost"
                       onClick={() => {
-                        if (window.confirm(`Delete ${credential.label} from your personal vault?`))
-                          remove.mutate(credential.id);
+                        remove.reset();
+                        setDeleting(credential);
                       }}
                     >
                       Delete
@@ -286,7 +293,7 @@ export function MyCredentialsPanel() {
               ),
             )}
           </ul>
-          {(logins.data?.length ?? 0) > 0 ? (
+          {unlocked && (logins.data?.length ?? 0) > 0 ? (
             <section className="mt-6">
               <h2 className="mb-2 text-sm font-semibold">Remembered for connections</h2>
               <ul className="space-y-1 text-sm">
@@ -310,6 +317,26 @@ export function MyCredentialsPanel() {
           ) : null}
         </>
       )}
+      {deleting !== null ? (
+        <ConfirmDeleteDialog
+          key={deleting.id}
+          name={deleting.label}
+          title={`Delete ${deleting.label}?`}
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => {
+            remove.mutate(deleting.id);
+          }}
+          onClose={() => {
+            setDeleting(null);
+          }}
+        >
+          <p>
+            This permanently deletes the login from your personal vault. Connections that used it
+            will ask you to pick another one. It cannot be undone.
+          </p>
+        </ConfirmDeleteDialog>
+      ) : null}
       <UnlockVaultDialog
         open={unlockOpen}
         onClose={() => {

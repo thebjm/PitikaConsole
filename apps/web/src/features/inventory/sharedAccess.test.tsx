@@ -14,6 +14,7 @@ import { adminSession, mockApi } from "../../test/fakeApi";
 import { SessionContext } from "../../lib/session";
 import { UserMenu } from "../../components/UserMenu";
 import { CredentialsPanel } from "./CredentialsPanel";
+import { MyCredentialsPanel } from "../vault/MyCredentialsPanel";
 
 const me = (sharedVaultAccess: "active" | "pending" | "none"): MeResponse => ({
   ...adminSession,
@@ -161,5 +162,109 @@ describe("without shared vault access", () => {
     wrap(<CredentialsPanel />, me("pending"));
     expect(screen.getByText(/don.t have shared vault access/)).toBeVisible();
     expect(screen.queryByText("root@pve")).toBeNull();
+  });
+});
+
+const lockedVault = {
+  initialized: true,
+  locked: true,
+  idleTimeoutSeconds: 900,
+  autoLockAt: null,
+  access: "active",
+  personal: "active",
+  sharedUnlocked: false,
+  personalUnlocked: false,
+};
+
+describe("with shared vault access but a locked vault", () => {
+  it("the Shared credentials page lists nothing and offers Unlock (no New, Edit or Delete)", async () => {
+    const fetchMock = mockApi({
+      "GET /api/v1/vault/status": lockedVault,
+      "GET /api/v1/credentials": { items: credentials },
+    });
+    wrap(<CredentialsPanel />, me("active"));
+    expect(await screen.findByTestId("shared-credentials-locked")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Unlock" })).toBeVisible();
+    expect(screen.queryByText("root@pve")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New credential" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    // The list is not even asked for while locked.
+    const asked = fetchMock.mock.calls.some(([input]) =>
+      String(input instanceof Request ? input.url : input).includes("/api/v1/credentials"),
+    );
+    expect(asked).toBe(false);
+  });
+
+  it("unlocked, Delete needs the label typed before it does anything", async () => {
+    let deleted = false;
+    mockApi({
+      "GET /api/v1/credentials": { items: credentials },
+      [`DELETE /api/v1/credentials/${CRED_ID}`]: () => {
+        deleted = true;
+        return { status: 204 };
+      },
+    });
+    wrap(<CredentialsPanel />, me("active"));
+    expect(await screen.findByText("root@pve")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByTestId("confirm-delete");
+    const confirm = within(dialog).getByRole("button", { name: "Delete" });
+    expect(confirm).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText("Type root@pve to confirm"), "root@pv");
+    expect(confirm).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText("Type root@pve to confirm"), "e");
+    expect(confirm).toBeEnabled();
+    await userEvent.click(confirm);
+    await vi.waitFor(() => {
+      expect(deleted).toBe(true);
+    });
+  });
+
+  it("the device form says to unlock instead of offering the shared picker, and keeps the saved one", async () => {
+    const onSubmit = vi.fn();
+    const { unmount } = render(
+      <StrictMode>
+        <DeviceForm groups={[]} credentials={[]} sharedAccess sharedLocked onSubmit={vi.fn()} />
+      </StrictMode>,
+    );
+    let row = screen.getByTestId("connection-row");
+    expect(within(row).getByText("Unlock the vault to choose a shared credential.")).toBeVisible();
+    expect(within(row).queryByLabelText("Shared credential")).toBeNull();
+    unmount();
+    render(
+      <StrictMode>
+        <DeviceForm
+          initial={device}
+          groups={[]}
+          credentials={[]}
+          sharedAccess
+          sharedLocked
+          onSubmit={onSubmit}
+        />
+      </StrictMode>,
+    );
+    row = screen.getByTestId("connection-row");
+    expect(
+      within(row).getByText("Shared password — unlock the vault to see or change it"),
+    ).toBeVisible();
+    expect(within(row).getByLabelText("Sign in with")).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+      connections: [{ credentialId: CRED_ID, signIn: "shared" }],
+    });
+  });
+
+  it("My credentials lists nothing while the personal vault is locked", async () => {
+    mockApi({
+      "GET /api/v1/vault/status": lockedVault,
+      "GET /api/v1/me/credentials": {
+        items: [{ ...credentials[0], label: "my login" }],
+      },
+      "GET /api/v1/me/connection-logins": { items: [] },
+    });
+    wrap(<MyCredentialsPanel />, me("active"));
+    expect(await screen.findByTestId("personal-credentials-locked")).toBeVisible();
+    expect(screen.queryByText("my login")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 });

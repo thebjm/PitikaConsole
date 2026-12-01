@@ -223,11 +223,23 @@ export function hasSharedVaultAccess(ctx: AppContext, userId: string): boolean {
 export const NO_SHARED_VAULT_ACCESS_MESSAGE =
   "You don't have shared vault access. Only the superuser can give it.";
 
-/** Throws 403 no_shared_vault_access (audited) when the caller has no shared vault access. */
+export const SHARED_VAULT_LOCKED_MESSAGE = "Unlock the vault to see or manage shared credentials.";
+
+/**
+ * Throws 403 no_shared_vault_access (audited) when the caller has no shared vault access, and
+ * 423 vault_locked when they have it but the shared vault is not unlocked in this browser session:
+ * listing, adding, changing, deleting or attaching shared credentials all need the shared key in
+ * memory for this session, not just a grant.
+ */
 export function assertSharedVaultAccess(ctx: AppContext, request: FastifyRequest): void {
   const auth = request.auth;
   if (auth === null) throw unauthorized();
-  if (hasSharedVaultAccess(ctx, auth.user.id)) return;
+  if (hasSharedVaultAccess(ctx, auth.user.id)) {
+    if (ctx.vault.isLocked(auth.session.id)) {
+      throw new HttpError(423, "vault_locked", SHARED_VAULT_LOCKED_MESSAGE);
+    }
+    return;
+  }
   ctx.audit.record({
     action: "access.denied",
     result: "denied",

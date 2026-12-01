@@ -176,4 +176,72 @@ describe("shared vault access", () => {
     expect(unlock.json()).toMatchObject({ sharedUnlocked: false, access: "none" });
     expect((await admin2.get("/api/v1/credentials")).statusCode).toBe(403);
   });
+
+  it("a locked vault hides shared and personal credentials: nothing can be listed or changed", async () => {
+    const { head, admin2 } = await harness();
+    const cred = await admin2.post("/api/v1/credentials", {
+      label: "router",
+      username: "admin",
+      secretType: "password",
+      secret: "router-secret-1",
+    });
+    expect(cred.statusCode, cred.body).toBe(201);
+    const credId = cred.json<{ id: string }>().id;
+    const mine = await admin2.post("/api/v1/me/credentials", {
+      label: "my login",
+      username: "admin2",
+      secretType: "password",
+      secret: "personal-secret-1",
+    });
+    expect(mine.statusCode, mine.body).toBe(201);
+    const mineId = mine.json<{ id: string }>().id;
+    const device = await head.post("/api/v1/devices", {
+      name: "pc",
+      host: "192.168.1.20",
+      osType: "windows",
+      connections: [{ protocol: "rdp", signIn: "ask" }],
+    });
+    expect(device.statusCode, device.body).toBe(201);
+    const deviceId = device.json<{ id: string }>().id;
+
+    // Locked (by hand here; auto-lock and sign-out end the same way).
+    expect((await admin2.post("/api/v1/vault/lock")).statusCode).toBe(200);
+    for (const response of [
+      await admin2.get("/api/v1/credentials"),
+      await admin2.post("/api/v1/credentials", {
+        label: "x",
+        username: "x",
+        secretType: "password",
+        secret: "x-secret-1",
+      }),
+      await admin2.patch(`/api/v1/credentials/${credId}`, { label: "renamed" }),
+      await admin2.delete(`/api/v1/credentials/${credId}`),
+      await admin2.post(`/api/v1/devices/${deviceId}/connections`, {
+        protocol: "ssh",
+        credentialId: credId,
+        signIn: "shared",
+      }),
+      await admin2.get("/api/v1/me/credentials"),
+      await admin2.patch(`/api/v1/me/credentials/${mineId}`, { label: "renamed" }),
+      await admin2.delete(`/api/v1/me/credentials/${mineId}`),
+    ]) {
+      expect(response.statusCode, response.body).toBe(423);
+      expect(errorCode(response)).toBe("vault_locked");
+    }
+    // Nothing changed.
+    const list = (await head.get("/api/v1/credentials")).json<{ items: { label: string }[] }>();
+    expect(list.items.map((c) => c.label)).toEqual(["router"]);
+
+    // Unlocked again: everything works, and a delete is audited with the label.
+    const unlock = await admin2.post("/api/v1/vault/unlock", {
+      masterPassword: "Second own master 2026!",
+    });
+    expect(unlock.statusCode, unlock.body).toBe(200);
+    expect((await admin2.get("/api/v1/me/credentials")).statusCode).toBe(200);
+    expect((await admin2.delete(`/api/v1/credentials/${credId}`)).statusCode).toBe(204);
+    const deleted = app?.ctx.audit
+      .list({ limit: 200 })
+      .items.find((e) => e.action === "credential.delete");
+    expect(deleted?.detail).toMatchObject({ label: "router" });
+  });
 });

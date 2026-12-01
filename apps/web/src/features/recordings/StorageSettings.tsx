@@ -10,7 +10,7 @@ import type {
 import { normalizeLocalStoragePath } from "@pitikaconsole/shared";
 import { Button, Dialog, ErrorText, SelectField, TextField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
-import { useSharedCredentials } from "../../lib/sharedCredentials";
+import { SHARED_LOCKED_PICKER_TEXT, useSharedCredentials } from "../../lib/sharedCredentials";
 import { formatBytes } from "./castPlayback";
 
 const TYPE_LABELS: Record<RecordingStorageType, string> = {
@@ -393,7 +393,11 @@ export function StorageSettings({ data }: { data: AppSettingsResponse }) {
               </span>
             </span>
           </label>
-          {passwordCredentials.length === 0 && credentials.isSuccess ? (
+          {credentials.locked ? (
+            <p className="text-xs text-amber-700 md:col-span-3 dark:text-amber-400">
+              {SHARED_LOCKED_PICKER_TEXT}
+            </p>
+          ) : passwordCredentials.length === 0 && credentials.isSuccess ? (
             <p className="text-xs text-slate-500 md:col-span-3">
               Save the share's user name and password as a password credential first (Credentials
               page).
