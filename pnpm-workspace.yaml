@@ -19,3 +19,7 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - "@eslint/config-array@0.23.7"
   - eslint@10.16.0
+
+# Security: cross-spawn <7.1.0 (GHSA-ghv9-86vm-4v8m, via eslint, dev only) is forced to the fixed release.
+overrides:
+  cross-spawn: 7.1.2
