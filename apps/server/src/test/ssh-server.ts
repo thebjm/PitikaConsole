@@ -53,8 +53,21 @@ export interface TestSshServerOptions {
   streamlocal?: (socketPath: string, username: string) => Duplex | null;
 }
 
+/**
+ * A fresh ed25519 pair that ssh2 can read back. ssh2's own generator occasionally (about 1 in
+ * 400) writes a key its parser then rejects as "Malformed OpenSSH private key", which made CI
+ * flaky, so try again until the pair parses.
+ */
+function readablePair(): { private: string; public: string } {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const pair = utils.generateKeyPairSync("ed25519");
+    if (!(utils.parseKey(pair.private) instanceof Error)) return pair;
+  }
+  throw new Error("could not generate a readable test key");
+}
+
 export function generateKeyPair(): { privateKey: string; publicKey: string } {
-  const pair = utils.generateKeyPairSync("ed25519");
+  const pair = readablePair();
   return { privateKey: pair.private, publicKey: pair.public };
 }
 
@@ -236,7 +249,7 @@ export async function startTestSshServer(
 ): Promise<TestSshServer> {
   const execs: { username: string; command: string; pty: boolean }[] = [];
   const streamlocals: string[] = [];
-  const hostPair = utils.generateKeyPairSync("ed25519");
+  const hostPair = readablePair();
   const hostParsed = parsed(hostPair.private);
   const hostKey = hostParsed.getPublicSSH();
   const root = mkdtempSync(join(tmpdir(), "pitika-sftp-"));
