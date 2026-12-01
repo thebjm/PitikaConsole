@@ -87,6 +87,27 @@ import type {
   WsTicketResponse,
 } from "./domain.js";
 import { API_ROUTES, ApiErrorBodySchema, CSRF_HEADER, HealthResponseSchema } from "./schemas.js";
+import {
+  CreateRecoveryKeyResponseSchema,
+  PersonalConnectionLoginListSchema,
+  PersonalCredentialListSchema,
+  PersonalCredentialSchema,
+  RecoveryKeyStatusSchema,
+  ResetVaultPasswordResponseSchema,
+} from "./credmodes.js";
+import type {
+  ConnectionSignInRequest,
+  CreatePersonalCredentialRequest,
+  CreateRecoveryKeyResponse,
+  PersonalConnectionLogin,
+  PersonalCredential,
+  RecoverVaultRequest,
+  RecoveryKeyStatus,
+  ResetVaultPasswordRequest,
+  ResetVaultPasswordResponse,
+  UpdatePersonalCredentialRequest,
+} from "./credmodes.js";
+import type { ConnectLogin } from "./ssh.js";
 import { MfaPolicyResponseSchema } from "./mfa-policy.js";
 import type { DisableMfaRequest, MfaPolicyResponse, UpdateMfaPolicyRequest } from "./mfa-policy.js";
 import {
@@ -186,6 +207,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -234,6 +256,29 @@ export interface ApiClient {
   updateMfaPolicy(body: UpdateMfaPolicyRequest): Promise<MfaPolicyResponse>;
   changeMasterPassword(body: ChangeMasterPasswordRequest): Promise<VaultStatus>;
   grantVaultAccess(userId: string): Promise<GrantVaultAccessResponse>;
+  /** Superuser: reset someone's forgotten master password (their own too). */
+  resetVaultPassword(
+    userId: string,
+    body: ResetVaultPasswordRequest,
+  ): Promise<ResetVaultPasswordResponse>;
+  getRecoveryKeyStatus(signal?: AbortSignal): Promise<RecoveryKeyStatus>;
+  createRecoveryKey(): Promise<CreateRecoveryKeyResponse>;
+  /** Superuser: forgot your master password? Unlock with the recovery key and set a new one. */
+  recoverVault(body: RecoverVaultRequest): Promise<VaultStatus>;
+  createPersonalVault(masterPassword: string): Promise<VaultStatus>;
+  listPersonalCredentials(signal?: AbortSignal): Promise<PersonalCredential[]>;
+  createPersonalCredential(body: CreatePersonalCredentialRequest): Promise<PersonalCredential>;
+  updatePersonalCredential(
+    id: string,
+    body: UpdatePersonalCredentialRequest,
+  ): Promise<PersonalCredential>;
+  deletePersonalCredential(id: string): Promise<void>;
+  listPersonalConnectionLogins(
+    signal?: AbortSignal,
+  ): Promise<{ connectionId: string; credentialId: string }[]>;
+  setPersonalConnectionLogin(body: PersonalConnectionLogin): Promise<void>;
+  /** Service panels: give the login for an "ask"/"ad" connection (kept in memory until sign-out). */
+  connectionSignIn(connectionId: string, body: ConnectionSignInRequest): Promise<void>;
   revokeVaultAccess(userId: string): Promise<void>;
   retireSharedMasterPassword(): Promise<VaultStatus>;
   designateSuperuser(body: DesignateSuperuserRequest): Promise<User>;
@@ -290,7 +335,10 @@ export interface ApiClient {
   createWsTicket(): Promise<WsTicketResponse>;
 
   /** Open an SSH session for a saved connection; returns a single-use tunnel token. */
-  createSession(connectionId: string): Promise<CreateSessionResponse>;
+  createSession(
+    connectionId: string,
+    extra?: { login?: ConnectLogin; personalCredentialId?: string },
+  ): Promise<CreateSessionResponse>;
   listSessions(signal?: AbortSignal): Promise<TunnelSession[]>;
   closeSession(id: string): Promise<void>;
   listHostKeys(signal?: AbortSignal): Promise<HostKey[]>;
@@ -459,7 +507,12 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     if (!response.ok) {
       const parsed = ApiErrorBodySchema.safeParse(data);
       if (parsed.success) {
-        throw new ApiError(response.status, parsed.data.error.code, parsed.data.error.message);
+        throw new ApiError(
+          response.status,
+          parsed.data.error.code,
+          parsed.data.error.message,
+          parsed.data.error.details,
+        );
       }
       throw new ApiError(response.status, "http_error", `Request failed with ${response.status}`);
     }
@@ -537,6 +590,36 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         GrantVaultAccessResponseSchema,
       ),
     revokeVaultAccess: (userId) => remove(`${API_ROUTES.users}/${enc(userId)}/vault-access`),
+    resetVaultPassword: (userId, body) =>
+      send(
+        "POST",
+        `${API_ROUTES.users}/${enc(userId)}/vault-reset`,
+        ResetVaultPasswordResponseSchema,
+        body,
+      ),
+    getRecoveryKeyStatus: (signal) =>
+      get(API_ROUTES.vaultRecoveryKey, RecoveryKeyStatusSchema, signal),
+    createRecoveryKey: () =>
+      send("POST", API_ROUTES.vaultRecoveryKey, CreateRecoveryKeyResponseSchema),
+    recoverVault: (body) => send("POST", API_ROUTES.vaultRecover, VaultStatusSchema, body),
+    createPersonalVault: (masterPassword) =>
+      send("POST", API_ROUTES.vaultPersonal, VaultStatusSchema, { masterPassword }),
+    listPersonalCredentials: async (signal) =>
+      (await get(API_ROUTES.personalCredentials, PersonalCredentialListSchema, signal)).items,
+    createPersonalCredential: (body) =>
+      send("POST", API_ROUTES.personalCredentials, PersonalCredentialSchema, body),
+    updatePersonalCredential: (id, body) =>
+      send("PATCH", `${API_ROUTES.personalCredentials}/${enc(id)}`, PersonalCredentialSchema, body),
+    deletePersonalCredential: (id) => remove(`${API_ROUTES.personalCredentials}/${enc(id)}`),
+    listPersonalConnectionLogins: async (signal) =>
+      (await get(API_ROUTES.personalConnectionLogins, PersonalConnectionLoginListSchema, signal))
+        .items,
+    setPersonalConnectionLogin: async (body) => {
+      await request("PUT", API_ROUTES.personalConnectionLogins, null, body);
+    },
+    connectionSignIn: async (connectionId, body) => {
+      await request("POST", `${API_ROUTES.connectionSignIn}/${enc(connectionId)}`, null, body);
+    },
     retireSharedMasterPassword: () => send("POST", API_ROUTES.vaultRetireShared, VaultStatusSchema),
     designateSuperuser: (body) => send("POST", API_ROUTES.superuser, UserSchema, body),
     transferSuperuser: (body) => send("POST", API_ROUTES.superuserTransfer, UserSchema, body),
@@ -622,8 +705,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     exportInventory: (signal) => get(API_ROUTES.export, InventoryExportSchema, signal),
     createWsTicket: () => send("POST", API_ROUTES.wsTicket, WsTicketResponseSchema),
 
-    createSession: (connectionId) =>
-      send("POST", API_ROUTES.sessions, CreateSessionResponseSchema, { connectionId }),
+    createSession: (connectionId, extra) =>
+      send("POST", API_ROUTES.sessions, CreateSessionResponseSchema, { connectionId, ...extra }),
     listSessions: async (signal) =>
       (await get(API_ROUTES.sessions, TunnelSessionListSchema, signal)).items,
     closeSession: (id) => remove(`${API_ROUTES.sessions}/${enc(id)}`),

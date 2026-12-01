@@ -25,8 +25,17 @@ import type {
 import { z } from "zod";
 import { assertConnectionAccess } from "../access/routes.js";
 import type { AppContext } from "../context.js";
-import { auditFor, authOf, isOriginAllowed, parse, requireRole } from "../context.js";
-import { HttpError, badRequest, notFound } from "../lib/errors.js";
+import {
+  auditFor,
+  authOf,
+  hasSharedVaultAccess,
+  isOriginAllowed,
+  parse,
+  requireRole,
+  signInActorOf,
+} from "../context.js";
+import { HttpError, badRequest, forbidden, notFound } from "../lib/errors.js";
+import { NO_SHARED_REFS, sharedCredentialRefs } from "../inventory/shared-refs.js";
 import { nowIso } from "../lib/ids.js";
 import type { SessionActor } from "./session-manager.js";
 import {
@@ -164,9 +173,32 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
 
   // Sessions of every protocol share these routes: SSH runs here, RDP/VNC/Telnet through engine.
   app.post(API_ROUTES.sessions, operator, (request, reply): CreateSessionResponse => {
-    const { connectionId } = parse(CreateSessionRequestSchema, request.body);
+    const { connectionId, login, personalCredentialId } = parse(
+      CreateSessionRequestSchema,
+      request.body,
+    );
     assertConnectionAccess(ctx, request, connectionId);
     const connection = ctx.inventory.getConnection(connectionId);
+    // "Sign in with": AD / personal / typed-in logins become an in-memory credential for this
+    // session; shared connections use their saved credential as before.
+    const override =
+      connection.protocol === "web"
+        ? null
+        : ctx.signinResolver.resolve(signInActorOf(request), connection, {
+            login,
+            personalCredentialId,
+          });
+    // Shared password connections need shared vault access (given only by the superuser).
+    if (
+      override === null &&
+      sharedCredentialRefs(connection) !== NO_SHARED_REFS &&
+      !hasSharedVaultAccess(ctx, authOf(request).user.id)
+    ) {
+      throw forbidden(
+        "This connection signs in with a shared password, and you don't have shared vault access. Ask the superuser for access, or use another Sign in with option.",
+        "no_shared_vault_access",
+      );
+    }
     if (connection.protocol === "web") {
       const created = ctx.web.create(actorOf(request), connectionId);
       void reply.code(201);
@@ -178,7 +210,13 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
       };
     }
     const manager = isRemoteProtocol(connection.protocol) ? ctx.remote : sessions;
-    const created = manager.create(actorOf(request), connectionId);
+    let created;
+    try {
+      created = manager.create(actorOf(request), connectionId, override);
+    } catch (error) {
+      if (override !== null) ctx.signin.release(override);
+      throw error;
+    }
     void reply.code(201);
     return { session: created.session, token: created.token, expiresAt: nowIso(created.expiresAt) };
   });

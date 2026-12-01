@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { SyntheticEvent } from "react";
 import {
+  AdUsernameFormatSchema,
   DEFAULT_WEB_SCHEME,
   OsTypeSchema,
+  SignInModeSchema,
+  supportsSignInModes,
   ProtocolSchema,
   defaultPort,
   isValidHost,
@@ -10,13 +13,22 @@ import {
   normalizeWebConnection,
   parseConnectionOptions,
 } from "@pitikaconsole/shared";
-import type { Credential, Device, Group, OsType, Protocol } from "@pitikaconsole/shared";
+import type {
+  AdUsernameFormat,
+  Credential,
+  Device,
+  Group,
+  OsType,
+  Protocol,
+  SignInMode,
+} from "@pitikaconsole/shared";
 import { Button, ErrorText, SelectField, TextArea, TextField } from "../../components/ui";
 import { groupPaths } from "../../lib/inventory";
 import { ProtocolOptionsFields } from "./ProtocolOptionsFields";
 import { parseOptionsText } from "./protocolOptions";
 import { WebTargetFields } from "./WebTargetFields";
 import { WinrmTestButton } from "./WinrmTestButton";
+import { SHARED_LOCKED_PICKER_TEXT } from "../../lib/sharedCredentials";
 
 export interface ConnectionResult {
   /** Present for connections that already exist on the server. */
@@ -25,6 +37,10 @@ export interface ConnectionResult {
   /** Undefined means "use the protocol default". */
   port?: number;
   credentialId: string | null;
+  /** "Sign in with" (Shared password / AD password / My credentials / Ask every time). */
+  signIn: SignInMode;
+  adUsernameFormat: AdUsernameFormat | null;
+  adDomain: string | null;
   options: Record<string, unknown>;
 }
 
@@ -47,6 +63,10 @@ interface ConnectionDraft {
   protocol: Protocol;
   port: string;
   credentialId: string;
+  signIn: SignInMode;
+  /** "" = the default (as typed) */
+  adUsernameFormat: AdUsernameFormat | "";
+  adDomain: string;
   /** SSH only: id of another SSH connection to use as ProxyJump ("" = none). */
   jumpConnectionId: string;
   optionsJson: string;
@@ -68,6 +88,20 @@ const PROTOCOL_LABELS: Record<Protocol, string> = {
   docker: "Docker",
 };
 
+const SIGN_IN_LABELS: Record<SignInMode, string> = {
+  shared: "Shared password",
+  ad: "AD password (the person's own)",
+  personal: "My credentials (each person's own)",
+  ask: "Ask every time",
+};
+
+const SIGN_IN_HINTS: Record<Exclude<SignInMode, "shared">, string> = {
+  ad: "Each person connects with the AD account they signed in to PitikaConsole with. The password is kept in server memory only for their sign-in; after a restart, or for local accounts, they are asked for it.",
+  personal:
+    "Each person picks a login from their own personal vault (My credentials) the first time; nobody else can see it.",
+  ask: "The username and password are asked for every time someone connects, and never stored.",
+};
+
 /** Whether this saved connection's form fields differ from what the server has. */
 function isDraftDirty(draft: ConnectionDraft, saved: Device["connections"] | undefined): boolean {
   const original = saved?.find((c) => c.id === draft.id);
@@ -77,6 +111,9 @@ function isDraftDirty(draft: ConnectionDraft, saved: Device["connections"] | und
     draft.protocol !== original.protocol ||
     (draft.port.trim() !== "" && Number(draft.port) !== original.port) ||
     (draft.credentialId === "" ? null : draft.credentialId) !== original.credentialId ||
+    draft.signIn !== original.signIn ||
+    (draft.adUsernameFormat === "" ? null : draft.adUsernameFormat) !== original.adUsernameFormat ||
+    (draft.adDomain.trim() === "" ? null : draft.adDomain.trim()) !== original.adDomain ||
     JSON.stringify(options ?? null) !== JSON.stringify(original.options)
   );
 }
@@ -114,17 +151,24 @@ function toDraft(connection: Device["connections"][number], deviceHost: string):
     protocol: connection.protocol,
     port: String(port),
     credentialId: connection.credentialId ?? "",
+    signIn: connection.signIn,
+    adUsernameFormat: connection.adUsernameFormat ?? "",
+    adDomain: connection.adDomain ?? "",
     jumpConnectionId,
     optionsJson: Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : "",
   };
 }
 
-function emptyDraft(protocol: Protocol = "ssh"): ConnectionDraft {
+function emptyDraft(protocol: Protocol = "ssh", sharedAccess = true): ConnectionDraft {
   return {
     key: nextKey(),
     protocol,
     port: "",
     credentialId: "",
+    // Without shared vault access there is no "Shared password" to pick.
+    signIn: sharedAccess || !supportsSignInModes(protocol) ? "shared" : "ask",
+    adUsernameFormat: "",
+    adDomain: "",
     jumpConnectionId: "",
     optionsJson: "",
   };
@@ -138,6 +182,17 @@ interface DeviceFormProps {
   jumpTargets?: JumpTarget[];
   /** Viewers see the form read-only. */
   readOnly?: boolean;
+  /**
+   * Shared vault access (given by the superuser). Without it the "Shared password" option and the
+   * shared credential picker are hidden, and a shared credential already on a connection is
+   * shown read-only and kept as it is.
+   */
+  sharedAccess?: boolean;
+  /**
+   * Shared vault access but the vault is locked in this session: shared credentials can't be
+   * listed, picked or changed until it is unlocked (one already on a connection is kept).
+   */
+  sharedLocked?: boolean;
   submitting?: boolean;
   error?: unknown;
   onSubmit: (result: DeviceFormResult) => void;
@@ -151,11 +206,15 @@ export function DeviceForm({
   credentials,
   jumpTargets = [],
   readOnly = false,
+  sharedAccess = true,
+  sharedLocked = false,
   submitting = false,
   error,
   onSubmit,
   onDelete,
 }: DeviceFormProps) {
+  // Shared credentials can be picked or changed only with access and an unlocked vault.
+  const canPickShared = sharedAccess && !sharedLocked;
   const [name, setName] = useState(initial?.name ?? "");
   const [host, setHost] = useState(initial?.host ?? "");
   const [tags, setTags] = useState(initial?.tags.join(", ") ?? "");
@@ -164,7 +223,9 @@ export function DeviceForm({
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [favorite, setFavorite] = useState(initial?.favorite ?? false);
   const [connections, setConnections] = useState<ConnectionDraft[]>(
-    initial ? initial.connections.map((c) => toDraft(c, initial.host)) : [emptyDraft()],
+    initial
+      ? initial.connections.map((c) => toDraft(c, initial.host))
+      : [emptyDraft("ssh", sharedAccess)],
   );
   // A connection added with "Add connection" scrolls into view with its protocol focused.
   const addedKeyRef = useRef<string | null>(null);
@@ -183,7 +244,7 @@ export function DeviceForm({
     }
   }, [connections]);
   const addConnection = () => {
-    const draft = emptyDraft();
+    const draft = emptyDraft("ssh", sharedAccess);
     addedKeyRef.current = draft.key;
     setConnections((list) => [...list, draft]);
   };
@@ -257,11 +318,21 @@ export function DeviceForm({
         errors.push(`${label}: port must be 1–65535.`);
         return;
       }
+      const signIn = supportsSignInModes(draft.protocol) ? draft.signIn : "shared";
+      const adDomain = draft.adDomain.trim();
+      if (signIn === "ad" && adDomain !== "" && !/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(adDomain)) {
+        errors.push(`${label}: enter the AD domain as CORP or corp.example.com.`);
+        return;
+      }
       results.push({
         ...(draft.id ? { id: draft.id } : {}),
         protocol: draft.protocol,
         ...(port !== undefined ? { port } : {}),
-        credentialId: draft.credentialId === "" ? null : draft.credentialId,
+        credentialId: signIn !== "shared" || draft.credentialId === "" ? null : draft.credentialId,
+        signIn,
+        adUsernameFormat:
+          signIn === "ad" && draft.adUsernameFormat !== "" ? draft.adUsernameFormat : null,
+        adDomain: signIn === "ad" && adDomain !== "" ? adDomain : null,
         options,
       });
     });
@@ -413,21 +484,95 @@ export function DeviceForm({
                   patchConnection(draft.key, { port: e.target.value.replace(/\D/g, "") });
                 }}
               />
-              <SelectField
-                label="Credential"
-                value={draft.credentialId}
-                onChange={(e) => {
-                  patchConnection(draft.key, { credentialId: e.target.value });
-                }}
-              >
-                <option value="">None</option>
-                {credentials.map((credential) => (
-                  <option key={credential.id} value={credential.id}>
-                    {credential.label}
-                    {credential.username ? ` (${credential.username})` : ""}
-                  </option>
-                ))}
-              </SelectField>
+              {supportsSignInModes(draft.protocol) ? (
+                <SelectField
+                  label="Sign in with"
+                  value={draft.signIn}
+                  // A shared credential already on the connection stays as it is without access.
+                  disabled={!canPickShared && draft.credentialId !== ""}
+                  onChange={(e) => {
+                    patchConnection(draft.key, { signIn: SignInModeSchema.parse(e.target.value) });
+                  }}
+                >
+                  {SignInModeSchema.options
+                    .filter(
+                      (mode) => sharedAccess || mode !== "shared" || draft.signIn === "shared",
+                    )
+                    .map((mode) => (
+                      <option key={mode} value={mode}>
+                        {SIGN_IN_LABELS[mode]}
+                      </option>
+                    ))}
+                </SelectField>
+              ) : null}
+              {!canPickShared && draft.credentialId !== "" ? (
+                <p
+                  className="self-end pb-2 text-xs text-slate-600 dark:text-slate-400"
+                  data-testid="shared-credential-readonly"
+                >
+                  {sharedAccess
+                    ? "Shared password — unlock the vault to see or change it"
+                    : "Shared password — managed by people with shared vault access"}
+                </p>
+              ) : sharedLocked &&
+                sharedAccess &&
+                (!supportsSignInModes(draft.protocol) || draft.signIn === "shared") ? (
+                <p
+                  className="self-end pb-2 text-xs text-amber-700 dark:text-amber-400"
+                  data-testid="shared-credential-locked"
+                >
+                  {SHARED_LOCKED_PICKER_TEXT}
+                </p>
+              ) : canPickShared &&
+                (!supportsSignInModes(draft.protocol) || draft.signIn === "shared") ? (
+                <SelectField
+                  label={supportsSignInModes(draft.protocol) ? "Shared credential" : "Credential"}
+                  value={draft.credentialId}
+                  onChange={(e) => {
+                    patchConnection(draft.key, { credentialId: e.target.value });
+                  }}
+                >
+                  <option value="">None</option>
+                  {credentials.map((credential) => (
+                    <option key={credential.id} value={credential.id}>
+                      {credential.label}
+                      {credential.username ? ` (${credential.username})` : ""}
+                    </option>
+                  ))}
+                </SelectField>
+              ) : null}
+              {supportsSignInModes(draft.protocol) && draft.signIn === "ad" ? (
+                <>
+                  <SelectField
+                    label="AD username format"
+                    value={draft.adUsernameFormat}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      patchConnection(draft.key, {
+                        adUsernameFormat: value === "" ? "" : AdUsernameFormatSchema.parse(value),
+                      });
+                    }}
+                  >
+                    <option value="">As signed in (default)</option>
+                    <option value="down_level">DOMAIN\user</option>
+                    <option value="upn">user@domain</option>
+                  </SelectField>
+                  <TextField
+                    label="AD domain (optional)"
+                    value={draft.adDomain}
+                    placeholder="from your directory"
+                    hint="Leave empty to use the domain of the person's AD account."
+                    onChange={(e) => {
+                      patchConnection(draft.key, { adDomain: e.target.value });
+                    }}
+                  />
+                </>
+              ) : null}
+              {supportsSignInModes(draft.protocol) && draft.signIn !== "shared" ? (
+                <p className="text-xs text-slate-500 sm:col-span-3" data-testid="sign-in-hint">
+                  {SIGN_IN_HINTS[draft.signIn]}
+                </p>
+              ) : null}
               {draft.protocol === "ssh" ? (
                 <SelectField
                   label="Jump host (ProxyJump)"

@@ -7,7 +7,7 @@ import {
 } from "@pitikaconsole/shared";
 import type { RecordingStorage, StorageCheckResult } from "@pitikaconsole/shared";
 import type { AppContext } from "../context.js";
-import { auditFor, parse, requireRole } from "../context.js";
+import { assertSharedVaultAccess, auditFor, parse, requireRole } from "../context.js";
 import { HttpError } from "../lib/errors.js";
 import { StorageError, browseLocal, failedCheck } from "./storage.js";
 import { connectForStorage, storageAdapter } from "./targets.js";
@@ -79,6 +79,8 @@ export const recordingStorageRoutes: FastifyPluginCallback<{ ctx: AppContext }> 
 
   app.post(`${base}/check`, admin, async (request) => {
     const { target } = parse(StorageTargetRequestSchema, request.body);
+    // SMB storage logs in with a shared credential: shared vault access needed.
+    if (target.type === "smb") assertSharedVaultAccess(ctx, request);
     if (target.type !== "staging" && target.type !== "local") validateStorageRefs(ctx, target);
     const adapter = storageAdapter(ctx.storageDeps, target);
     try {
@@ -90,6 +92,8 @@ export const recordingStorageRoutes: FastifyPluginCallback<{ ctx: AppContext }> 
 
   app.post(`${base}/mkdir`, admin, async (request) => {
     const { target } = parse(StorageTargetRequestSchema, request.body);
+    // SMB storage logs in with a shared credential: shared vault access needed.
+    if (target.type === "smb") assertSharedVaultAccess(ctx, request);
     if (target.type !== "staging" && target.type !== "local") validateStorageRefs(ctx, target);
     const adapter = storageAdapter(ctx.storageDeps, target);
     let result: StorageCheckResult;

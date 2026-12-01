@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { LdapSettingsResponseSchema, LdapTestResultSchema } from "@pitikaconsole/shared";
+import type { Connection } from "@pitikaconsole/shared";
 import { ADMIN, FakeClock, setupAdmin, testApp, TestClient } from "../test/helpers.js";
 import { escapeFilterValue, resolveRole } from "./ldap.js";
 import type {
@@ -579,5 +580,156 @@ describe("AD / LDAP sign-in", () => {
       password: "Asha-AD-pass-1",
     });
     expect(off.json()).toMatchObject({ state: "authenticated" });
+  });
+});
+
+describe('AD pass-through for "Sign in with: AD password" (fake directory)', () => {
+  it("keeps the AD password in memory only for that session and formats it per connection", async () => {
+    const { app, admin } = await setup();
+    const created = await admin.post("/api/v1/devices", {
+      name: "win-1",
+      host: "192.0.2.20",
+      osType: "windows",
+      connections: [
+        { protocol: "rdp", port: 3389, signIn: "ad", adUsernameFormat: "down_level" },
+        {
+          protocol: "ssh",
+          port: 22,
+          signIn: "ad",
+          adUsernameFormat: "upn",
+          adDomain: "corp.local",
+        },
+      ],
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const connections = created.json<{ connections: Connection[] }>().connections;
+    const asha = new TestClient(app);
+    expect(
+      (await asha.post("/api/v1/auth/login", { username: "asha", password: "Asha-AD-pass-1" }))
+        .statusCode,
+    ).toBe(200);
+    expect(app.ctx.signin.sizeForTests().passthrough).toBe(1);
+    const user = app.ctx.auth.findUserByName("asha");
+    if (user === undefined) throw new Error("asha");
+    const sessionId =
+      [
+        ...(app.ctx.signin as unknown as { passthrough: Map<string, unknown> }).passthrough.keys(),
+      ][0] ?? "";
+    const actor = {
+      userId: user.id,
+      sessionId,
+      username: "asha",
+      source: "ldap" as const,
+      externalDn: user.externalDn ?? null,
+    };
+    // RDP, DOMAIN\user: the user name alone, the NetBIOS domain from the DN as its own field.
+    const rdp = connections[0];
+    const ssh = connections[1];
+    if (rdp === undefined || ssh === undefined) throw new Error("connections");
+    const rdpId = app.ctx.signinResolver.resolve(actor, rdp) ?? "";
+    expect(app.ctx.signin.get(rdpId)?.credential.username).toBe("asha");
+    expect(app.ctx.signin.domainFor(rdpId)).toBe("CORP");
+    expect(app.ctx.signin.get(rdpId)?.reveal().secret).toBe("Asha-AD-pass-1");
+    // SSH, user@domain with the connection's own domain.
+    const sshId = app.ctx.signinResolver.resolve(actor, ssh) ?? "";
+    expect(app.ctx.signin.get(sshId)?.credential.username).toBe("asha@corp.local");
+    // Through the API, without the vault unlocked: opens.
+    const opened = await asha.post("/api/v1/sessions", { connectionId: ssh.id });
+    expect(opened.statusCode, opened.body).toBe(201);
+    // Never on disk, never in the audit log.
+    expect(JSON.stringify(app.ctx.audit.list({ limit: 500 }).items)).not.toContain(
+      "Asha-AD-pass-1",
+    );
+    const dbDump = JSON.stringify(app.ctx.db.$client.prepare("SELECT * FROM sessions").all());
+    expect(dbDump).not.toContain("Asha-AD-pass-1");
+    // Sign-out forgets it; the next sign-in captures it again.
+    await asha.post("/api/v1/auth/logout");
+    expect(app.ctx.signin.sizeForTests().passthrough).toBe(0);
+    expect(app.ctx.signin.get(sshId)).toBeUndefined();
+  });
+
+  it("asks for the AD password again when the server no longer holds it", async () => {
+    const { app, admin } = await setup();
+    const created = await admin.post("/api/v1/devices", {
+      name: "win-2",
+      host: "192.0.2.21",
+      osType: "windows",
+      connections: [{ protocol: "ssh", port: 22, signIn: "ad", adUsernameFormat: "down_level" }],
+    });
+    const connectionId = created.json<{ connections: { id: string }[] }>().connections[0]?.id;
+    const asha = new TestClient(app);
+    await asha.post("/api/v1/auth/login", { username: "asha", password: "Asha-AD-pass-1" });
+    // As after a restart: the in-memory copy is gone.
+    const memory = app.ctx.signin as unknown as { passthrough: Map<string, unknown> };
+    memory.passthrough.clear();
+    const needs = await asha.post("/api/v1/sessions", { connectionId });
+    expect(needs.statusCode).toBe(409);
+    expect(needs.json()).toMatchObject({
+      error: {
+        code: "login_required",
+        details: { reason: "ad_password_missing", username: "CORP\\asha" },
+      },
+    });
+    const typed = await asha.post("/api/v1/sessions", {
+      connectionId,
+      login: { username: "asha", password: "Asha-AD-pass-1" },
+    });
+    expect(typed.statusCode, typed.body).toBe(201);
+    // Typed once, held again for this session: the next AD connection opens without a prompt.
+    expect(app.ctx.signin.sizeForTests().passthrough).toBe(1);
+    const again = await asha.post("/api/v1/sessions", { connectionId });
+    expect(again.statusCode, again.body).toBe(201);
+    // Still never in the audit log; sign-out forgets it.
+    expect(JSON.stringify(app.ctx.audit.list({ limit: 500 }).items)).not.toContain(
+      "Asha-AD-pass-1",
+    );
+    await asha.post("/api/v1/auth/logout");
+    expect(app.ctx.signin.sizeForTests().passthrough).toBe(0);
+  });
+
+  it("holds an AD login typed by a local account for the rest of its session", async () => {
+    const { admin } = await setup();
+    const created = await admin.post("/api/v1/devices", {
+      name: "win-4",
+      host: "192.0.2.23",
+      osType: "windows",
+      connections: [{ protocol: "ssh", port: 22, signIn: "ad", adUsernameFormat: "plain" }],
+    });
+    const connectionId = created.json<{ connections: { id: string }[] }>().connections[0]?.id;
+    const first = await admin.post("/api/v1/sessions", { connectionId });
+    expect(first.statusCode).toBe(409);
+    expect(first.json()).toMatchObject({
+      error: { details: { reason: "ad_not_directory_user" } },
+    });
+    const typed = await admin.post("/api/v1/sessions", {
+      connectionId,
+      login: { username: "CORP\\asha", password: "Asha-AD-pass-1" },
+    });
+    expect(typed.statusCode, typed.body).toBe(201);
+    const again = await admin.post("/api/v1/sessions", { connectionId });
+    expect(again.statusCode, again.body).toBe(201);
+  });
+
+  it("does not hold a different account typed by an AD user", async () => {
+    const { app, admin } = await setup();
+    const created = await admin.post("/api/v1/devices", {
+      name: "win-3",
+      host: "192.0.2.22",
+      osType: "windows",
+      connections: [{ protocol: "ssh", port: 22, signIn: "ad", adUsernameFormat: "down_level" }],
+    });
+    const connectionId = created.json<{ connections: { id: string }[] }>().connections[0]?.id;
+    const asha = new TestClient(app);
+    await asha.post("/api/v1/auth/login", { username: "asha", password: "Asha-AD-pass-1" });
+    const memory = app.ctx.signin as unknown as { passthrough: Map<string, unknown> };
+    memory.passthrough.clear();
+    const typed = await asha.post("/api/v1/sessions", {
+      connectionId,
+      login: { username: "CORP\\someone-else", password: "Other-pass-1" },
+    });
+    expect(typed.statusCode, typed.body).toBe(201);
+    expect(app.ctx.signin.sizeForTests().passthrough).toBe(0);
+    const again = await asha.post("/api/v1/sessions", { connectionId });
+    expect(again.statusCode).toBe(409);
   });
 });

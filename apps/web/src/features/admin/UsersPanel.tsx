@@ -2,12 +2,18 @@ import { useState } from "react";
 import type { SyntheticEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RoleSchema } from "@pitikaconsole/shared";
-import type { Role, UpdateUserRequest, User } from "@pitikaconsole/shared";
+import type {
+  ResetVaultPasswordResponse,
+  Role,
+  UpdateUserRequest,
+  User,
+} from "@pitikaconsole/shared";
 import { REQUIREMENT_LABELS, describeEffective, mfaPolicyKey } from "../../lib/mfaPolicy";
 import { Button, Dialog, ErrorText, SelectField, TextField } from "../../components/ui";
 import { PasswordChecklist } from "../auth/PasswordChecklist";
 import { apiClient, queryKeys } from "../../lib/api";
 import { useSession } from "../../lib/session";
+import { isApiError } from "../../lib/errors";
 
 function NewUserForm({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient();
@@ -135,6 +141,165 @@ function TemporaryMasterPassword({ value, onDone }: { value: string; onDone: () 
   );
 }
 
+const SHARED_RESULT: Record<ResetVaultPasswordResponse["shared"], string> = {
+  kept: "Their shared vault access was kept.",
+  removed: "Their shared vault access was removed: give it again once they have unlocked.",
+  none: "They had no shared vault access.",
+};
+
+/**
+ * Superuser: reset someone's forgotten vault master password (their own too). With the vault
+ * recovery key their personal logins are kept; without it their personal vault is emptied.
+ */
+function ResetVaultDialog({
+  user,
+  open,
+  onClose,
+}: {
+  user: User;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [useKey, setUseKey] = useState(true);
+  const [recoveryKey, setRecoveryKey] = useState("");
+  const [typed, setTyped] = useState("");
+  const [result, setResult] = useState<ResetVaultPasswordResponse | null>(null);
+  const recovery = useQuery({
+    queryKey: queryKeys.recoveryKey,
+    queryFn: ({ signal }) => apiClient.getRecoveryKeyStatus(signal),
+    enabled: open,
+  });
+  const keyExists = recovery.data?.exists === true;
+  const withKey = useKey && keyExists;
+  const reset = useMutation({
+    mutationFn: () =>
+      apiClient.resetVaultPassword(user.id, {
+        ...(withKey ? { recoveryKey: recoveryKey.trim() } : {}),
+        ...(typed !== "" ? { confirmEmpty: typed } : {}),
+      }),
+    onSuccess: (response) => {
+      setResult(response);
+      setRecoveryKey("");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.users });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.vault });
+    },
+  });
+  const notCovered = isApiError(reset.error, 409, "personal_not_covered");
+  const needsTyping = !withKey || notCovered;
+  const close = () => {
+    setTyped("");
+    setRecoveryKey("");
+    setResult(null);
+    reset.reset();
+    onClose();
+  };
+  return (
+    <Dialog open={open} title={`Reset ${user.username}'s vault password`} onClose={close}>
+      {result !== null ? (
+        <div className="space-y-3 text-sm">
+          <p>
+            {result.personalKept
+              ? "Their personal logins were kept."
+              : `Their personal vault was emptied (${String(result.personalRemoved)} logins removed).`}{" "}
+            {SHARED_RESULT[result.shared]}
+          </p>
+          <TemporaryMasterPassword value={result.temporaryMasterPassword} onDone={close} />
+        </div>
+      ) : (
+        <div className="space-y-3 text-sm">
+          <p>
+            {user.username} gets a temporary master password, shown once here, and must choose their
+            own at their next unlock. Their old master password stops working at once.
+          </p>
+          {keyExists ? (
+            <div className="space-y-1">
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name={`reset-${user.id}`}
+                  checked={useKey}
+                  onChange={() => {
+                    setUseKey(true);
+                  }}
+                />
+                I have the vault recovery key: keep their personal logins
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name={`reset-${user.id}`}
+                  checked={!useKey}
+                  onChange={() => {
+                    setUseKey(false);
+                  }}
+                />
+                Reset without the recovery key: their personal vault is emptied
+              </label>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">
+              No vault recovery key has been made (Settings → Vault recovery key), so their personal
+              logins cannot be kept.
+            </p>
+          )}
+          {withKey ? (
+            <TextField
+              label="Recovery key"
+              value={recoveryKey}
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono"
+              onChange={(e) => {
+                setRecoveryKey(e.target.value);
+              }}
+            />
+          ) : null}
+          {needsTyping ? (
+            <div className="space-y-2 rounded-md border border-rose-300 bg-rose-50 p-2 text-rose-900 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200">
+              <p>
+                {notCovered
+                  ? "Their personal vault is not covered by the recovery key yet (they have not unlocked since it was made). "
+                  : ""}
+                Every login in {user.username}&apos;s personal vault will be deleted for good.
+                Shared credentials are not affected; if nobody with shared access is unlocked (you,
+                now), their shared access must be given again.
+              </p>
+              <TextField
+                label={`Type ${user.username} to confirm`}
+                value={typed}
+                autoComplete="off"
+                onChange={(e) => {
+                  setTyped(e.target.value);
+                }}
+              />
+            </div>
+          ) : null}
+          {notCovered ? null : <ErrorText error={reset.error} />}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              variant={needsTyping ? "danger" : "primary"}
+              disabled={
+                reset.isPending ||
+                (withKey && recoveryKey.trim() === "") ||
+                (needsTyping && typed.trim().toLowerCase() !== user.username.toLowerCase())
+              }
+              onClick={() => {
+                reset.mutate();
+              }}
+            >
+              {reset.isPending ? "Resetting…" : "Reset vault password"}
+            </Button>
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
 /** Permanent delete, confirmed by typing the username. Disable stays the reversible option. */
 function DeleteUserDialog({
   user,
@@ -165,8 +330,9 @@ function DeleteUserDialog({
     <Dialog open={open} title={`Delete ${user.username}?`} onClose={close}>
       <div className="space-y-3 text-sm">
         <p>
-          This permanently deletes the account: their sign-in, 2FA, vault access, group memberships
-          and device access go, and their open sessions end. It cannot be undone.
+          This permanently deletes the account: their sign-in, 2FA, vault access, personal vault
+          (their own saved logins), group memberships and device access go, and their open sessions
+          end. It cannot be undone.
         </p>
         <p className="text-xs text-slate-500">
           To keep the account but stop them signing in, use <strong>Disable</strong> instead (you
@@ -225,7 +391,9 @@ function UserRow({
     (user.isSuperuser === true && !isSelf) ||
     (superuserExists && !iAmSuperuser && user.role === "admin" && !isSelf);
   const [temporary, setTemporary] = useState<string | null>(null);
+  const [pendingGranted, setPendingGranted] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.users });
   };
@@ -236,7 +404,8 @@ function UserRow({
   const grant = useMutation({
     mutationFn: () => apiClient.grantVaultAccess(user.id),
     onSuccess: (response) => {
-      setTemporary(response.temporaryMasterPassword);
+      if (response.temporaryMasterPassword === null) setPendingGranted(true);
+      else setTemporary(response.temporaryMasterPassword);
       invalidate();
     },
   });
@@ -245,7 +414,8 @@ function UserRow({
     onSuccess: invalidate,
   });
   const vaultAccess = user.vaultAccess ?? "none";
-  const canResetVault = vaultAccess === "none" || iAmSuperuser;
+  const personalVault = user.personalVault ?? "none";
+  const hasMasterPassword = vaultAccess !== "none" || personalVault !== "none";
   return (
     <tr className="border-t border-slate-200 align-top dark:border-slate-800">
       <td className="py-2 pr-3 font-medium">
@@ -306,7 +476,20 @@ function UserRow({
         ) : null}
       </td>
       <td className="py-2 pr-3">
-        {vaultAccess === "active" ? "Yes" : vaultAccess === "must_change" ? "Temporary" : "No"}
+        {vaultAccess === "active"
+          ? "Shared"
+          : vaultAccess === "must_change"
+            ? "Shared (temporary)"
+            : vaultAccess === "pending"
+              ? "Shared (pending)"
+              : "No shared"}
+        <div className="text-xs text-slate-500">
+          {personalVault === "none"
+            ? "no personal vault"
+            : personalVault === "must_change"
+              ? "personal (temporary password)"
+              : "personal vault"}
+        </div>
       </td>
       <td className="py-2 pr-3">
         {user.disabled ? "Disabled" : user.locked === true ? "Locked" : "Active"}
@@ -378,34 +561,59 @@ function UserRow({
               Set password
             </Button>
           )}
-          {!isSelf && canResetVault && !(user.isSuperuser === true) ? (
+          {!isSelf && iAmSuperuser && vaultAccess === "none" && !(user.isSuperuser === true) ? (
             <Button
               variant="ghost"
-              title="Seal the vault key for this user with a temporary master password (your vault must be unlocked)"
+              title="Let this user see and use the shared credentials (your vault must be unlocked)"
               onClick={() => {
-                if (
-                  vaultAccess === "none" ||
-                  window.confirm(
-                    `Reset ${user.username}'s vault master password? Their old one stops working.`,
-                  )
-                )
-                  grant.mutate();
+                grant.mutate();
               }}
             >
-              {vaultAccess === "none" ? "Give vault access" : "Reset master password"}
+              Give shared vault access
+            </Button>
+          ) : null}
+          {iAmSuperuser && hasMasterPassword ? (
+            <Button
+              variant="ghost"
+              title="They forgot their master password: give them a temporary one"
+              onClick={() => {
+                setResetting(true);
+              }}
+            >
+              Reset vault password
             </Button>
           ) : null}
           {!isSelf && iAmSuperuser && vaultAccess !== "none" ? (
             <Button
               variant="ghost"
               onClick={() => {
-                if (window.confirm(`Remove ${user.username}'s vault access?`)) revoke.mutate();
+                if (
+                  window.confirm(
+                    `Remove ${user.username}'s shared vault access? They can no longer see, use or change the shared credentials. Their personal vault stays.`,
+                  )
+                )
+                  revoke.mutate();
               }}
             >
-              Remove vault access
+              Remove shared vault access
             </Button>
           ) : null}
         </div>
+        {pendingGranted ? (
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+            Shared access is waiting for {user.username}: they take it up the next time they unlock
+            with their own master password.{" "}
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                setPendingGranted(false);
+              }}
+            >
+              OK
+            </button>
+          </p>
+        ) : null}
         {temporary !== null ? (
           <TemporaryMasterPassword
             value={temporary}
@@ -415,6 +623,15 @@ function UserRow({
           />
         ) : null}
         <ErrorText error={update.error ?? grant.error ?? revoke.error} />
+        {iAmSuperuser && resetting ? (
+          <ResetVaultDialog
+            user={user}
+            open
+            onClose={() => {
+              setResetting(false);
+            }}
+          />
+        ) : null}
         <DeleteUserDialog
           user={user}
           open={deleting}
@@ -473,11 +690,12 @@ export function UsersPanel() {
       ) : null}
       <p className="mb-3 max-w-prose text-xs text-slate-500">
         Admins manage users; operators manage the devices allocated to them; viewers can only look.
-        Everyone unlocks the shared vault with their own master password: give new users vault
-        access here (your vault must be unlocked). The superuser (organisation head) is the only one
-        who can reset existing vault access, make admins or change other admins. Disable stops
-        someone signing in and can be undone; Delete removes the account for good (the audit log
-        keeps their name).
+        Everyone unlocks the vault with their own master password: give users shared vault access
+        here (your vault must be unlocked); everyone can also keep their own logins in a personal
+        vault nobody else can open. The superuser (organisation head) is the only one who can reset
+        a forgotten vault password (with the recovery key personal logins are kept), remove vault
+        access, make admins or change other admins. Disable stops someone signing in and can be
+        undone; Delete removes the account for good (the audit log keeps their name).
       </p>
       <ErrorText error={users.error} />
       <div className="overflow-x-auto">

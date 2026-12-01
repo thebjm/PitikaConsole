@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Device, DeviceStatusValue, Group, OsType, Protocol } from "@pitikaconsole/shared";
 import { apiClient, queryKeys } from "../../lib/api";
+import { useSharedCredentials } from "../../lib/sharedCredentials";
 import { groupPaths } from "../../lib/inventory";
 import { PROTOCOL_LABELS, editPanelRequest, connectPanelRequest, webUrl } from "../../lib/connect";
 import { useHasRole } from "../../lib/session";
@@ -47,6 +48,9 @@ function duplicateRequest(device: Device) {
       protocol: c.protocol,
       port: c.port,
       credentialId: c.credentialId,
+      signIn: c.signIn,
+      adUsernameFormat: c.adUsernameFormat,
+      adDomain: c.adDomain,
       options: c.options,
     })),
   };
@@ -357,11 +361,7 @@ function DeviceRowActions({
 }) {
   const openPanel = useWorkspaceStore((s) => s.openPanel);
   const [choosing, setChoosing] = useState(false);
-  const credentials = useQuery({
-    queryKey: queryKeys.credentials,
-    queryFn: ({ signal }) => apiClient.listCredentials(signal),
-    enabled: choosing && canConnect,
-  });
+  const credentials = useSharedCredentials(choosing && canConnect);
   const close = useCallback(() => {
     setChoosing(false);
   }, []);
@@ -473,11 +473,7 @@ export function DevicesPanel() {
     queryFn: ({ signal }) => apiClient.listDevices({}, signal),
   });
   // Credential labels only (never secrets); the list endpoint is operator-only.
-  const credentials = useQuery({
-    queryKey: queryKeys.credentials,
-    queryFn: ({ signal }) => apiClient.listCredentials(signal),
-    enabled: canEdit,
-  });
+  const credentials = useSharedCredentials(canEdit);
 
   const allDevices = useMemo(() => devices.data ?? [], [devices.data]);
   const allGroups = useMemo(() => groups.data ?? [], [groups.data]);

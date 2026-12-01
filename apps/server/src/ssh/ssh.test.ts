@@ -213,6 +213,9 @@ describe("SSH parameter builder", () => {
     protocol,
     port: 22,
     credentialId,
+    signIn: "shared",
+    adUsernameFormat: null,
+    adDomain: null,
     options: { keepaliveSeconds: 30, term: "xterm-256color", ...options },
     createdAt: ts,
   });

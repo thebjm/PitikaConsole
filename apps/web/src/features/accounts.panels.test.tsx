@@ -113,11 +113,78 @@ describe("Vault banner (per-user master password)", () => {
     expect(sent[1]).toEqual({ masterPassword: "Temp-Pass-1234567890", newMasterPassword: strong });
   });
 
-  it("tells users without access to ask for it, and offers no unlock", async () => {
-    mockApi({ "GET /api/v1/vault/status": lockedVault("none") });
+  it("tells users without any vault to ask for shared access or create a personal one", async () => {
+    const sent: unknown[] = [];
+    mockApi({
+      "GET /api/v1/vault/status": { ...lockedVault("none"), personal: "none" },
+      "POST /api/v1/vault/personal": (body: unknown) => {
+        sent.push(body);
+        return { status: 201, body: { ...openVault, access: "none", personal: "active" } };
+      },
+    });
     wrap(<VaultBanner />, session({}, { role: "operator", isSuperuser: false }));
-    expect(await screen.findByText(/no vault access yet/)).toBeVisible();
+    expect(await screen.findByText(/You have no vault yet/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Unlock" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Create personal vault" }));
+    const strong = "Blue!Harbour7Lantern";
+    await userEvent.type(screen.getByLabelText("Master password"), strong);
+    await userEvent.type(screen.getByLabelText("Confirm master password"), strong);
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Create your personal vault", hidden: true }),
+    );
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Create personal vault", hidden: true }),
+    );
+    await waitFor(() => {
+      expect(sent).toEqual([{ masterPassword: strong }]);
+    });
+  });
+
+  it("lets someone with only a personal vault unlock it", async () => {
+    mockApi({ "GET /api/v1/vault/status": { ...lockedVault("none"), personal: "active" } });
+    wrap(<VaultBanner />, session({}, { role: "viewer", isSuperuser: false }));
+    expect(await screen.findByText(/use your personal logins/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Unlock" })).toBeVisible();
+  });
+
+  it("offers the superuser the recovery key when one exists", async () => {
+    const sent: unknown[] = [];
+    mockApi({
+      "GET /api/v1/vault/status": { ...lockedVault("active"), recoveryKey: true },
+      "POST /api/v1/vault/recover": (body: unknown) => {
+        sent.push(body);
+        if (sent.length === 1) {
+          return {
+            status: 409,
+            body: { error: { code: "personal_not_covered", message: "Not covered." } },
+          };
+        }
+        return { body: openVault };
+      },
+    });
+    wrap(<VaultBanner />);
+    await userEvent.click(await screen.findByRole("button", { name: "Use recovery key" }));
+    const strong = "Blue!Harbour7Lantern";
+    await userEvent.type(screen.getByLabelText("Recovery key"), "RK1-ABCD");
+    await userEvent.type(screen.getByLabelText("New master password"), strong);
+    await userEvent.type(screen.getByLabelText("Confirm new master password"), strong);
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Unlock with the recovery key", hidden: true }),
+    );
+    await userEvent.click(dialog.getByRole("button", { name: "Recover and unlock", hidden: true }));
+    // Not covered: must tick to empty the personal vault before trying again.
+    const tick = await screen.findByRole("checkbox");
+    expect(dialog.getByRole("button", { name: "Recover and unlock", hidden: true })).toBeDisabled();
+    await userEvent.click(tick);
+    await userEvent.click(dialog.getByRole("button", { name: "Recover and unlock", hidden: true }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    expect(sent[1]).toEqual({
+      recoveryKey: "RK1-ABCD",
+      newMasterPassword: strong,
+      allowEmptyPersonal: true,
+    });
   });
 });
 
@@ -142,7 +209,7 @@ describe("Users panel", () => {
     wrap(<UsersPanel />);
     expect(await screen.findByText("Superuser")).toBeVisible();
     expect(screen.getByRole("button", { name: "Unlock account" })).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Give vault access" }));
+    await userEvent.click(screen.getByRole("button", { name: "Give shared vault access" }));
     expect(await screen.findByText("TEMP-abcd-efgh-ijkl-mnop")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByText("TEMP-abcd-efgh-ijkl-mnop")).toBeNull();
@@ -165,6 +232,9 @@ describe("Users panel", () => {
     expect(screen.getAllByRole("button", { name: "Disable" })).toHaveLength(1);
     // Resetting existing vault access is for the superuser only.
     expect(screen.queryByRole("button", { name: "Reset master password" })).toBeNull();
+    // Giving or removing shared vault access is for the superuser only, too.
+    expect(screen.queryByRole("button", { name: "Give shared vault access" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove shared vault access" })).toBeNull();
   });
 });
 

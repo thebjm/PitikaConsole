@@ -6,7 +6,12 @@ import {
   TUNNEL_CLOSE,
   parseSshClientMessage,
 } from "@pitikaconsole/shared";
-import type { SshErrorCode, SshServerMessage, TunnelSession } from "@pitikaconsole/shared";
+import type {
+  Connection,
+  SshErrorCode,
+  SshServerMessage,
+  TunnelSession,
+} from "@pitikaconsole/shared";
 import type { AuditEvent } from "../audit/audit-log.js";
 import { HttpError, badRequest, notFound } from "../lib/errors.js";
 import { nowIso, uuidv7 } from "../lib/ids.js";
@@ -15,6 +20,7 @@ import { SshConnectError, connectPlan, openSftp, openShell } from "./connector.j
 import type { HopRole, SshConnection } from "./connector.js";
 import type { HostKeyStore } from "./host-keys.js";
 import { SshConfigError, attachSecrets, resolveSshPlan } from "./params.js";
+import { EPHEMERAL_PREFIX } from "../signin/memory.js";
 import type { SecretReader, SshHop, SshInventoryView, SshPlanRef } from "./params.js";
 import { TunnelTokenStore } from "./tunnel-tokens.js";
 import type { RecordingService, SshRecorder } from "../recordings/service.js";
@@ -31,6 +37,8 @@ export interface SshSessionManagerOptions {
   inventory: SshInventoryView;
   /** Decrypts a credential; throws VaultLockedError while the vault is locked. */
   readSecret: SecretReader;
+  /** Forget an in-memory sign-in login once its session has closed (signin/memory.ts). */
+  releaseCredential?: (credentialId: string) => void;
   isVaultLocked: () => boolean;
   hostKeys: HostKeyStore;
   audit: (event: AuditEvent) => void;
@@ -52,6 +60,8 @@ interface PendingPrompt {
 interface SessionRecord {
   info: TunnelSession;
   actor: SessionActor;
+  /** The connection's "Sign in with" mode (audited; never the login itself). */
+  signIn: Connection["signIn"];
   plan: SshPlanRef;
   connection: SshConnection | null;
   shell: ClientChannel | null;
@@ -115,9 +125,14 @@ export class SshSessionManager {
 
   // ───────────── REST side ─────────────
 
+  /**
+   * `credentialOverride`: the login resolved for this person (AD / personal / typed in, see
+   * signin/resolver.ts) instead of the connection's shared credential.
+   */
   create(
     actor: SessionActor,
     connectionId: string,
+    credentialOverride: string | null = null,
   ): { session: TunnelSession; token: string; expiresAt: number } {
     const open = [...this.sessions.values()].filter(
       (record) => record.actor.userId === actor.userId && !record.closed,
@@ -129,7 +144,9 @@ export class SshSessionManager {
         `You already have ${String(open.length)} open sessions. Close one first.`,
       );
     }
-    const connection = this.options.inventory.getConnection(connectionId);
+    const saved = this.options.inventory.getConnection(connectionId);
+    const connection =
+      credentialOverride === null ? saved : { ...saved, credentialId: credentialOverride };
     let plan: SshPlanRef;
     try {
       plan = resolveSshPlan(this.options.inventory, connection);
@@ -137,7 +154,10 @@ export class SshSessionManager {
       if (error instanceof SshConfigError) throw badRequest(error.message, "config_invalid");
       throw error;
     }
-    if (runInVaultSession(actor.authSessionId, () => this.options.isVaultLocked())) {
+    const needsVault = [plan.target, plan.jump].some(
+      (hop) => hop !== null && !hop.credentialId.startsWith(EPHEMERAL_PREFIX),
+    );
+    if (needsVault && runInVaultSession(actor.authSessionId, () => this.options.isVaultLocked())) {
       throw new HttpError(
         423,
         "vault_locked",
@@ -166,6 +186,7 @@ export class SshSessionManager {
     const record: SessionRecord = {
       info,
       actor,
+      signIn: saved.signIn,
       plan,
       connection: null,
       shell: null,
@@ -537,6 +558,7 @@ export class SshSessionManager {
           remoteUser: record.plan.target.username,
           jumpHost: record.plan.jump?.label ?? null,
           ...(record.recorder ? { recording: record.recorder.id } : {}),
+          signIn: record.signIn,
         },
       });
       this.send(record, {
@@ -613,6 +635,11 @@ export class SshSessionManager {
   ): void {
     if (record.closed) return;
     record.closed = true;
+    for (const hop of [record.plan.target, record.plan.jump]) {
+      if (hop !== null && hop.credentialId.startsWith(EPHEMERAL_PREFIX)) {
+        this.options.releaseCredential?.(hop.credentialId);
+      }
+    }
     const wasReady = record.info.state === "ready";
     record.info.state = "closed";
     if (record.pendingTimer !== null) clearTimeout(record.pendingTimer);

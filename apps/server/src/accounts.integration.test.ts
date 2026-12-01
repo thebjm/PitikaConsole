@@ -241,7 +241,7 @@ describe("password policies", () => {
 });
 
 describe("per-user vault master passwords", () => {
-  it("gives each user their own master password; only the superuser resets existing access", async () => {
+  it("gives each user their own master password; only the superuser gives or resets access", async () => {
     const { app, clock } = await start();
     const { client: head } = await setupHead(app, clock);
     const second = await createUser(head, "admin2", "admin");
@@ -255,11 +255,12 @@ describe("per-user vault master passwords", () => {
       (await opClient.post("/api/v1/vault/unlock", { masterPassword: ADMIN.masterPassword }))
         .statusCode,
     ).toBe(403);
-    // An admin without an unlocked vault cannot grant.
-    expect((await admin2.post(`/api/v1/users/${op.id}/vault-access`)).statusCode).toBe(409);
     await giveVaultAccess(head, second.id, admin2, "Second own master 2026!");
-    // First grant by an admin is allowed...
-    const grant = await admin2.post(`/api/v1/users/${op.id}/vault-access`);
+    // Only the superuser gives shared vault access: an admin, even with an unlocked vault, cannot.
+    const byAdmin = await admin2.post(`/api/v1/users/${op.id}/vault-access`);
+    expect(byAdmin.statusCode).toBe(403);
+    expect(byAdmin.json()).toMatchObject({ error: { code: "superuser_required" } });
+    const grant = await head.post(`/api/v1/users/${op.id}/vault-access`);
     expect(grant.statusCode, grant.body).toBe(200);
     const temporary = grant.json<{ temporaryMasterPassword: string }>().temporaryMasterPassword;
     // ...a temporary password alone never unlocks.
@@ -273,19 +274,35 @@ describe("per-user vault master passwords", () => {
         })
       ).statusCode,
     ).toBe(200);
-    // A credential saved by the operator opens for the head (shared org data key).
-    const cred = await opClient.post("/api/v1/credentials", {
+    // A credential saved by another admin opens for the operator (shared org data key).
+    const cred = await admin2.post("/api/v1/credentials", {
       label: "router",
       username: "admin",
       secretType: "password",
       secret: "router-secret-1",
     });
     expect(cred.statusCode, cred.body).toBe(201);
-    // Resetting existing access: superuser only.
+    // Re-granting someone who has a personal vault seals the key to it: no new password, taken
+    // up at their next unlock with their own one. Re-granting is superuser only.
     expect((await admin2.post(`/api/v1/users/${op.id}/vault-access`)).statusCode).toBe(403);
     expect((await admin2.delete(`/api/v1/users/${op.id}/vault-access`)).statusCode).toBe(403);
-    const reset = await head.post(`/api/v1/users/${op.id}/vault-access`);
-    expect(reset.statusCode).toBe(200);
+    const regrant = await head.post(`/api/v1/users/${op.id}/vault-access`);
+    expect(regrant.statusCode).toBe(200);
+    expect(regrant.json()).toEqual({ temporaryMasterPassword: null });
+    expect((await opClient.get("/api/v1/vault/status")).json()).toMatchObject({
+      locked: true,
+      access: "pending",
+    });
+    expect(
+      (await opClient.post("/api/v1/vault/unlock", { masterPassword: "Operator own master 1!" }))
+        .statusCode,
+    ).toBe(200);
+    // A forgotten master password is reset with /vault-reset (superuser only).
+    expect((await admin2.post(`/api/v1/users/${op.id}/vault-reset`, {})).statusCode).toBe(403);
+    const reset = await head.post(`/api/v1/users/${op.id}/vault-reset`, {});
+    expect(reset.statusCode, reset.body).toBe(200);
+    const resetTemp = reset.json<{ temporaryMasterPassword: string }>().temporaryMasterPassword;
+    expect(reset.json()).toMatchObject({ personalRemoved: 0, shared: "kept" });
     // The reset locked the operator's session; the old own password no longer works.
     expect((await opClient.get("/api/v1/vault/status")).json()).toMatchObject({
       locked: true,
@@ -295,6 +312,9 @@ describe("per-user vault master passwords", () => {
       (await opClient.post("/api/v1/vault/unlock", { masterPassword: "Operator own master 1!" }))
         .statusCode,
     ).toBe(401);
+    expect(
+      (await opClient.post("/api/v1/vault/unlock", { masterPassword: resetTemp })).statusCode,
+    ).toBe(409);
     expect((await head.delete(`/api/v1/users/${op.id}/vault-access`)).statusCode).toBe(204);
     expect((await opClient.get("/api/v1/vault/status")).json()).toMatchObject({ access: "none" });
     const actions = app.ctx.audit
@@ -302,11 +322,17 @@ describe("per-user vault master passwords", () => {
       .items.map((e) => e.action)
       .filter((a) => a.startsWith("vault."));
     expect(actions).toEqual(
-      expect.arrayContaining(["vault.access.grant", "vault.access.reset", "vault.access.revoke"]),
+      expect.arrayContaining([
+        "vault.access.grant",
+        "vault.access.reset",
+        "vault.reset",
+        "vault.access.revoke",
+      ]),
     );
     // No secret ever lands in the audit log.
     const all = JSON.stringify(app.ctx.audit.list({ limit: 500 }).items);
     expect(all).not.toContain(temporary);
+    expect(all).not.toContain(resetTemp);
     expect(all).not.toContain("Operator own master 1!");
   });
 

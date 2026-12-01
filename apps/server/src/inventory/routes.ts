@@ -15,17 +15,42 @@ import {
 import type { InventoryExport } from "@pitikaconsole/shared";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { auditFor, authOf, parse, requireRole } from "../context.js";
+import {
+  assertSharedVaultAccess,
+  auditFor,
+  authOf,
+  hasSharedVaultAccess,
+  parse,
+  requireRole,
+  requireSharedVaultAccess,
+} from "../context.js";
 import { forbidden, notFound } from "../lib/errors.js";
 import { assertConnectionAccess, assertDeviceAccess, subjectOf } from "../access/routes.js";
 import { nowIso } from "../lib/ids.js";
 import { inventoryCsv } from "../import/export.js";
+import { NO_SHARED_REFS, sharedCredentialRefs } from "./shared-refs.js";
 
 const IdParams = z.object({ id: IdSchema });
 
 export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx }, done) => {
   const viewer = { preHandler: requireRole(ctx, "viewer") };
   const operator = { preHandler: requireRole(ctx, "operator") };
+  /**
+   * Shared credentials ("Shared password" sign-in): only people the superuser gave shared vault
+   * access. Admins with access manage them; operators with access pick them on connections.
+   */
+  const sharedPick = { preHandler: requireSharedVaultAccess(ctx, "operator") };
+  const sharedManage = { preHandler: requireSharedVaultAccess(ctx, "admin") };
+  const hasShared = (request: FastifyRequest): boolean =>
+    hasSharedVaultAccess(ctx, authOf(request).user.id);
+  /** New connections from someone without shared vault access carry no shared credential. */
+  const assertNewConnectionsAllowed = (
+    request: FastifyRequest,
+    inputs: { credentialId: string | null; options: Record<string, unknown> }[],
+  ): void => {
+    if (inputs.every((input) => sharedCredentialRefs(input) === NO_SHARED_REFS)) return;
+    assertSharedVaultAccess(ctx, request);
+  };
   const repo = ctx.inventory;
 
   const changed = (entity: "device" | "group" | "credential" | "connection"): void => {
@@ -180,6 +205,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
       connections.some((c) => recordFlag(c.options)),
     );
     assertGroupVisible(request, fields.groupId);
+    assertNewConnectionsAllowed(request, connections);
     const device = repo.createDevice(fields, connections);
     ctx.access.grantCreator(subjectOf(request), { device: device.id });
     auditFor(
@@ -190,7 +216,10 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
       result: "success",
       deviceId: device.id,
       target: `device:${device.id}`,
-      detail: { connections: device.connections.map((c) => c.protocol) },
+      detail: {
+        connections: device.connections.map((c) => c.protocol),
+        signIn: device.connections.map((c) => c.signIn),
+      },
     });
     changed("device");
     recheck(device.id);
@@ -251,6 +280,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
     assertDeviceAccess(ctx, request, deviceId);
     const input = parse(ConnectionInputSchema, request.body);
     assertRecordAllowed(request, recordFlag(input.options));
+    assertNewConnectionsAllowed(request, [input]);
     const connection = repo.createConnection(deviceId, input);
     auditFor(
       ctx,
@@ -261,6 +291,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
       deviceId,
       protocol: connection.protocol,
       target: `connection:${connection.id}`,
+      detail: { signIn: connection.signIn },
     });
     changed("connection");
     recheck(deviceId);
@@ -280,7 +311,12 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
           ? false
           : recordFlag(current.options);
     assertRecordAllowed(request, nextRecord !== recordFlag(current.options));
-    const connection = repo.updateConnection(connectionId, body);
+    // Without shared vault access the connection's shared credentials stay exactly as they are
+    // (other fields can still be edited; leaving them out of the request keeps them).
+    const connection = repo.updateConnection(connectionId, body, (before, next) => {
+      if (sharedCredentialRefs(before) === sharedCredentialRefs(next)) return;
+      assertSharedVaultAccess(ctx, request);
+    });
     auditFor(
       ctx,
       request,
@@ -290,7 +326,13 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
       deviceId: connection.deviceId,
       protocol: connection.protocol,
       target: `connection:${connectionId}`,
-      detail: { fields: Object.keys(body) },
+      detail: {
+        fields: Object.keys(body),
+        // "Sign in with" changes are audited (the mode only; never a login).
+        ...(connection.signIn !== current.signIn
+          ? { signIn: { from: current.signIn, to: connection.signIn } }
+          : {}),
+      },
     });
     changed("connection");
     recheck(connection.deviceId);
@@ -318,9 +360,9 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   // ───────────── Credentials (metadata out, secrets in only) ─────────────
 
-  app.get(API_ROUTES.credentials, operator, () => ({ items: repo.listCredentials() }));
+  app.get(API_ROUTES.credentials, sharedPick, () => ({ items: repo.listCredentials() }));
 
-  app.post(API_ROUTES.credentials, operator, (request, reply) => {
+  app.post(API_ROUTES.credentials, sharedManage, (request, reply) => {
     const body = parse(CreateCredentialRequestSchema, request.body);
     const credential = repo.createCredential(body, ctx.vault);
     auditFor(
@@ -336,7 +378,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
     return reply.code(201).send(credential);
   });
 
-  app.patch(`${API_ROUTES.credentials}/:id`, operator, (request) => {
+  app.patch(`${API_ROUTES.credentials}/:id`, sharedManage, (request) => {
     const credentialId = id(request);
     const body = parse(UpdateCredentialRequestSchema, request.body);
     const { credential, changed: fields } = repo.updateCredential(credentialId, body, ctx.vault);
@@ -353,9 +395,9 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
     return credential;
   });
 
-  app.delete(`${API_ROUTES.credentials}/:id`, operator, (request, reply) => {
+  app.delete(`${API_ROUTES.credentials}/:id`, sharedManage, (request, reply) => {
     const credentialId = id(request);
-    repo.deleteCredential(credentialId);
+    const removed = repo.deleteCredential(credentialId);
     auditFor(
       ctx,
       request,
@@ -363,6 +405,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
       action: "credential.delete",
       result: "success",
       target: `credential:${credentialId}`,
+      detail: { label: removed.label },
     });
     changed("credential");
     return reply.code(204).send();
@@ -386,7 +429,11 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
             `attachment; filename="pitikaconsole-inventory-${new Date().toISOString().slice(0, 10)}.csv"`,
           )
           .type("text/csv; charset=utf-8");
-        return inventoryCsv(repo.listGroups(), repo.listDevices(), repo.listCredentials());
+        return inventoryCsv(
+          repo.listGroups(),
+          repo.listDevices(),
+          hasShared(request) ? repo.listCredentials() : [],
+        );
       }
       auditFor(ctx, request)({ action: "inventory.export", result: "success" });
       void reply.header(
@@ -399,7 +446,8 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
         exportedAt: nowIso(),
         groups: repo.listGroups(),
         devices: repo.listDevices(),
-        credentials: repo.listCredentials(),
+        // Shared credential labels only for people with shared vault access.
+        credentials: hasShared(request) ? repo.listCredentials() : [],
       };
     },
   );

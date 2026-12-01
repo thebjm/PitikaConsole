@@ -282,6 +282,18 @@ export const connections = sqliteTable(
     }).notNull(),
     port: integer("port").notNull(),
     credentialId: text("credential_id").references(() => credentials.id, { onDelete: "set null" }),
+    /**
+     * How the person connecting signs in to the target: "shared" (credential_id, from the shared
+     * vault), "ad" (their own AD/LDAP sign-in, held in server memory only), "personal" (a login
+     * from their own personal vault) or "ask" (typed at connect, never stored).
+     */
+    signIn: text("sign_in", { enum: ["shared", "ad", "personal", "ask"] })
+      .notNull()
+      .default("shared"),
+    /** AD mode: how the directory username is sent (null = plain). */
+    adUsernameFormat: text("ad_username_format", { enum: ["plain", "upn", "down_level"] }),
+    /** AD mode: the domain for upn / down_level (null = derived from the AD/LDAP base DN). */
+    adDomain: text("ad_domain"),
     optionsJson: text("options_json", { mode: "json" })
       .$type<Record<string, unknown>>()
       .notNull()
@@ -537,4 +549,88 @@ export const mfaGroupRules = sqliteTable("mfa_group_rules", {
     .primaryKey()
     .references(() => userGroups.id, { onDelete: "cascade" }),
   requirement: text("requirement", { enum: ["required", "optional", "off"] }).notNull(),
+});
+
+/**
+ * Each user's personal vault: a random personal key, sealed with a key derived (Argon2id) from
+ * that user's own master password (the same password that unlocks their copy of the shared vault
+ * key). Nobody else can open it in the app, the superuser included.
+ */
+export const personalVaults = sqliteTable("personal_vaults", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  kdfSalt: blob("kdf_salt", { mode: "buffer" }).notNull(),
+  kdfMemoryKib: integer("kdf_memory_kib").notNull(),
+  kdfIterations: integer("kdf_iterations").notNull(),
+  kdfParallelism: integer("kdf_parallelism").notNull(),
+  wrappedKey: blob("wrapped_key", { mode: "buffer" }).notNull(),
+  /** X25519 public key derived from the personal key: others can seal things *to* this user. */
+  publicKey: blob("public_key", { mode: "buffer" }).notNull(),
+  /** A temporary master password set by the superuser: change at the next unlock. */
+  mustChange: integer("must_change", { mode: "boolean" }).notNull().default(false),
+  /** The personal key sealed to the vault recovery key (null = not covered yet). */
+  recoveryEscrow: blob("recovery_escrow", { mode: "buffer" }),
+  /** Which recovery key `recovery_escrow` belongs to. */
+  recoveryKeyId: text("recovery_key_id"),
+  /** Shared vault key sealed to `public_key` by whoever granted access; claimed at next unlock. */
+  pendingSharedKey: blob("pending_shared_key", { mode: "buffer" }),
+  pendingGrantedBy: text("pending_granted_by"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export type PersonalVaultRow = typeof personalVaults.$inferSelect;
+
+/** Logins in a user's personal vault; secrets sealed with that user's personal key. */
+export const personalCredentials = sqliteTable(
+  "personal_credentials",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    username: text("username"),
+    secretType: text("secret_type", { enum: ["password", "key"] }).notNull(),
+    secretBlob: blob("secret_blob", { mode: "buffer" }).notNull(),
+    passphraseBlob: blob("passphrase_blob", { mode: "buffer" }),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("personal_credentials_user").on(table.userId)],
+);
+
+export type PersonalCredentialRow = typeof personalCredentials.$inferSelect;
+
+/** Which personal login a user picked for a "personal" connection. */
+export const personalConnectionLogins = sqliteTable(
+  "personal_connection_logins",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    connectionId: text("connection_id")
+      .notNull()
+      .references(() => connections.id, { onDelete: "cascade" }),
+    credentialId: text("credential_id")
+      .notNull()
+      .references(() => personalCredentials.id, { onDelete: "cascade" }),
+  },
+  (table) => [uniqueIndex("personal_connection_logins_pk").on(table.userId, table.connectionId)],
+);
+
+/**
+ * The vault recovery key (one row, id 1). The key itself is shown once to the superuser and never
+ * stored: only its X25519 public key is kept, so personal keys and the shared vault key can be
+ * sealed *to* it, and only someone holding the recovery key can open those copies again.
+ */
+export const vaultRecovery = sqliteTable("vault_recovery", {
+  id: integer("id").primaryKey(),
+  keyId: text("key_id").notNull(),
+  publicKey: blob("public_key", { mode: "buffer" }).notNull(),
+  /** The shared vault key sealed to the recovery key (null if the vault had none to seal). */
+  sharedEscrow: blob("shared_escrow", { mode: "buffer" }),
+  createdAt: text("created_at").notNull(),
+  createdBy: text("created_by"),
 });

@@ -180,7 +180,18 @@ export async function giveVaultAccess(
   user: TestClient,
   masterPassword = "Own master password 2026!",
 ): Promise<void> {
-  const grant = await admin.post(`/api/v1/users/${userId}/vault-access`);
+  let grant = await admin.post(`/api/v1/users/${userId}/vault-access`);
+  if (grant.statusCode === 403 && grant.body.includes("Designate the superuser")) {
+    // Only the superuser gives shared vault access: make the granting admin the superuser.
+    const me = await admin.get("/api/v1/auth/me");
+    const adminId = me.json<{ user: { id: string } }>().user.id;
+    const made = await admin.post("/api/v1/superuser", {
+      userId: adminId,
+      email: "head@example.test",
+    });
+    if (made.statusCode !== 200) throw new Error(`superuser failed: ${made.body}`);
+    grant = await admin.post(`/api/v1/users/${userId}/vault-access`);
+  }
   if (grant.statusCode !== 200) throw new Error(`grant failed: ${grant.body}`);
   const { temporaryMasterPassword } = grant.json<{ temporaryMasterPassword: string }>();
   const unlock = await user.post("/api/v1/vault/unlock", {

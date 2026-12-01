@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ImportPreviewResponse } from "@pitikaconsole/shared";
 import { CSV_TEMPLATE } from "@pitikaconsole/shared";
 import type { TestClient } from "../test/helpers.js";
-import { FakeClock, login, setupAdmin, testApp } from "../test/helpers.js";
+import { FakeClock, giveVaultAccess, login, setupAdmin, testApp } from "../test/helpers.js";
 import { csvField, parseCsv, toCsv } from "./csv.js";
 import {
   parseCsvImport,
@@ -357,7 +357,21 @@ describe("import routes", () => {
     });
     expect((await admin.get("/api/v1/devices")).json<{ items: unknown[] }>().items).toHaveLength(1);
 
+    // Attaching a shared credential needs shared vault access: an operator without it is refused,
+    // and gets no credential suggestions in the preview.
     const operator = await user("oper1", "operator");
+    const refused = await operator.post("/api/v1/import/commit", { source: "csv", devices });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ error: { code: "no_shared_vault_access" } });
+    const opPreview = await operator.post("/api/v1/import/preview", {
+      format: "csv",
+      files: [{ name: "hosts.csv", text }],
+    });
+    expect(opPreview.json<ImportPreviewResponse>().rows[0]?.connections[0]?.credentialId).toBe(
+      null,
+    );
+    const operatorMe = (await operator.get("/api/v1/auth/me")).json<{ user: { id: string } }>();
+    await giveVaultAccess(admin, operatorMe.user.id, operator);
     const committed = await operator.post("/api/v1/import/commit", { source: "csv", devices });
     expect(committed.statusCode, committed.body).toBe(200);
     expect(committed.json<{ created: unknown[] }>().created).toHaveLength(2);

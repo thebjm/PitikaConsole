@@ -307,9 +307,11 @@ describe("RBAC", () => {
     expect((await viewer.get("/api/v1/users")).statusCode).toBe(403);
     expect((await viewer.get("/api/v1/audit")).statusCode).toBe(403);
 
-    // Operator: manage inventory and credentials, not users, vault or audit.
+    // Operator: manage inventory and pick shared credentials, not create them (admins do), and
+    // not users, vault or audit.
     expect((await operator.post("/api/v1/devices", device)).statusCode).toBe(201);
-    expect((await operator.post("/api/v1/credentials", cred)).statusCode).toBe(201);
+    expect((await operator.get("/api/v1/credentials")).statusCode).toBe(200);
+    expect((await operator.post("/api/v1/credentials", cred)).statusCode).toBe(403);
     expect((await operator.get("/api/v1/users")).statusCode).toBe(403);
     expect(
       (

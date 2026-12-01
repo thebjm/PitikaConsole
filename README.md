@@ -85,6 +85,15 @@ SHA-256-pinned, no internet needed). Quick / Standard / Custom profiles, intrusi
 unless an admin allows them, private ranges only by default, progress, cancel, history and
 CSV/JSON/HTML reports, all audited. Details: [docs/VULN_SCAN.md](docs/VULN_SCAN.md).
 
+**Sign in with, personal vaults and vault recovery.** Each SSH/RDP/VNC/Telnet/WinRM connection
+chooses how to sign in: a **shared password** (managed by admins and the superuser; users connect
+with it but never see it), the connecting person's **AD password** (kept only in server memory
+for their session), their **own saved credential** from a personal vault nobody else can view,
+or **ask every time**. The superuser can reset anyone's forgotten vault password (their own too)
+to a temporary one; with the offline **vault recovery key** personal credentials are kept,
+without it the personal vault is emptied. Details:
+[docs/SIGN_IN_AND_PERSONAL_VAULT.md](docs/SIGN_IN_AND_PERSONAL_VAULT.md).
+
 Phase 0 still applies:
 single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 [docs/PHASE_1.md](docs/PHASE_1.md).
@@ -239,6 +248,8 @@ export formats are described in [docs/SETTINGS.md](docs/SETTINGS.md).
 - [Architecture, data model and API outline](docs/ARCHITECTURE.md)
 - [Security](docs/SECURITY.md)
 - [Server settings: vault lock, AD/LDAP, HTTPS, audit export](docs/SETTINGS.md)
+- [Users, vault access and device allocation](docs/USERS_AND_ACCESS.md)
+- [Sign in with, personal vaults, vault password reset and recovery key](docs/SIGN_IN_AND_PERSONAL_VAULT.md)
 - [Docker image: build, run, push](docs/DOCKER_IMAGE.md)
 - [Docker Hub page text](docs/DOCKERHUB.md)
 - [Docker Compose deployment](docs/DEPLOY.md)

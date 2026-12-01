@@ -11,6 +11,10 @@ import { pathToFileURL } from "node:url";
 const ENGINE_PREFIX = "/opt/guacamole"; // where the upstream engine build expects to live
 const ENGINE_SYS = "/opt/engine/sys"; // its private libraries and musl loader
 const STOP_GRACE_MS = 10_000;
+// The engine's home folder. FreeRDP writes its certificate store and settings under $HOME; the
+// image's root file system is read-only, so /home/node is not writable and every RDP attempt
+// failed with "Security negotiation failed". /tmp is a writable tmpfs (wiped on restart).
+export const ENGINE_HOME = "/tmp/engine-home";
 const STABLE_AFTER_MS = 60_000;
 
 /** Delay before restart number `failures` (1, 2, 4 … 30 s). */
@@ -40,7 +44,7 @@ export function engineCommand(env = process.env, loaderName = readLoaderName()) 
     // The engine gets a minimal environment: nothing of the server's settings.
     env: {
       PATH: "/usr/local/bin:/usr/bin:/bin",
-      HOME: env.HOME ?? "/tmp",
+      HOME: ENGINE_HOME,
       LC_ALL: "C.UTF-8",
       XDG_CACHE_HOME: env.XDG_CACHE_HOME ?? "/tmp/.cache",
     },
@@ -102,6 +106,11 @@ export function main() {
     if (recordings) mkdirSync(recordings, { recursive: true, mode: 0o770 });
   } catch (error) {
     log(`cannot prepare ${dataDir}: ${error.message} (is the volume writable by uid 1000?)`);
+  }
+  try {
+    mkdirSync(ENGINE_HOME, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    log(`cannot prepare ${ENGINE_HOME}: ${error.message} (RDP needs a writable /tmp)`);
   }
   const state = { stopping: false, onChildStopped: () => {} };
   const children = [

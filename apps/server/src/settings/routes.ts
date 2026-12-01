@@ -6,7 +6,7 @@ import {
 } from "@pitikaconsole/shared";
 import type { AppSettingsResponse } from "@pitikaconsole/shared";
 import type { AppContext } from "../context.js";
-import { auditFor, authOf, parse, requireRole } from "../context.js";
+import { assertSharedVaultAccess, auditFor, authOf, parse, requireRole } from "../context.js";
 import { validateStorageRefs } from "../recordings/storage-routes.js";
 import { storageLabel } from "../recordings/targets.js";
 
@@ -62,7 +62,16 @@ export const settingsRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, 
   app.put(API_ROUTES.settings, { preHandler: requireRole(ctx, "admin") }, (request) => {
     const patch = parse(UpdateAppSettingsRequestSchema, request.body);
     const storage = patch.recordings?.storage;
-    if (storage !== undefined) validateStorageRefs(ctx, storage);
+    if (storage !== undefined) {
+      // Picking a different SMB login (a shared credential) needs shared vault access.
+      const before = ctx.settings.get().recordings.storage;
+      const credentialOf = (s: typeof before): string | null =>
+        s.type === "smb" ? s.credentialId : null;
+      if (storage.type === "smb" && credentialOf(storage) !== credentialOf(before)) {
+        assertSharedVaultAccess(ctx, request);
+      }
+      validateStorageRefs(ctx, storage);
+    }
     const { settings, changed } = ctx.settings.update(patch, authOf(request).user.id);
     auditFor(
       ctx,

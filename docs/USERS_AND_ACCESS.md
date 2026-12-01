@@ -6,12 +6,12 @@ when an existing install is upgraded (including the Docker image).
 
 ## Roles at a glance
 
-| Who             | Can do                                                                                                                                                                                            |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Superuser (one) | Everything an admin can, plus: make or remove admins, change other admins, reset or remove anyone's vault access, transfer the superuser role. Signs in with e-mail (or username).                |
-| Admin           | Users, settings, audit, export, user groups and device access. Sees every device. Gives vault access to users who have none. Once a superuser exists, cannot touch the superuser or other admins. |
-| Operator        | Opens sessions and manages the devices and groups allocated to them (and any they add or import).                                                                                                 |
-| Viewer          | Read-only, and only for allocated devices. Can be given vault access (read-only service panels use saved SSH logins).                                                                             |
+| Who             | Can do                                                                                                                                                                                                                                 |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Superuser (one) | Everything an admin can, plus: make or remove admins, change other admins, give, reset or remove anyone's shared vault access, transfer the superuser role. Signs in with e-mail (or username).                                        |
+| Admin           | Users, settings, audit, export, user groups and device access. Sees every device. Manages shared credentials only if the superuser gave them shared vault access. Once a superuser exists, cannot touch the superuser or other admins. |
+| Operator        | Opens sessions and manages the devices and groups allocated to them (and any they add or import).                                                                                                                                      |
+| Viewer          | Read-only, and only for allocated devices. Can be given vault access (read-only service panels use saved SSH logins).                                                                                                                  |
 
 Admins cannot demote, disable, reset the password, 2FA or vault access of, or delete the superuser.
 See [Disable or delete a user](#disable-or-delete-a-user).
@@ -30,8 +30,9 @@ Users → the user's row has two options:
 What stays: the audit log is append-only, so their entries remain and still show their username;
 the deletion itself is logged as `user.delete` with their username and role. Session recordings
 and vulnerability-scan reports they made are kept and keep their name (the Recordings list shows
-"deleted user _name_"). Credentials they saved belong to the shared vault, so everyone else with
-vault access can still use them.
+"deleted user _name_"). Shared credentials they saved belong to the shared vault, so everyone else
+with vault access can still use them. Their **personal vault** (My credentials) is deleted with
+them; the `user.delete` audit entry records how many personal logins were removed.
 
 Rules (the same as for disabling):
 
@@ -39,7 +40,8 @@ Rules (the same as for disabling):
 - Once a superuser exists, only the superuser can delete another admin.
 - The last active admin, and the last active local admin, cannot be deleted.
 - **Vault safety:** someone who holds the **only** copy of the vault key cannot be deleted, because
-  every saved credential would become unreadable for good. Give another user vault access first.
+  every saved credential would become unreadable for good. Give another user vault access first,
+  or make a **vault recovery key** (Settings), which lifts this block.
 - **AD/LDAP users:** deleting removes only the PitikaConsole account. If their directory groups
   still give them access, their next sign-in creates a new account; remove them from those groups
   (or disable them instead) to keep them out.
@@ -66,16 +68,20 @@ How it works:
 Giving access:
 
 1. The new user signs in (they see "You have no vault access yet").
-2. An admin with an unlocked vault, or the superuser, opens **Users** and clicks **Give vault
-   access**. A temporary master password is shown **once**. Hand it over privately.
+2. The **superuser** (with an unlocked vault) opens **Users** and clicks **Give shared vault
+   access**. Admins cannot give or remove it. A temporary master password is shown **once**. Hand
+   it over privately.
 3. At the first unlock the user must choose their own master password (it is checked against the
    master password policy and cannot equal the temporary one).
 
-Resetting access (forgotten master password): only the **superuser** can click **Reset master
-password** or **Remove vault access**. The old copy stops working immediately and that user's
-unlocked sessions are locked. Without a designated superuser, a forgotten master password can only
-be fixed after one is designated. The superuser's own access cannot be reset by anyone else, so
-the superuser must keep their master password safe.
+Resetting access (forgotten master password): only the **superuser** can click **Reset vault
+password** (for anyone, their own included) or **Remove shared vault access** (not their own). The old password stops
+working immediately and that user's unlocked sessions are locked; a temporary master password is
+shown once and must be changed at the next unlock. With the **vault recovery key** the user's
+personal credentials are kept; without it their personal vault is emptied (typed confirmation).
+Without a designated superuser, a forgotten master password can only be fixed after one is
+designated. Details, the personal vault and the recovery key:
+[SIGN_IN_AND_PERSONAL_VAULT.md](SIGN_IN_AND_PERSONAL_VAULT.md).
 
 ## Password complexity
 
@@ -210,9 +216,10 @@ The database migration (`0007_users_vault_access`) runs automatically at start. 
 - **Device access:** a built-in **Everyone** group (every user) gets **All devices**, so operators
   and viewers keep seeing everything. To start allocating, add your own rules and then remove the
   Everyone → All devices rule.
-- **Vault:** the old master password keeps working **for admins**: the first time an admin unlocks
-  with it, it becomes that admin's own master password. Operators and viewers need access given
-  from Users (temporary password, changed at first unlock). When every admin has their own copy,
+- **Vault:** the old master password keeps working for the superuser, and for admins only until a
+  superuser is designated: the first time they unlock with it, it becomes their own master
+  password. Everyone else needs access given by the superuser from Users (temporary password,
+  changed at first unlock). When every admin has their own copy,
   retire the old shared password under Settings → **Old shared master password**.
 - **Superuser:** designate one in Settings (yellow box) as soon as possible; without one, nobody
   can reset a forgotten master password.
@@ -223,6 +230,22 @@ The database migration (`0007_users_vault_access`) runs automatically at start. 
 - **2FA policy** (migration `0010_mfa_policy`): nothing changes until the superuser saves a policy
   in Settings → Two-factor authentication; until then the old rule (everyone under Compose / LAN)
   is the starting default.
+- **Sign in with and personal vaults** (migration `0011_credential_modes`): every existing
+  connection becomes **Shared password** with the credential it had, so nothing breaks. Adding,
+  changing and deleting shared credentials is now admins and the superuser only. People with
+  shared access get a personal vault at their next unlock. The superuser should make a **vault
+  recovery key** (Settings) and keep it offline. **AD password** connections need people to sign
+  in with AD; after a server restart they are asked for their AD password again at connect.
+- **Shared vault access is now given and removed by the superuser only**, and every shared
+  credential page, picker and route checks it (not just the role). Anyone already granted keeps
+  it. After upgrading, admins who should manage shared passwords but have no access need the
+  superuser to give it to them (Users → **Give shared vault access**). Without access the shared
+  options disappear for that account; details in
+  [SIGN_IN_AND_PERSONAL_VAULT.md](SIGN_IN_AND_PERSONAL_VAULT.md#shared-vault-access-given-and-removed-by-the-superuser-only).
+- **A locked vault hides credentials.** Even with access, shared credentials (and your own My
+  credentials) can only be listed, added, changed or deleted while the vault is unlocked in that
+  browser session. Locked, the pages show only an **Unlock** button and the API refuses with
+  `423 vault_locked`. Deleting a credential asks for its label to be typed to confirm.
 
 ### Docker image / Compose
 
@@ -238,8 +261,11 @@ first with `deploy/scripts/backup.sh` (see DEPLOY.md). Then, in the browser:
 
 1. Sign in as an admin and unlock the vault with the **old** master password (it becomes yours).
 2. Settings → designate the superuser (local admin + e-mail).
-3. Users → **Give vault access** to each operator/viewer who needs saved credentials.
+3. Superuser: Users → **Give shared vault access** to each admin, operator or viewer who needs
+   shared credentials.
 4. Settings → choose the password policies; optionally set up SMTP and press **Test**.
-5. Each admin unlocks once with the old password (or is given access), then Settings → **Retire
-   it**.
+5. Once a superuser exists, only the superuser can still use the old password; give the other
+   admins access from Users, then Settings → **Retire it**.
 6. Everyone with 2FA: Account security → **New recovery codes**.
+7. Superuser: Settings → **Vault recovery key** → **Make a recovery key**, store it offline, then
+   ask everyone to unlock once so their personal vaults are covered.

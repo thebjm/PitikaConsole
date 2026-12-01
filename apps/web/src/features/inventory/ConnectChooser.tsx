@@ -63,6 +63,11 @@ export function ConnectChooser({
   const services = serviceSources(device).filter(
     (s) => (s.kind === "systemd" || s.kind === "windows") && sshIds.has(s.connectionId),
   );
+  const SIGN_IN_SHORT = {
+    ad: "your AD login",
+    personal: "your own login",
+    ask: "asks for a login",
+  } as const;
   const credentialLabel = (id: string | null): string | null => {
     if (id === null) return null;
     return credentials?.find((c) => c.id === id)?.label ?? "saved credential";
@@ -140,7 +145,10 @@ export function ConnectChooser({
       ) : (
         entries.map(({ connection, disabledReason }) => {
           const url = connection.protocol === "web" ? webUrl(connection, device.host) : null;
-          const credential = credentialLabel(connection.credentialId);
+          const credential =
+            connection.signIn === "shared"
+              ? credentialLabel(connection.credentialId)
+              : SIGN_IN_SHORT[connection.signIn];
           const detail = [
             url ?? `port ${String(connection.port)}`,
             credential,

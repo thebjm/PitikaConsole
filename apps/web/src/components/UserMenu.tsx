@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient, queryKeys } from "../lib/api";
-import { useHasRole, useSession } from "../lib/session";
+import { useHasRole, useSession, useSharedVaultAccess } from "../lib/session";
 import { useAboutStore } from "../stores/about";
 import { usePreferencesStore } from "../stores/preferences";
 import { useWorkspaceStore } from "../stores/workspace";
@@ -12,6 +12,7 @@ export function UserMenu() {
   const session = useSession();
   const isAdmin = useHasRole("admin");
   const isOperator = useHasRole("operator");
+  const sharedVaultAccess = useSharedVaultAccess();
   const openPanel = useWorkspaceStore((s) => s.openPanel);
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -71,11 +72,16 @@ export function UserMenu() {
           className="absolute right-0 z-30 mt-1 max-h-[calc(100dvh-4rem)] w-56 overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >
           {item("Devices", { id: "devices", component: "devices", title: "Devices" })}
-          {isOperator
-            ? item("Credentials", {
+          {item("My credentials", {
+            id: "myCredentials",
+            component: "myCredentials",
+            title: "My credentials",
+          })}
+          {isOperator && sharedVaultAccess
+            ? item("Shared credentials", {
                 id: "credentials",
                 component: "credentials",
-                title: "Credentials",
+                title: "Shared credentials",
               })
             : null}
           {isOperator

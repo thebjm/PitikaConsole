@@ -410,6 +410,61 @@ describe("SSH terminal tunnel", () => {
   });
 });
 
+describe('SSH with "Sign in with" modes', () => {
+  it("connects with a typed login (Ask every time) and a personal-vault login", async () => {
+    const h = await harness();
+    const created = await h.admin.post("/api/v1/devices", {
+      name: "ask-box",
+      host: "127.0.0.1",
+      osType: "linux",
+      connections: [
+        { protocol: "ssh", port: h.device.port, signIn: "ask" },
+        { protocol: "ssh", port: h.device.port, signIn: "personal" },
+      ],
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const [ask, personal] = created.json<{ connections: { id: string }[] }>().connections;
+    if (ask === undefined || personal === undefined) throw new Error("connections");
+    expect((await h.admin.post("/api/v1/sessions", { connectionId: ask.id })).statusCode).toBe(409);
+    const opened = await h.admin.post("/api/v1/sessions", {
+      connectionId: ask.id,
+      login: { username: "alice", password: PASSWORD },
+    });
+    expect(opened.statusCode, opened.body).toBe(201);
+    const t = await tunnel(h, opened.json<{ token: string }>().token);
+    await t.until(() => t.message("hostkey.prompt") !== undefined, "host key prompt");
+    t.sendJson({ type: "hostkey.answer", accept: true });
+    await t.until(() => t.has((m) => m.type === "status" && m.state === "ready"), "ready");
+    t.socket.close();
+    await t.until(() => t.closeCode !== null, "closed");
+
+    const mine = await h.admin.post("/api/v1/me/credentials", {
+      label: "my alice",
+      username: "alice",
+      secretType: "password",
+      secret: PASSWORD,
+    });
+    expect(mine.statusCode, mine.body).toBe(201);
+    const pick = await h.admin.post("/api/v1/sessions", {
+      connectionId: personal.id,
+      personalCredentialId: mine.json<{ id: string }>().id,
+    });
+    expect(pick.statusCode, pick.body).toBe(201);
+    const t2 = await tunnel(h, pick.json<{ token: string }>().token);
+    await t2.until(() => t2.has((m) => m.type === "status" && m.state === "ready"), "ready 2");
+    await t2.until(() => t2.output.includes("welcome"), "banner");
+    t2.socket.close();
+    await t2.until(() => t2.closeCode !== null, "closed 2");
+
+    const actions = await auditActions(h.admin);
+    const opens = actions.filter((a) => a.action === "session.open" && a.result === "success");
+    expect(opens.map((a) => (a.detail as { signIn?: string }).signIn)).toEqual(
+      expect.arrayContaining(["ask", "personal"]),
+    );
+    expect(JSON.stringify(actions)).not.toContain(PASSWORD);
+  });
+});
+
 describe("SSH sessions: roles, limits and lifecycle", () => {
   it("lets viewers read nothing session-related and checks config and vault before connecting", async () => {
     const h = await harness({ PITIKA_SSH_MAX_SESSIONS_PER_USER: "2" });

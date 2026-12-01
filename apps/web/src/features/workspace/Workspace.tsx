@@ -14,6 +14,7 @@ import { UsersPanel } from "../admin/UsersPanel";
 import { AccessPanel } from "../admin/AccessPanel";
 import { SecurityPanel } from "../auth/SecurityPanel";
 import { CredentialsPanel } from "../inventory/CredentialsPanel";
+import { MyCredentialsPanel } from "../vault/MyCredentialsPanel";
 import { DevicePanel } from "../inventory/DevicePanel";
 import { DevicesPanel } from "../inventory/DevicesPanel";
 import { RemotePanel } from "../remote/RemotePanel";
@@ -43,6 +44,7 @@ const components: Record<
   device: DevicePanel,
   devices: DevicesPanel,
   credentials: CredentialsPanel,
+  myCredentials: MyCredentialsPanel,
   users: UsersPanel,
   access: AccessPanel,
   audit: AuditPanel,

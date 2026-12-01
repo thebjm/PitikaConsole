@@ -3,7 +3,20 @@ import { IdSchema, TimestampSchema } from "./domain.js";
 
 // ───────────────────────────── Sessions ─────────────────────────────
 
-export const CreateSessionRequestSchema = z.object({ connectionId: IdSchema });
+/** Typed at connect for "ask" (or AD / personal when nothing is saved). Never stored. */
+export const ConnectLoginSchema = z.object({
+  username: z.string().trim().min(1).max(256),
+  password: z.string().min(1).max(4096),
+});
+export type ConnectLogin = z.infer<typeof ConnectLoginSchema>;
+
+export const CreateSessionRequestSchema = z.object({
+  connectionId: IdSchema,
+  /** "ask" connections, or the AD password when the server no longer holds it. */
+  login: ConnectLoginSchema.optional(),
+  /** "personal" connections: use this login from your personal vault (and remember the choice). */
+  personalCredentialId: IdSchema.optional(),
+});
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;
 
 export const TunnelSessionStateSchema = z.enum(["pending", "connecting", "ready", "closed"]);

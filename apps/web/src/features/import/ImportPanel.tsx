@@ -15,6 +15,7 @@ import type {
 } from "@pitikaconsole/shared";
 import { Button, ErrorText, FilePicker, SelectField, TextArea } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
+import { useSharedCredentials } from "../../lib/sharedCredentials";
 import { useHasRole } from "../../lib/session";
 
 const FORMAT_HELP: Record<ImportFormat, string> = {
@@ -83,11 +84,7 @@ export function ImportPanel() {
   const [defaultGroup, setDefaultGroup] = useState("");
   const [result, setResult] = useState<ImportCommitResponse | null>(null);
 
-  const credentials = useQuery({
-    queryKey: queryKeys.credentials,
-    queryFn: ({ signal }) => apiClient.listCredentials(signal),
-    enabled: isOperator,
-  });
+  const credentials = useSharedCredentials(isOperator);
   const groups = useQuery({
     queryKey: queryKeys.groups,
     queryFn: ({ signal }) => apiClient.listGroups(signal),
@@ -394,7 +391,11 @@ export function ImportPanel() {
                                 setCredential(row.key, index, e.target.value);
                               }}
                             >
-                              <option value="">No credential</option>
+                              <option value="">
+                                {credentials.locked
+                                  ? "Unlock the vault to choose"
+                                  : "No credential"}
+                              </option>
                               {(credentials.data ?? []).map((cred) => (
                                 <option key={cred.id} value={cred.id}>
                                   {cred.label}

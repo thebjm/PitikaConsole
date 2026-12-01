@@ -78,6 +78,13 @@
       "when": 1796032939900,
       "tag": "0010_mfa_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796097389915,
+      "tag": "0011_credential_modes",
+      "breakpoints": true
     }
   ]
 }

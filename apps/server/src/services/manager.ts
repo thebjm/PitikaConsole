@@ -3,6 +3,7 @@
 // single-use WebSocket tickets. Secrets are decrypted here and never leave the server.
 import type { Duplex } from "node:stream";
 import { runInVaultSession } from "../vault/scope.js";
+import { EPHEMERAL_PREFIX } from "../signin/memory.js";
 import { StringDecoder } from "node:string_decoder";
 import type { ClientChannel } from "ssh2";
 import type { WebSocket } from "ws";
@@ -131,8 +132,16 @@ export interface ServiceManagerOptions {
   logTailLines: number;
   logMaxLinesPerSecond: number;
   logMaxMs: number;
+  /**
+   * The connection as the person asking should use it: AD / personal / typed-in sign-in swap in
+   * an in-memory credential (signin/resolver.ts). Unset = connections as saved.
+   */
+  signInFor?: (connection: Connection) => Connection;
   now?: () => number;
 }
+
+const isEphemeral = (credentialId: string | null): boolean =>
+  credentialId?.startsWith(EPHEMERAL_PREFIX) === true;
 
 /** A connection resolved into "how to reach the services". No secrets yet. */
 /** Windows services over WinRM (WS-Management), no SSH involved. */
@@ -347,7 +356,8 @@ export class ServiceManager {
 
   /** Which services a connection gives access to. Throws ServiceError / HttpError 404. */
   resolve(connectionId: string): Source {
-    const connection = this.options.inventory.getConnection(connectionId);
+    const saved = this.options.inventory.getConnection(connectionId);
+    const connection = this.options.signInFor?.(saved) ?? saved;
     const device = this.options.inventory.getDevice(connection.deviceId);
     if (connection.protocol === "ssh") {
       const kind = sshServiceKind(device, connection.options);
@@ -405,7 +415,7 @@ export class ServiceManager {
         device,
         connection,
         mode: "ssh",
-        sshConnection: { ...chosen, options: chosen.options },
+        sshConnection: this.options.signInFor?.(chosen) ?? { ...chosen, options: chosen.options },
         socketPath: options.socketPath ?? DEFAULT_DOCKER_SOCKET,
       };
     }
@@ -421,7 +431,7 @@ export class ServiceManager {
       if (connection.credentialId === null) {
         throw new ServiceError(
           "config_invalid",
-          "WinRM needs a credential (user name + password). Pick one on the connection in Edit device.",
+          'WinRM needs a credential (user name + password). Pick one on the connection in Edit device, or choose another "Sign in with".',
         );
       }
       return {
@@ -463,7 +473,10 @@ export class ServiceManager {
       if (error instanceof SshConfigError) throw new ServiceError("config_invalid", error.message);
       throw error;
     }
-    if (this.options.isVaultLocked())
+    const needsVault = [planRef.target, planRef.jump].some(
+      (hop) => hop !== null && !isEphemeral(hop.credentialId),
+    );
+    if (needsVault && this.options.isVaultLocked())
       throw new ServiceError(
         "vault_locked",
         "The vault is locked. Unlock it with your own master password first.",
@@ -601,7 +614,7 @@ export class ServiceManager {
       return null;
     }
     if (secretType !== "password") return null;
-    if (this.options.isVaultLocked())
+    if (!isEphemeral(connection.credentialId) && this.options.isVaultLocked())
       throw new ServiceError(
         "vault_locked",
         "The vault is locked. Unlock it with your own master password first.",
@@ -749,7 +762,7 @@ export class ServiceManager {
         "vault_locked",
         "The vault is locked. Unlock it with your own master password first.",
       );
-    if (this.options.isVaultLocked()) throw vaultLocked();
+    if (!isEphemeral(credentialId) && this.options.isVaultLocked()) throw vaultLocked();
     let credential;
     try {
       credential = this.options.inventory.getCredential(credentialId);
@@ -1124,8 +1137,13 @@ export class ServiceManager {
     this.assertName(source.kind, name);
     // Only journalctl through sudo can use it; anything else drops it right here.
     const usesSudo = source.kind === "systemd" && source.sudo;
+    const usedCredential =
+      "sshConnection" in source
+        ? source.sshConnection.credentialId
+        : source.connection.credentialId;
     if (
       this.options.isVaultLocked() &&
+      !isEphemeral(usedCredential) &&
       (source.kind !== "docker" || source.mode === "ssh" || source.connection.credentialId !== null)
     ) {
       throw new ServiceError(

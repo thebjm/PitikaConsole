@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { IDockviewPanelProps } from "dockview-react";
 import type { Device } from "@pitikaconsole/shared";
 import { apiClient, queryKeys } from "../../lib/api";
-import { useHasRole } from "../../lib/session";
+import { useSharedCredentials } from "../../lib/sharedCredentials";
+import { useHasRole, useSharedVaultAccess } from "../../lib/session";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useDeviceStatusStore } from "../../stores/deviceStatus";
 import { connectionLabel } from "../../lib/inventory";
@@ -24,6 +25,9 @@ const toInput = (c: ConnectionResult) => ({
   protocol: c.protocol,
   ...(c.port !== undefined ? { port: c.port } : {}),
   credentialId: c.credentialId,
+  signIn: c.signIn,
+  adUsernameFormat: c.adUsernameFormat,
+  adDomain: c.adDomain,
   options: c.options,
 });
 
@@ -41,6 +45,9 @@ async function syncConnections(device: Device, wanted: ConnectionResult[]): Prom
         before.protocol !== connection.protocol ||
         (connection.port !== undefined && before.port !== connection.port) ||
         before.credentialId !== connection.credentialId ||
+        before.signIn !== connection.signIn ||
+        before.adUsernameFormat !== connection.adUsernameFormat ||
+        before.adDomain !== connection.adDomain ||
         JSON.stringify(before.options) !== JSON.stringify(connection.options);
       if (changed) await apiClient.updateConnection(connection.id, toInput(connection));
     } else {
@@ -60,11 +67,8 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
     queryKey: queryKeys.groups,
     queryFn: ({ signal }) => apiClient.listGroups(signal),
   });
-  const credentials = useQuery({
-    queryKey: queryKeys.credentials,
-    queryFn: ({ signal }) => apiClient.listCredentials(signal),
-    enabled: canEdit,
-  });
+  const sharedAccess = useSharedVaultAccess();
+  const credentials = useSharedCredentials(canEdit);
   const allDevices = useQuery({
     queryKey: queryKeys.devices(),
     queryFn: ({ signal }) => apiClient.listDevices({}, signal),
@@ -157,7 +161,9 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
               >
                 Open {PROTOCOL_LABELS[c.protocol]}
                 {c.port !== DEFAULT_PORTS[c.protocol] ? ` :${String(c.port)}` : ""}
-                {c.credentialId === null && needsCredential(c.protocol) ? " (no credential)" : ""}
+                {c.credentialId === null && c.signIn === "shared" && needsCredential(c.protocol)
+                  ? " (no credential)"
+                  : ""}
               </button>
             ))}
         </div>
@@ -176,6 +182,8 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
           credentials={credentials.data ?? []}
           jumpTargets={jumpTargets}
           readOnly={!canEdit}
+          sharedAccess={sharedAccess}
+          sharedLocked={credentials.locked}
           submitting={save.isPending}
           error={save.error ?? remove.error}
           onSubmit={(result) => {

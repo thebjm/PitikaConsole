@@ -33,6 +33,9 @@ import type { AccessService } from "./access/service.js";
 import type { MailService } from "./mail/service.js";
 import type { BrandingService } from "./branding/service.js";
 import type { MfaPolicyStore } from "./auth/mfa-policy.js";
+import type { SignInMemory } from "./signin/memory.js";
+import type { SignInResolver } from "./signin/resolver.js";
+import type { PersonalCredentialStore } from "./vault/personal-store.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -76,6 +79,12 @@ export interface AppContext {
   branding: BrandingService;
   /** Two-factor authentication policy (superuser). */
   mfaPolicy: MfaPolicyStore;
+  /** In-memory AD pass-through and per-connection logins ("Sign in with"). */
+  signin: SignInMemory;
+  /** Works out the login a connection uses for the person connecting. */
+  signinResolver: SignInResolver;
+  /** Each user's own personal-vault logins. */
+  personal: PersonalCredentialStore;
   /** End open tunnels to devices their user may no longer access (after a grant is removed). */
   closeUnauthorizedSessions: () => void;
   cookieName: string;
@@ -201,6 +210,60 @@ export function requireRole(ctx: AppContext, minimum: Role): preHandlerAsyncHook
   };
 }
 
+/**
+ * Shared vault access: the user holds their own copy of the shared vault key (given by the
+ * superuser). A pending grant (taken up at their next unlock) does not count yet. Without it
+ * nobody, admins included, can see, add, change, delete or attach shared credentials.
+ */
+export function hasSharedVaultAccess(ctx: AppContext, userId: string): boolean {
+  const state = ctx.vault.accessState(userId);
+  return state === "active" || state === "must_change";
+}
+
+export const NO_SHARED_VAULT_ACCESS_MESSAGE =
+  "You don't have shared vault access. Only the superuser can give it.";
+
+export const SHARED_VAULT_LOCKED_MESSAGE = "Unlock the vault to see or manage shared credentials.";
+
+/**
+ * Throws 403 no_shared_vault_access (audited) when the caller has no shared vault access, and
+ * 423 vault_locked when they have it but the shared vault is not unlocked in this browser session:
+ * listing, adding, changing, deleting or attaching shared credentials all need the shared key in
+ * memory for this session, not just a grant.
+ */
+export function assertSharedVaultAccess(ctx: AppContext, request: FastifyRequest): void {
+  const auth = request.auth;
+  if (auth === null) throw unauthorized();
+  if (hasSharedVaultAccess(ctx, auth.user.id)) {
+    if (ctx.vault.isLocked(auth.session.id)) {
+      throw new HttpError(423, "vault_locked", SHARED_VAULT_LOCKED_MESSAGE);
+    }
+    return;
+  }
+  ctx.audit.record({
+    action: "access.denied",
+    result: "denied",
+    userId: auth.user.id,
+    username: auth.user.username,
+    target: `${request.method} ${request.routeOptions.url ?? request.url.split("?")[0] ?? ""}`,
+    detail: { required: "shared_vault_access" },
+    clientIp: request.ip,
+  });
+  throw forbidden(NO_SHARED_VAULT_ACCESS_MESSAGE, "no_shared_vault_access");
+}
+
+/** Role check plus shared vault access (for the shared credential routes). */
+export function requireSharedVaultAccess(
+  ctx: AppContext,
+  minimum: Role,
+): preHandlerAsyncHookHandler[] {
+  // eslint-disable-next-line @typescript-eslint/require-await -- Fastify wants an async hook here.
+  const shared: preHandlerAsyncHookHandler = async (request) => {
+    assertSharedVaultAccess(ctx, request);
+  };
+  return [requireRole(ctx, minimum), shared];
+}
+
 /** For the MFA endpoints: any session in one of the listed states. */
 export function requireSessionState(states: SessionState[]): preHandlerAsyncHookHandler {
   // eslint-disable-next-line @typescript-eslint/require-await -- Fastify wants an async hook here.
@@ -220,6 +283,18 @@ export function authOf(request: FastifyRequest): ResolvedSession {
 }
 
 /** Audit helper with the actor and client IP filled in from the request. */
+/** Who is connecting, for "Sign in with" (signin/resolver.ts). */
+export function signInActorOf(request: FastifyRequest) {
+  const auth = authOf(request);
+  return {
+    userId: auth.user.id,
+    sessionId: auth.session.id,
+    username: auth.user.username,
+    source: auth.user.source,
+    externalDn: auth.user.externalDn,
+  };
+}
+
 export function auditFor(ctx: AppContext, request: FastifyRequest) {
   return (event: Omit<Parameters<AuditLog["record"]>[0], "userId" | "username" | "clientIp">) => {
     ctx.audit.record({

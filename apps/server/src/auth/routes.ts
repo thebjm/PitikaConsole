@@ -179,7 +179,19 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
       throw unauthorized("Invalid username or password", "invalid_credentials");
     }
     // An existing session for this browser is replaced, never reused.
-    if (request.auth !== null) ctx.auth.deleteSession(request.auth.session.id);
+    if (request.auth !== null) {
+      ctx.signin.forgetSession(request.auth.session.id);
+      ctx.auth.deleteSession(request.auth.session.id);
+    }
+    // "Sign in with: AD password" connections: keep the AD password for this session, in memory
+    // only (sealed; never written to disk, never logged or audited).
+    if (outcome.via === "ldap") {
+      ctx.signin.rememberDirectoryPassword(
+        sha256Hex(outcome.token),
+        outcome.user.username,
+        body.password,
+      );
+    }
     const detail = loginDetail(outcome);
     ctx.audit.record({
       action: outcome.state === "mfa_pending" ? "login.password" : "login",
@@ -230,6 +242,7 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
     const auth = request.auth;
     if (auth !== null) {
       ctx.vault.lockSession(auth.session.id, "signed_out");
+      ctx.signin.forgetSession(auth.session.id);
       ctx.auth.deleteSession(auth.session.id);
       ctx.hub.closeWhere((client) => client.sessionId === auth.session.id);
       ctx.audit.record({

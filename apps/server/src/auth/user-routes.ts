@@ -3,19 +3,34 @@ import {
   API_ROUTES,
   CreateUserRequestSchema,
   IdSchema,
+  ResetVaultPasswordRequestSchema,
   UpdateUserRequestSchema,
 } from "@pitikaconsole/shared";
-import type { GrantVaultAccessResponse, User } from "@pitikaconsole/shared";
+import type {
+  GrantVaultAccessResponse,
+  ResetVaultPasswordResponse,
+  User,
+} from "@pitikaconsole/shared";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { auditFor, authOf, parse, requireRole } from "../context.js";
-import { conflict, forbidden, notFound } from "../lib/errors.js";
-import { VaultLockedError } from "../vault/vault.js";
+import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
+import { InvalidRecoveryKeyError, VaultLockedError, VaultResetError } from "../vault/vault.js";
 
 const IdParams = z.object({ id: IdSchema });
 
 export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx }, done) => {
   const admin = { preHandler: requireRole(ctx, "admin") };
+  /** Tell every open browser session of this user to refetch (menus follow shared access). */
+  const notifyVaultChange = (userId: string): void => {
+    for (const locked of [true, false]) {
+      ctx.hub.broadcastWhere(
+        { type: "vault.state", locked },
+        (client) =>
+          client.userId === userId && ctx.vault.isSessionLocked(client.sessionId) === locked,
+      );
+    }
+  };
 
   app.get(API_ROUTES.users, admin, () => ({
     items: ctx.auth.listUsers().map((row) => ctx.auth.toUser(row)),
@@ -92,10 +107,12 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
     const target = ctx.auth.assertCanDelete(id, actor);
     if (ctx.vault.isOnlyKeyHolder(id)) {
       throw conflict(
-        `${target.username} holds the only copy of the vault key. Give someone else vault access first, or every saved credential becomes unreadable.`,
+        `${target.username} holds the only copy of the shared vault key. Give someone else vault access first (or make a vault recovery key in Settings), or every shared credential becomes unreadable.`,
         "vault_last_key",
       );
     }
+    const personalCount = ctx.personal.count(id);
+    // Their personal vault (key and logins) goes with them: rows cascade on the user.
     const deleted = ctx.auth.deleteUser(id, actor);
     ctx.vault.lockUser(id, "signed_out");
     ctx.hub.closeWhere((client) => client.userId === id);
@@ -107,7 +124,12 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
       action: "user.delete",
       result: "success",
       target: `user:${id}`,
-      detail: { username: deleted.username, role: deleted.role, source: deleted.source },
+      detail: {
+        username: deleted.username,
+        role: deleted.role,
+        source: deleted.source,
+        personalCredentialsRemoved: personalCount,
+      },
     });
     return reply.code(204).send();
   });
@@ -115,9 +137,8 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
   /**
    * Give a user vault access (their own master password), or reset it: the server seals the vault
    * key for them with a new temporary master password, shown once here; they must replace it at
-   * their first unlock. First-time access: the superuser or an admin. Resetting someone who
-   * already has access, or revoking it: only the superuser. Either way the caller's own vault
-   * must be unlocked in this session (their copy of the key is what gets sealed).
+   * their first unlock. Only the superuser gives, resets or removes shared vault access, and
+   * their own vault must be unlocked in this session (their copy of the key is what gets sealed).
    */
   app.post(
     `${API_ROUTES.users}/:id/vault-access`,
@@ -129,11 +150,12 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
       if (target === undefined) throw notFound("No such user");
       const existing = ctx.vault.accessState(id);
       const superuser = ctx.auth.findSuperuser();
-      if (existing !== "none" && !auth.user.isSuperuser) {
+      // Shared vault access is the superuser's call alone: giving it, resetting it, removing it.
+      if (!auth.user.isSuperuser) {
         throw forbidden(
           superuser === undefined
-            ? "Only the superuser can reset someone's master password. Designate the superuser in Settings first."
-            : "Only the superuser can reset someone's master password",
+            ? "Only the superuser can give shared vault access. Designate the superuser in Settings first."
+            : "Only the superuser can give shared vault access",
           "superuser_required",
         );
       }
@@ -143,7 +165,7 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
           "superuser_protected",
         );
       }
-      let temporaryMasterPassword: string;
+      let temporaryMasterPassword: string | null;
       try {
         temporaryMasterPassword = await ctx.vault.grantAccess(
           auth.session.id,
@@ -166,8 +188,87 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
         action: existing === "none" ? "vault.access.grant" : "vault.access.reset",
         result: "success",
         target: `user:${id}`,
+        // Someone who already has a personal vault takes up access at their next unlock.
+        ...(temporaryMasterPassword === null ? { detail: { pending: true } } : {}),
       });
+      notifyVaultChange(id);
       return { temporaryMasterPassword };
+    },
+  );
+
+  /**
+   * Reset a forgotten master password (anyone, the superuser included): the person gets a
+   * temporary one, shown once here, and must choose their own at their next unlock. With the
+   * vault recovery key their personal credentials are kept; without it their personal vault is
+   * emptied, which must be confirmed by typing their username. Superuser only.
+   */
+  app.post(
+    `${API_ROUTES.users}/:id/vault-reset`,
+    admin,
+    async (request): Promise<ResetVaultPasswordResponse> => {
+      const { id } = parse(IdParams, request.params);
+      const auth = authOf(request);
+      if (!auth.user.isSuperuser) {
+        throw forbidden(
+          "Only the superuser can reset someone's master password",
+          "superuser_required",
+        );
+      }
+      const target = ctx.auth.findUser(id);
+      if (target === undefined) throw notFound("No such user");
+      if (!ctx.vault.hasMasterPassword(id)) {
+        throw conflict(`${target.username} has no master password to reset`, "vault_no_access");
+      }
+      const body = parse(ResetVaultPasswordRequestSchema, request.body);
+      const confirmed =
+        body.confirmEmpty !== undefined &&
+        body.confirmEmpty.trim().toLowerCase() === target.username.toLowerCase();
+      const personalCount = ctx.personal.count(id);
+      if (body.recoveryKey === undefined && personalCount > 0 && !confirmed) {
+        throw badRequest(
+          `Without the recovery key ${target.username}'s personal vault is emptied (${String(personalCount)} saved logins). Type their username to confirm.`,
+          "confirmation_required",
+        );
+      }
+      const audit = auditFor(ctx, request);
+      let result;
+      try {
+        result = await ctx.vault.resetMasterPassword(auth.session.id, id, {
+          ...(body.recoveryKey === undefined ? {} : { recoveryKey: body.recoveryKey }),
+          allowEmpty: confirmed || personalCount === 0,
+        });
+      } catch (error) {
+        if (error instanceof InvalidRecoveryKeyError) {
+          audit({
+            action: "vault.reset",
+            result: "failure",
+            target: `user:${id}`,
+            detail: { reason: "invalid_key" },
+          });
+          throw badRequest("That is not this vault's recovery key", "invalid_recovery_key");
+        }
+        if (error instanceof VaultResetError) {
+          throw conflict(
+            error.code === "personal_not_covered"
+              ? `${error.message} Type ${target.username}'s username to go ahead and empty it.`
+              : error.message,
+            error.code,
+          );
+        }
+        throw error;
+      }
+      audit({
+        action: "vault.reset",
+        result: "success",
+        target: `user:${id}`,
+        detail: {
+          withRecoveryKey: body.recoveryKey !== undefined,
+          personalKept: result.personalKept,
+          personalRemoved: result.personalRemoved,
+          shared: result.shared,
+        },
+      });
+      return result;
     },
   );
 
@@ -187,6 +288,7 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
       ctx,
       request,
     )({ action: "vault.access.revoke", result: "success", target: `user:${id}` });
+    notifyVaultChange(id);
     return reply.code(204).send();
   });
 

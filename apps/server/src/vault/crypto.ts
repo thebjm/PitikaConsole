@@ -115,3 +115,49 @@ export function openString(key: Uint8Array, blob: Uint8Array, context: string): 
 export function wipe(bytes: Uint8Array): void {
   sodium.memzero(bytes);
 }
+
+// ───────────── Public-key sealing (personal vaults, vault recovery key) ─────────────
+
+export interface BoxKeyPair {
+  publicKey: Uint8Array;
+  privateKey: Uint8Array;
+}
+
+/**
+ * A deterministic X25519 key pair from 32 bytes of secret key material, so a personal key (or the
+ * recovery key) is all that needs keeping: the pair can always be re-derived from it.
+ */
+export function boxKeyPairFrom(secret: Uint8Array, purpose: string): BoxKeyPair {
+  const seed = sodium.crypto_generichash(
+    sodium.crypto_box_SEEDBYTES,
+    secret,
+    sodium.from_string(purpose.padEnd(16, ".").slice(0, 64)),
+  );
+  try {
+    const pair = sodium.crypto_box_seed_keypair(seed);
+    return { publicKey: pair.publicKey, privateKey: pair.privateKey };
+  } finally {
+    sodium.memzero(seed);
+  }
+}
+
+/** Anonymous sealed box (X25519 + XSalsa20-Poly1305): only the private key holder can open it. */
+export function sealTo(publicKey: Uint8Array, plaintext: Uint8Array): Buffer {
+  return Buffer.from(sodium.crypto_box_seal(plaintext, publicKey));
+}
+
+export function openSealed(pair: BoxKeyPair, blob: Uint8Array): Uint8Array {
+  try {
+    return sodium.crypto_box_seal_open(blob, pair.publicKey, pair.privateKey);
+  } catch {
+    throw new DecryptError();
+  }
+}
+
+export function randomKey(): Uint8Array {
+  return sodium.randombytes_buf(KEY_BYTES);
+}
+
+export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && sodium.memcmp(a, b);
+}

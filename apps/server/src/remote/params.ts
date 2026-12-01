@@ -94,6 +94,8 @@ export interface RemotePlanRef {
   deviceId: string;
   credentialId: string | null;
   username: string | null;
+  /** RDP domain from the sign-in (AD down-level); overrides the connection's domain option. */
+  domain: string | null;
   label: string;
   options: ConnectionOptions<RemoteProtocol>;
   clipboard: boolean;
@@ -211,6 +213,7 @@ export function resolveRemotePlan(
     deviceId: device.id,
     credentialId: credential?.id ?? null,
     username: username === "" ? null : username,
+    domain: credential === null ? null : (view.credentialDomain?.(credential.id) ?? null),
     label: hopLabel(device.name, device.host, connection.port),
     options,
     clipboard: options.clipboard,
@@ -260,7 +263,7 @@ export function buildRemoteParams(
     case "rdp": {
       const options = plan.options as ConnectionOptions<"rdp">;
       const fixed = options.width !== undefined && options.height !== undefined;
-      set("domain", options.domain?.trim());
+      set("domain", plan.domain ?? options.domain?.trim());
       set("security", options.security);
       set("ignore-cert", options.ignoreCert);
       set("width", fixed ? options.width : context.client.width);

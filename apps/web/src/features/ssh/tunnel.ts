@@ -6,6 +6,7 @@ import type {
   SshHostKeyPrompt,
 } from "@pitikaconsole/shared";
 import { apiClient } from "../../lib/api";
+import { createSessionWithSignIn } from "../../lib/signIn";
 import { platform } from "../../platform";
 
 export type TunnelPhase =
@@ -36,6 +37,8 @@ export interface TunnelOptions {
   onState: (state: TunnelState) => void;
   createSession?: (connectionId: string) => Promise<CreateSessionResponse>;
   createSocket?: (url: string) => WebSocket;
+  /** Shown in the "Sign in with" login dialog. */
+  title?: string;
 }
 
 const PING_INTERVAL_MS = 25_000;
@@ -109,9 +112,11 @@ export class SshTunnel {
     this.update({ ...initialTunnelState, phase: "requesting" });
     let created: CreateSessionResponse;
     try {
-      created = await (this.options.createSession ?? ((id) => apiClient.createSession(id)))(
-        this.options.connectionId,
-      );
+      const create = this.options.createSession;
+      created =
+        create === undefined
+          ? await createSessionWithSignIn(this.options.connectionId, this.options.title ?? "SSH")
+          : await create(this.options.connectionId);
     } catch (error) {
       this.update({
         phase: "closed",

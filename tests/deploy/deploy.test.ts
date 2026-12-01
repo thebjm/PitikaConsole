@@ -278,6 +278,15 @@ describe("deploy/image supervisor and health check", () => {
     expect(Object.keys(spec.env).some((key) => key.startsWith("PITIKA_"))).toBe(false);
   });
 
+  it("gives the engine a writable home under /tmp, whatever HOME the container has", async () => {
+    const { engineCommand } = await load();
+    const spec = engineCommand({ HOME: "/home/node" }, "ld-musl-x86_64.so.1");
+    expect(spec.env.HOME).toBe("/tmp/engine-home");
+    const supervisor = read("deploy/image/supervisor.mjs");
+    expect(supervisor).toMatch(/mkdirSync\(ENGINE_HOME, \{ recursive: true, mode: 0o700 \}\)/);
+    expect(read("Dockerfile")).toMatch(/^\s+HOME=\/tmp \\$/m);
+  });
+
   it("starts the server from /app and backs off restarts up to 30 s", async () => {
     const { serverCommand, backoffMs } = await load();
     const spec = serverCommand({ PITIKA_TLS: "on" });

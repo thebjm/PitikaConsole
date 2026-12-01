@@ -288,7 +288,7 @@ export type MfaEmailResetConfirm = z.infer<typeof MfaEmailResetConfirmSchema>;
 
 // ───────────────────────────── Vault (per-user master passwords) ─────────────────────────────
 
-export const VaultAccessStateSchema = z.enum(["none", "active", "must_change"]);
+export const VaultAccessStateSchema = z.enum(["none", "active", "must_change", "pending"]);
 export type VaultAccessState = z.infer<typeof VaultAccessStateSchema>;
 
 export const ChangeMasterPasswordRequestSchema = z.object({
@@ -298,8 +298,12 @@ export const ChangeMasterPasswordRequestSchema = z.object({
 export type ChangeMasterPasswordRequest = z.infer<typeof ChangeMasterPasswordRequestSchema>;
 
 export const GrantVaultAccessResponseSchema = z.object({
-  /** Shown once to the person granting access; the user must change it on first unlock. */
-  temporaryMasterPassword: z.string().min(16),
+  /**
+   * Shown once to the person granting access; the user must change it on first unlock. Null when
+   * the user already has a personal vault: access is then sealed to it and taken up at their next
+   * unlock with their usual master password.
+   */
+  temporaryMasterPassword: z.string().min(16).nullable(),
 });
 export type GrantVaultAccessResponse = z.infer<typeof GrantVaultAccessResponseSchema>;
 

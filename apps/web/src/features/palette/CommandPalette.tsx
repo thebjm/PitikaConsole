@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient, queryKeys } from "../../lib/api";
-import { useHasRole } from "../../lib/session";
+import { useHasRole, useSharedVaultAccess } from "../../lib/session";
 import { usePreferencesStore } from "../../stores/preferences";
 import { useSessionViewStore } from "../../stores/sessionView";
 import { useThemeStore } from "../../stores/theme";
@@ -26,6 +26,7 @@ function readTabs(): { tabs: OpenTab[]; active: OpenTab | null } {
 export function CommandPalette({ onClose }: { onClose: () => void }) {
   const isOperator = useHasRole("operator");
   const isAdmin = useHasRole("admin");
+  const sharedVaultAccess = useSharedVaultAccess();
   const themeMode = useThemeStore((s) => s.mode);
   const setMode = useThemeStore((s) => s.setMode);
   const recent = usePreferencesStore((s) => s.prefs.recent);
@@ -67,12 +68,13 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         devices: devices.data ?? [],
         isOperator,
         isAdmin,
+        sharedVaultAccess,
         vaultLocked: vault.data ? vault.data.locked : null,
         themeMode,
         tabs,
         activeTab: active,
       }),
-    [devices.data, isOperator, isAdmin, vault.data, themeMode, tabs, active],
+    [devices.data, isOperator, isAdmin, sharedVaultAccess, vault.data, themeMode, tabs, active],
   );
   const results = useMemo(() => filterPaletteItems(items, query, recent), [items, query, recent]);
   const selected = Math.min(index, Math.max(results.length - 1, 0));
