@@ -4,7 +4,7 @@ import type { Socket } from "node:net";
 import { StringDecoder } from "node:string_decoder";
 import type { WebSocket } from "ws";
 import { REMOTE_SIZE_LIMITS, REMOTE_STATUS } from "@pitikaconsole/shared";
-import type { TunnelSession } from "@pitikaconsole/shared";
+import type { Connection, TunnelSession } from "@pitikaconsole/shared";
 import type { AuditEvent } from "../audit/audit-log.js";
 import { HttpError, badRequest, notFound } from "../lib/errors.js";
 import { nowIso, uuidv7 } from "../lib/ids.js";
@@ -21,6 +21,7 @@ import {
   resolveRemotePlan,
   sessionDrivePath,
 } from "./params.js";
+import { EPHEMERAL_PREFIX } from "../signin/memory.js";
 import type { RemoteClientInfo, RemotePlanRef } from "./params.js";
 import {
   RemoteParser,
@@ -38,6 +39,8 @@ export interface EngineAddress {
 export interface RemoteSessionManagerOptions {
   inventory: SshInventoryView;
   readSecret: SecretReader;
+  /** Forget an in-memory sign-in login once its session has closed (signin/memory.ts). */
+  releaseCredential?: (credentialId: string) => void;
   isVaultLocked: () => boolean;
   audit: (event: AuditEvent) => void;
   isAuthSessionActive: (authSessionId: string) => boolean;
@@ -88,6 +91,8 @@ interface Download {
 interface SessionRecord {
   info: TunnelSession;
   actor: SessionActor;
+  /** The connection's "Sign in with" mode (audited; never the login itself). */
+  signIn: Connection["signIn"];
   plan: RemotePlanRef;
   socket: WebSocket | null;
   engine: Socket | null;
@@ -173,9 +178,11 @@ export class RemoteSessionManager {
 
   // ───────────── REST side ─────────────
 
+  /** `credentialOverride`: see SshSessionManager.create. */
   create(
     actor: SessionActor,
     connectionId: string,
+    credentialOverride: string | null = null,
   ): { session: TunnelSession; token: string; expiresAt: number } {
     const open = [...this.sessions.values()].filter(
       (record) => record.actor.userId === actor.userId && !record.closed,
@@ -187,7 +194,9 @@ export class RemoteSessionManager {
         `You already have ${String(open.length)} open remote desktop sessions. Close one first.`,
       );
     }
-    const connection = this.options.inventory.getConnection(connectionId);
+    const saved = this.options.inventory.getConnection(connectionId);
+    const connection =
+      credentialOverride === null ? saved : { ...saved, credentialId: credentialOverride };
     let plan: RemotePlanRef;
     try {
       plan = resolveRemotePlan(this.options.inventory, connection, this.options.driveRoot !== null);
@@ -197,6 +206,7 @@ export class RemoteSessionManager {
     }
     if (
       plan.credentialId !== null &&
+      !plan.credentialId.startsWith(EPHEMERAL_PREFIX) &&
       runInVaultSession(actor.authSessionId, () => this.options.isVaultLocked())
     ) {
       throw new HttpError(
@@ -227,6 +237,7 @@ export class RemoteSessionManager {
     const record: SessionRecord = {
       info,
       actor,
+      signIn: saved.signIn,
       plan,
       socket: null,
       engine: null,
@@ -599,6 +610,7 @@ export class RemoteSessionManager {
           engineVersion: version,
           drive: drivePath !== null,
           ...(record.recordingId !== null ? { recording: record.recordingId } : {}),
+          signIn: record.signIn,
         },
       });
       this.relayFromEngine(record, socket, parser, decoder, rest);
@@ -911,6 +923,9 @@ export class RemoteSessionManager {
   ): void {
     if (record.closed) return;
     record.closed = true;
+    if (record.plan.credentialId?.startsWith(EPHEMERAL_PREFIX) === true) {
+      this.options.releaseCredential?.(record.plan.credentialId);
+    }
     const wasReady = record.info.state === "ready";
     record.info.state = "closed";
     if (record.pendingTimer !== null) clearTimeout(record.pendingTimer);

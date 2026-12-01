@@ -62,6 +62,18 @@ export const API_ROUTES = {
   mfaEmailResetConfirm: `${API_PREFIX}/auth/mfa/email-reset/confirm`,
   vaultMasterPassword: `${API_PREFIX}/vault/master-password`,
   vaultRetireShared: `${API_PREFIX}/vault/retire-shared-password`,
+  /** Create your personal vault (when you have no master password yet). */
+  vaultPersonal: `${API_PREFIX}/vault/personal`,
+  /** Superuser: unlock with the vault recovery key after forgetting the master password. */
+  vaultRecover: `${API_PREFIX}/vault/recover`,
+  /** Superuser: recovery key status (GET) or make a new one (POST). */
+  vaultRecoveryKey: `${API_PREFIX}/vault/recovery-key`,
+  /** Your own personal vault logins. */
+  personalCredentials: `${API_PREFIX}/me/credentials`,
+  /** Which personal login you use for each "personal" connection. */
+  personalConnectionLogins: `${API_PREFIX}/me/connection-logins`,
+  /** Service panels: give a login for an "ask"/"ad" connection (kept in memory until sign-out). */
+  connectionSignIn: `${API_PREFIX}/me/connection-sign-in`,
   superuser: `${API_PREFIX}/superuser`,
   superuserTransfer: `${API_PREFIX}/superuser/transfer`,
   mail: `${API_PREFIX}/settings/mail`,
@@ -112,6 +124,8 @@ export const ApiErrorBodySchema = z.object({
   error: z.object({
     code: z.string().min(1),
     message: z.string(),
+    /** Machine-readable extras for some codes (e.g. `login_required`). Never secrets. */
+    details: z.record(z.string(), z.unknown()).optional(),
   }),
 });
 export type ApiErrorBody = z.infer<typeof ApiErrorBodySchema>;

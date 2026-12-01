@@ -105,6 +105,7 @@ export class AuthService {
   passwordPolicies: () => PasswordPolicies = () => ({ login: "moderate", master: "moderate" });
   /** For the user list: whether each user has their own vault master password. */
   vaultAccessOf: ((userId: string) => VaultAccessState) | null = null;
+  personalVaultOf: ((userId: string) => "none" | "active" | "must_change") | null = null;
   /** The setup / MFA steps replace the session token; the vault carries its key across. */
   onSessionRotated: ((oldId: string, newId: string) => void) | null = null;
   /** After an AD/LDAP sign-in: sync user-group membership from the directory groups. */
@@ -143,6 +144,7 @@ export class AuthService {
       isSuperuser: row.isSuperuser,
       passwordChangeRequired: row.passwordChangeRequired,
       vaultAccess: this.vaultAccessOf?.(row.id) ?? "none",
+      personalVault: this.personalVaultOf?.(row.id) ?? "none",
       locked: row.lockedUntil !== null && Date.parse(row.lockedUntil) > this.now(),
       recoveryCodesRemaining: this.recovery.remaining(row.id),
       mfaRequired: this.mfaRequiredFor(row),
@@ -1066,6 +1068,16 @@ export class AuthService {
       .where(eq(sessions.id, sessionId))
       .get();
     return row !== undefined && Date.parse(row.expiresAt) > this.now();
+  }
+
+  /** Who a live browser session belongs to (null when it is gone or expired). */
+  sessionUserId(sessionId: string): string | null {
+    const row = this.db
+      .select({ userId: sessions.userId, expiresAt: sessions.expiresAt })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get();
+    return row !== undefined && Date.parse(row.expiresAt) > this.now() ? row.userId : null;
   }
 
   deleteSession(sessionId: string): void {

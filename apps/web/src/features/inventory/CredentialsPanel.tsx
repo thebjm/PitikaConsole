@@ -5,6 +5,7 @@ import { SecretTypeSchema } from "@pitikaconsole/shared";
 import type { Credential, SecretType } from "@pitikaconsole/shared";
 import { Button, ErrorText, SelectField, TextArea, TextField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
+import { useHasRole } from "../../lib/session";
 
 const SECRET_LABEL: Record<SecretType, string> = {
   password: "Password",
@@ -190,25 +191,33 @@ export function CredentialsPanel() {
     },
   });
   const vaultLocked = vault.data?.locked ?? true;
+  // Shared credentials ("Shared password" sign-in) are managed by admins and the superuser.
+  const canManage = useHasRole("admin");
 
   return (
     <div className="h-full overflow-y-auto p-6 text-slate-800 dark:text-slate-200">
       <div className="mb-4 flex items-center gap-3">
-        <h1 className="text-lg font-semibold">Credentials</h1>
-        <Button
-          variant="primary"
-          className="ml-auto"
-          onClick={() => {
-            setEditing("new");
-          }}
-          disabled={editing === "new"}
-        >
-          New credential
-        </Button>
+        <h1 className="text-lg font-semibold">Shared credentials</h1>
+        {canManage ? (
+          <Button
+            variant="primary"
+            className="ml-auto"
+            onClick={() => {
+              setEditing("new");
+            }}
+            disabled={editing === "new"}
+          >
+            New credential
+          </Button>
+        ) : null}
       </div>
       <p className="mb-4 max-w-prose text-xs text-slate-500">
-        Secrets are encrypted in the vault and never sent back to the browser. Connections use them
-        on the server side.
+        Secrets are encrypted in the shared vault and never sent back to the browser. Connections
+        set to &quot;Sign in with: Shared password&quot; use them on the server side: people can
+        connect with them but never see them.{" "}
+        {canManage
+          ? "Only admins and the superuser can add, change or delete them."
+          : "Only admins and the superuser can add, change or delete them. Your own logins go under My credentials."}
       </p>
       {editing === "new" ? (
         <div className="mb-4">
@@ -249,7 +258,7 @@ export function CredentialsPanel() {
               {credential.hasPassphrase ? (
                 <span className="text-xs text-slate-500">+ passphrase</span>
               ) : null}
-              <span className="ml-auto flex gap-1">
+              <span className={canManage ? "ml-auto flex gap-1" : "hidden"}>
                 <Button
                   variant="ghost"
                   onClick={() => {

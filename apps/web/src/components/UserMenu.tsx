@@ -71,11 +71,16 @@ export function UserMenu() {
           className="absolute right-0 z-30 mt-1 max-h-[calc(100dvh-4rem)] w-56 overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >
           {item("Devices", { id: "devices", component: "devices", title: "Devices" })}
+          {item("My credentials", {
+            id: "myCredentials",
+            component: "myCredentials",
+            title: "My credentials",
+          })}
           {isOperator
-            ? item("Credentials", {
+            ? item("Shared credentials", {
                 id: "credentials",
                 component: "credentials",
-                title: "Credentials",
+                title: "Shared credentials",
               })
             : null}
           {isOperator

@@ -6,6 +6,7 @@ import type { ServiceAction, ServiceItem, ServiceKind, ServiceStatus } from "@pi
 import { Button, Dialog, ErrorText } from "../../components/ui";
 import { apiClient } from "../../lib/api";
 import { errorMessage, isApiError } from "../../lib/errors";
+import { loginRequiredOf, useLoginPromptStore } from "../../lib/signIn";
 import { useHasRole } from "../../lib/session";
 import { LogViewer } from "./LogViewer";
 
@@ -137,6 +138,31 @@ export function ServicesPanel({ params }: IDockviewPanelProps<ServicesPanelParam
     };
   }, [list.data]);
 
+  // "Sign in with: Ask every time / AD password / My saved credential": the server needs a login
+  // for this connection first. Typed logins are kept in server memory until you sign out.
+  const loginNeeded = loginRequiredOf(list.error);
+  const signIn = useMutation({
+    mutationFn: async () => {
+      if (loginNeeded === null) return;
+      const answer = await useLoginPromptStore.getState().ask({
+        connectionId,
+        title: params.label ?? "Services",
+        detail: loginNeeded,
+        message: list.error instanceof Error ? list.error.message : "Enter a login.",
+      });
+      if (answer === null) return;
+      if (answer.personalCredentialId !== undefined) {
+        await apiClient.setPersonalConnectionLogin({
+          connectionId,
+          credentialId: answer.personalCredentialId,
+        });
+      } else if (answer.login !== undefined) {
+        await apiClient.connectionSignIn(connectionId, answer.login);
+      }
+      await list.refetch();
+    },
+  });
+
   const word = KIND_WORD[kind];
   const startupHeader = kind === "systemd" ? "Enabled" : kind === "windows" ? "Startup" : "Health";
 
@@ -196,6 +222,20 @@ export function ServicesPanel({ params }: IDockviewPanelProps<ServicesPanelParam
           <ErrorText error={list.error} />
           {hintFor(list.error) ? (
             <p className="mt-1 text-xs text-slate-500">{hintFor(list.error)}</p>
+          ) : null}
+          {loginNeeded !== null ? (
+            <div className="mt-2">
+              <Button
+                variant="primary"
+                disabled={signIn.isPending}
+                onClick={() => {
+                  signIn.mutate();
+                }}
+              >
+                Sign in to this connection
+              </Button>
+              <ErrorText error={signIn.error} />
+            </div>
           ) : null}
         </div>
       ) : null}

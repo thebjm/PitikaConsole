@@ -5,6 +5,7 @@ import type { Protocol } from "@pitikaconsole/shared";
 import type RemoteClientNs from "@pitikaconsole/remote-client";
 import { Button, Dialog } from "../../components/ui";
 import { apiClient } from "../../lib/api";
+import { createSessionWithSignIn } from "../../lib/signIn";
 import { platform } from "../../platform";
 import { useTerminalsStore } from "../../stores/terminals";
 import type { TunnelPhase } from "../ssh/tunnel";
@@ -184,7 +185,7 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
     let RemoteClient: typeof RemoteClientNs;
     try {
       [created, RemoteClient] = await Promise.all([
-        apiClient.createSession(connectionId),
+        createSessionWithSignIn(connectionId, "Remote desktop"),
         remoteRef.current ? Promise.resolve(remoteRef.current) : loadRemoteClient(),
       ]);
     } catch (err) {

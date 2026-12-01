@@ -7,6 +7,7 @@ import { UserMenu } from "./UserMenu";
 import { CommandPalette } from "../features/palette/CommandPalette";
 import { usePaletteShortcut } from "../features/palette/shortcut";
 import { VaultBanner } from "../features/vault/VaultBanner";
+import { LoginPromptHost } from "../features/vault/LoginPromptHost";
 import { useLayoutMode } from "../lib/layoutMode";
 import { useSession } from "../lib/session";
 import { useLiveEvents } from "../lib/useLiveEvents";
@@ -217,6 +218,7 @@ export function AppShell() {
         <StatusBar />
       </div>
       {paletteOpen ? <CommandPalette onClose={closePalette} /> : null}
+      <LoginPromptHost />
       <UpdateToast />
     </div>
   );

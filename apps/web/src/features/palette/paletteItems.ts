@@ -131,6 +131,13 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   }
 
   items.push(page("devices", "Devices", "Devices (all, table)", ["inventory", "list"]));
+  items.push(
+    page("myCredentials", "My credentials", "My credentials", [
+      "personal vault",
+      "my logins",
+      "passwords",
+    ]),
+  );
   if (ctx.isOperator) {
     items.push({
       id: "page:device:new",
@@ -142,7 +149,15 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
         request: { id: "device:new", component: "device", title: "New device", params: {} },
       },
     });
-    items.push(page("credentials", "Credentials", "Credentials", ["logins", "passwords", "keys"]));
+    items.push(
+      page("credentials", "Shared credentials", "Shared credentials", [
+        "credentials",
+        "logins",
+        "passwords",
+        "keys",
+        "shared vault",
+      ]),
+    );
     items.push(page("sessions", "Sessions", "Sessions & host keys", ["fingerprints"]));
     items.push(
       page("discovery", "Discovery", "Network discovery", ["scan", "find hosts", "ports"]),

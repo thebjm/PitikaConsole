@@ -26,6 +26,8 @@ const IdParams = z.object({ id: IdSchema });
 export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx }, done) => {
   const viewer = { preHandler: requireRole(ctx, "viewer") };
   const operator = { preHandler: requireRole(ctx, "operator") };
+  /** Shared credentials ("Shared password" sign-in) are managed by admins and the superuser. */
+  const admin = { preHandler: requireRole(ctx, "admin") };
   const repo = ctx.inventory;
 
   const changed = (entity: "device" | "group" | "credential" | "connection"): void => {
@@ -190,7 +192,10 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
       result: "success",
       deviceId: device.id,
       target: `device:${device.id}`,
-      detail: { connections: device.connections.map((c) => c.protocol) },
+      detail: {
+        connections: device.connections.map((c) => c.protocol),
+        signIn: device.connections.map((c) => c.signIn),
+      },
     });
     changed("device");
     recheck(device.id);
@@ -261,6 +266,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
       deviceId,
       protocol: connection.protocol,
       target: `connection:${connection.id}`,
+      detail: { signIn: connection.signIn },
     });
     changed("connection");
     recheck(deviceId);
@@ -290,7 +296,13 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
       deviceId: connection.deviceId,
       protocol: connection.protocol,
       target: `connection:${connectionId}`,
-      detail: { fields: Object.keys(body) },
+      detail: {
+        fields: Object.keys(body),
+        // "Sign in with" changes are audited (the mode only; never a login).
+        ...(connection.signIn !== current.signIn
+          ? { signIn: { from: current.signIn, to: connection.signIn } }
+          : {}),
+      },
     });
     changed("connection");
     recheck(connection.deviceId);
@@ -320,7 +332,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
 
   app.get(API_ROUTES.credentials, operator, () => ({ items: repo.listCredentials() }));
 
-  app.post(API_ROUTES.credentials, operator, (request, reply) => {
+  app.post(API_ROUTES.credentials, admin, (request, reply) => {
     const body = parse(CreateCredentialRequestSchema, request.body);
     const credential = repo.createCredential(body, ctx.vault);
     auditFor(
@@ -336,7 +348,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
     return reply.code(201).send(credential);
   });
 
-  app.patch(`${API_ROUTES.credentials}/:id`, operator, (request) => {
+  app.patch(`${API_ROUTES.credentials}/:id`, admin, (request) => {
     const credentialId = id(request);
     const body = parse(UpdateCredentialRequestSchema, request.body);
     const { credential, changed: fields } = repo.updateCredential(credentialId, body, ctx.vault);
@@ -353,7 +365,7 @@ export const inventoryRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
     return credential;
   });
 
-  app.delete(`${API_ROUTES.credentials}/:id`, operator, (request, reply) => {
+  app.delete(`${API_ROUTES.credentials}/:id`, admin, (request, reply) => {
     const credentialId = id(request);
     repo.deleteCredential(credentialId);
     auditFor(

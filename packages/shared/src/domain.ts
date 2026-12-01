@@ -171,7 +171,9 @@ export const UserSchema = z.object({
   /** Must choose a new sign-in password before doing anything else. */
   passwordChangeRequired: z.boolean().optional(),
   /** Own vault master password: none, active, or a temporary one that must be changed. */
-  vaultAccess: z.enum(["none", "active", "must_change"]).optional(),
+  vaultAccess: z.enum(["none", "active", "must_change", "pending"]).optional(),
+  /** Their personal vault: none yet, active, or a temporary master password to change. */
+  personalVault: z.enum(["none", "active", "must_change"]).optional(),
   /** Temporarily locked after too many wrong passwords. */
   locked: z.boolean().optional(),
   recoveryCodesRemaining: z.number().int().nonnegative().optional(),
@@ -271,9 +273,16 @@ export const VaultStatusSchema = z.object({
    * "active", or "must_change" (a temporary one: choose a new one when unlocking).
    * Unlocking applies to this browser session only.
    */
-  access: z.enum(["none", "active", "must_change"]).optional(),
+  access: z.enum(["none", "active", "must_change", "pending"]).optional(),
+  /** This user's personal vault (their own logins, nobody else can open it). */
+  personal: z.enum(["none", "active", "must_change"]).optional(),
+  /** This session has the shared vault key / the personal vault key in memory. */
+  sharedUnlocked: z.boolean().optional(),
+  personalUnlocked: z.boolean().optional(),
   /** The old shared master password can still be used once by an admin to claim access. */
   legacySharedPassword: z.boolean().optional(),
+  /** A vault recovery key exists (the superuser keeps it offline). */
+  recoveryKey: z.boolean().optional(),
 });
 export type VaultStatus = z.infer<typeof VaultStatusSchema>;
 
@@ -763,12 +772,44 @@ export function parseConnectionOptions(
     : { success: false, error: result.error };
 }
 
+/**
+ * How the person connecting signs in to the target:
+ * - "shared": the connection's saved credential from the shared vault (usable, never visible);
+ * - "ad": their own AD/LDAP sign-in (the password is held in server memory for that sign-in only);
+ * - "personal": a login from their own personal vault;
+ * - "ask": typed when connecting, never stored.
+ */
+export const SignInModeSchema = z.enum(["shared", "ad", "personal", "ask"]);
+export type SignInMode = z.infer<typeof SignInModeSchema>;
+
+/** How an AD username is sent: as typed, user@domain (UPN) or DOMAIN\\user (down-level). */
+export const AdUsernameFormatSchema = z.enum(["plain", "upn", "down_level"]);
+export type AdUsernameFormat = z.infer<typeof AdUsernameFormatSchema>;
+
+export const AdDomainSchema = z
+  .string()
+  .trim()
+  .max(253)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9.-]*$/, {
+    error: "Enter a domain such as CORP or corp.example.com",
+  });
+
+/** Protocols whose sign-in can be something other than the shared credential. */
+export const SIGN_IN_PROTOCOLS = ["ssh", "rdp", "vnc", "telnet", "winrm"] as const;
+
+export function supportsSignInModes(protocol: string): boolean {
+  return (SIGN_IN_PROTOCOLS as readonly string[]).includes(protocol);
+}
+
 export const ConnectionSchema = z.object({
   id: IdSchema,
   deviceId: IdSchema,
   protocol: ProtocolSchema,
   port: PortSchema,
   credentialId: IdSchema.nullable(),
+  signIn: SignInModeSchema.default("shared"),
+  adUsernameFormat: AdUsernameFormatSchema.nullable().default(null),
+  adDomain: z.string().nullable().default(null),
   options: z.record(z.string(), z.unknown()),
   createdAt: TimestampSchema,
 });
@@ -779,9 +820,19 @@ export const ConnectionInputSchema = z
     protocol: ProtocolSchema,
     port: PortSchema.optional(),
     credentialId: IdSchema.nullable().default(null),
+    signIn: SignInModeSchema.default("shared"),
+    adUsernameFormat: AdUsernameFormatSchema.nullable().default(null),
+    adDomain: AdDomainSchema.nullable().default(null),
     options: z.record(z.string(), z.unknown()).default({}),
   })
   .superRefine((value, ctx) => {
+    if (value.signIn !== "shared" && !supportsSignInModes(value.protocol)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["signIn"],
+        message: `${value.protocol} connections always use a shared credential`,
+      });
+    }
     const parsed = parseConnectionOptions(value.protocol, value.options);
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
@@ -802,7 +853,11 @@ export const ConnectionInputSchema = z
     return {
       protocol: value.protocol,
       port: port ?? defaultPort(value.protocol, options),
-      credentialId: value.credentialId,
+      // Only "shared" uses the connection's own credential.
+      credentialId: value.signIn === "shared" ? value.credentialId : null,
+      signIn: value.signIn,
+      adUsernameFormat: value.signIn === "ad" ? value.adUsernameFormat : null,
+      adDomain: value.signIn === "ad" && value.adDomain !== "" ? value.adDomain : null,
       options,
     };
   });
@@ -813,6 +868,9 @@ export const UpdateConnectionRequestSchema = z.object({
   protocol: ProtocolSchema.optional(),
   port: PortSchema.optional(),
   credentialId: IdSchema.nullable().optional(),
+  signIn: SignInModeSchema.optional(),
+  adUsernameFormat: AdUsernameFormatSchema.nullable().optional(),
+  adDomain: AdDomainSchema.or(z.literal("")).nullable().optional(),
   options: z.record(z.string(), z.unknown()).optional(),
 });
 export type UpdateConnectionRequest = z.infer<typeof UpdateConnectionRequestSchema>;

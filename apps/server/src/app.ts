@@ -10,7 +10,7 @@ import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
 import { API_PREFIX, SSH_TUNNEL_MAX_FRAME_BYTES } from "@pitikaconsole/shared";
-import type { ApiErrorBody } from "@pitikaconsole/shared";
+import type { ApiErrorBody, Connection } from "@pitikaconsole/shared";
 import { AuditLog } from "./audit/audit-log.js";
 import { auditRoutes } from "./audit/routes.js";
 import { AuthKey } from "./auth/auth-key.js";
@@ -45,7 +45,11 @@ import type { Probe } from "./status/monitor.js";
 import type { KdfParams } from "./vault/crypto.js";
 import { Vault, VaultLockedError } from "./vault/vault.js";
 import { vaultRoutes } from "./vault/routes.js";
-import { runInVaultSession } from "./vault/scope.js";
+import { currentVaultScope, runInVaultSession } from "./vault/scope.js";
+import { SignInMemory } from "./signin/memory.js";
+import { LoginRequiredError, SignInResolver } from "./signin/resolver.js";
+import { PersonalCredentialStore } from "./vault/personal-store.js";
+import { personalRoutes } from "./vault/personal-routes.js";
 import { AccessService } from "./access/service.js";
 import { accessRoutes } from "./access/routes.js";
 import { accountRoutes } from "./auth/account-routes.js";
@@ -251,8 +255,42 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     },
   });
   auth.vaultAccessOf = (userId) => vault.accessState(userId);
+  auth.personalVaultOf = (userId) => vault.personalState(userId);
+  const signin = new SignInMemory({ sessionExists: (id) => auth.sessionExists(id), now });
+  inventory.ephemeral = signin;
+  const personal = new PersonalCredentialStore(database.db, vault, now);
+  const signinResolver = new SignInResolver(signin, personal);
   auth.onSessionRotated = (oldId, newId) => {
     vault.renameSession(oldId, newId);
+    signin.renameSession(oldId, newId);
+  };
+  /**
+   * Service panels: the connection as the person asking (the request's vault scope) uses it.
+   * Shared → as saved. AD → the AD password held for this session. Personal → their remembered
+   * personal login. Ask (or anything missing) → the login typed into the panel, else 409.
+   */
+  const signInForServices = (connection: Connection): Connection => {
+    if (connection.signIn === "shared") return connection;
+    const scope = currentVaultScope();
+    if (scope?.kind !== "session") throw new LoginRequiredError("ask", null, false);
+    const panel = signin.panelLogin(scope.sessionId, connection.id);
+    if (panel !== null) return { ...connection, credentialId: panel };
+    const userId = auth.sessionUserId(scope.sessionId);
+    const user = userId === null ? undefined : auth.findUser(userId);
+    if (user === undefined) throw new LoginRequiredError("ask", null, false);
+    const id = signinResolver.resolve(
+      {
+        userId: user.id,
+        sessionId: scope.sessionId,
+        username: user.username,
+        source: user.source,
+        externalDn: user.externalDn,
+      },
+      connection,
+    );
+    if (id === null) return connection;
+    signin.setPanelLogin(scope.sessionId, connection.id, id);
+    return { ...connection, credentialId: id };
   };
   const access = new AccessService(database.db, now);
   auth.onDirectoryLogin = (user, groups) => {
@@ -363,6 +401,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
   const ssh = new SshSessionManager({
     inventory,
+    releaseCredential: (id) => {
+      signin.release(id);
+    },
     readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
     isVaultLocked: () => vault.isLocked(),
     hostKeys,
@@ -385,6 +426,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const remoteDriveLocalDir = config.engineDriveLocalDir;
   const remote = new RemoteSessionManager({
     inventory,
+    releaseCredential: (id) => {
+      signin.release(id);
+    },
     readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
     isVaultLocked: () => vault.isLocked(),
     audit: (event) => {
@@ -433,6 +477,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
   const services = new ServiceManager({
     inventory,
+    signInFor: signInForServices,
     readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
     isVaultLocked: () => vault.isLocked(),
     hostKeys,
@@ -468,6 +513,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     services,
     settings,
     mfaPolicy,
+    signin,
+    signinResolver,
+    personal,
     recordings,
     storageDeps,
     discovery,
@@ -522,6 +570,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     discovery.stop();
     vulnscan.stop();
     vault.stop();
+    signin.stop();
     hub.closeAll();
     database.close();
     done();
@@ -610,6 +659,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(authRoutes, { ctx });
   await app.register(userRoutes, { ctx });
   await app.register(vaultRoutes, { ctx });
+  await app.register(personalRoutes, { ctx });
   await app.register(accountRoutes, { ctx });
   await app.register(accessRoutes, { ctx });
   await app.register(inventoryRoutes, { ctx });

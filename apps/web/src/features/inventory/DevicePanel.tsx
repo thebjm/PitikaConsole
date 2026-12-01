@@ -24,6 +24,9 @@ const toInput = (c: ConnectionResult) => ({
   protocol: c.protocol,
   ...(c.port !== undefined ? { port: c.port } : {}),
   credentialId: c.credentialId,
+  signIn: c.signIn,
+  adUsernameFormat: c.adUsernameFormat,
+  adDomain: c.adDomain,
   options: c.options,
 });
 
@@ -41,6 +44,9 @@ async function syncConnections(device: Device, wanted: ConnectionResult[]): Prom
         before.protocol !== connection.protocol ||
         (connection.port !== undefined && before.port !== connection.port) ||
         before.credentialId !== connection.credentialId ||
+        before.signIn !== connection.signIn ||
+        before.adUsernameFormat !== connection.adUsernameFormat ||
+        before.adDomain !== connection.adDomain ||
         JSON.stringify(before.options) !== JSON.stringify(connection.options);
       if (changed) await apiClient.updateConnection(connection.id, toInput(connection));
     } else {
@@ -157,7 +163,9 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
               >
                 Open {PROTOCOL_LABELS[c.protocol]}
                 {c.port !== DEFAULT_PORTS[c.protocol] ? ` :${String(c.port)}` : ""}
-                {c.credentialId === null && needsCredential(c.protocol) ? " (no credential)" : ""}
+                {c.credentialId === null && c.signIn === "shared" && needsCredential(c.protocol)
+                  ? " (no credential)"
+                  : ""}
               </button>
             ))}
         </div>

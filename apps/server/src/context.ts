@@ -33,6 +33,9 @@ import type { AccessService } from "./access/service.js";
 import type { MailService } from "./mail/service.js";
 import type { BrandingService } from "./branding/service.js";
 import type { MfaPolicyStore } from "./auth/mfa-policy.js";
+import type { SignInMemory } from "./signin/memory.js";
+import type { SignInResolver } from "./signin/resolver.js";
+import type { PersonalCredentialStore } from "./vault/personal-store.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -76,6 +79,12 @@ export interface AppContext {
   branding: BrandingService;
   /** Two-factor authentication policy (superuser). */
   mfaPolicy: MfaPolicyStore;
+  /** In-memory AD pass-through and per-connection logins ("Sign in with"). */
+  signin: SignInMemory;
+  /** Works out the login a connection uses for the person connecting. */
+  signinResolver: SignInResolver;
+  /** Each user's own personal-vault logins. */
+  personal: PersonalCredentialStore;
   /** End open tunnels to devices their user may no longer access (after a grant is removed). */
   closeUnauthorizedSessions: () => void;
   cookieName: string;
@@ -220,6 +229,18 @@ export function authOf(request: FastifyRequest): ResolvedSession {
 }
 
 /** Audit helper with the actor and client IP filled in from the request. */
+/** Who is connecting, for "Sign in with" (signin/resolver.ts). */
+export function signInActorOf(request: FastifyRequest) {
+  const auth = authOf(request);
+  return {
+    userId: auth.user.id,
+    sessionId: auth.session.id,
+    username: auth.user.username,
+    source: auth.user.source,
+    externalDn: auth.user.externalDn,
+  };
+}
+
 export function auditFor(ctx: AppContext, request: FastifyRequest) {
   return (event: Omit<Parameters<AuditLog["record"]>[0], "userId" | "username" | "clientIp">) => {
     ctx.audit.record({

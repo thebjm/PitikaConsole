@@ -30,8 +30,9 @@ Users → the user's row has two options:
 What stays: the audit log is append-only, so their entries remain and still show their username;
 the deletion itself is logged as `user.delete` with their username and role. Session recordings
 and vulnerability-scan reports they made are kept and keep their name (the Recordings list shows
-"deleted user _name_"). Credentials they saved belong to the shared vault, so everyone else with
-vault access can still use them.
+"deleted user _name_"). Shared credentials they saved belong to the shared vault, so everyone else
+with vault access can still use them. Their **personal vault** (My credentials) is deleted with
+them; the `user.delete` audit entry records how many personal logins were removed.
 
 Rules (the same as for disabling):
 
@@ -39,7 +40,8 @@ Rules (the same as for disabling):
 - Once a superuser exists, only the superuser can delete another admin.
 - The last active admin, and the last active local admin, cannot be deleted.
 - **Vault safety:** someone who holds the **only** copy of the vault key cannot be deleted, because
-  every saved credential would become unreadable for good. Give another user vault access first.
+  every saved credential would become unreadable for good. Give another user vault access first,
+  or make a **vault recovery key** (Settings), which lifts this block.
 - **AD/LDAP users:** deleting removes only the PitikaConsole account. If their directory groups
   still give them access, their next sign-in creates a new account; remove them from those groups
   (or disable them instead) to keep them out.
@@ -71,11 +73,14 @@ Giving access:
 3. At the first unlock the user must choose their own master password (it is checked against the
    master password policy and cannot equal the temporary one).
 
-Resetting access (forgotten master password): only the **superuser** can click **Reset master
-password** or **Remove vault access**. The old copy stops working immediately and that user's
-unlocked sessions are locked. Without a designated superuser, a forgotten master password can only
-be fixed after one is designated. The superuser's own access cannot be reset by anyone else, so
-the superuser must keep their master password safe.
+Resetting access (forgotten master password): only the **superuser** can click **Reset vault
+password** (for anyone, their own included) or **Remove vault access**. The old password stops
+working immediately and that user's unlocked sessions are locked; a temporary master password is
+shown once and must be changed at the next unlock. With the **vault recovery key** the user's
+personal credentials are kept; without it their personal vault is emptied (typed confirmation).
+Without a designated superuser, a forgotten master password can only be fixed after one is
+designated. Details, the personal vault and the recovery key:
+[SIGN_IN_AND_PERSONAL_VAULT.md](SIGN_IN_AND_PERSONAL_VAULT.md).
 
 ## Password complexity
 
@@ -223,6 +228,12 @@ The database migration (`0007_users_vault_access`) runs automatically at start. 
 - **2FA policy** (migration `0010_mfa_policy`): nothing changes until the superuser saves a policy
   in Settings → Two-factor authentication; until then the old rule (everyone under Compose / LAN)
   is the starting default.
+- **Sign in with and personal vaults** (migration `0011_credential_modes`): every existing
+  connection becomes **Shared password** with the credential it had, so nothing breaks. Adding,
+  changing and deleting shared credentials is now admins and the superuser only. People with
+  shared access get a personal vault at their next unlock. The superuser should make a **vault
+  recovery key** (Settings) and keep it offline. **AD password** connections need people to sign
+  in with AD; after a server restart they are asked for their AD password again at connect.
 
 ### Docker image / Compose
 
@@ -243,3 +254,5 @@ first with `deploy/scripts/backup.sh` (see DEPLOY.md). Then, in the browser:
 5. Each admin unlocks once with the old password (or is given access), then Settings → **Retire
    it**.
 6. Everyone with 2FA: Account security → **New recovery codes**.
+7. Superuser: Settings → **Vault recovery key** → **Make a recovery key**, store it offline, then
+   ask everyone to unlock once so their personal vaults are covered.

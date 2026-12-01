@@ -45,6 +45,8 @@ export interface SshInventoryView {
   getConnection(id: string): Connection;
   getDevice(id: string): Device;
   getCredential(id: string): Credential;
+  /** RDP domain carried by an in-memory sign-in login (signin/memory.ts). */
+  credentialDomain?(id: string): string | null;
 }
 
 export type SecretReader = (credentialId: string) => {

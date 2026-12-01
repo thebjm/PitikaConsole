@@ -45,7 +45,10 @@ describe("DeviceForm", () => {
 
     const row = screen.getByTestId("connection-row");
     expect(within(row).getByLabelText("Port")).toHaveAttribute("placeholder", "22");
-    await userEvent.selectOptions(within(row).getByLabelText("Credential"), "root@pve (root)");
+    await userEvent.selectOptions(
+      within(row).getByLabelText("Shared credential"),
+      "root@pve (root)",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Create device" }));
 
     expect(onSubmit).toHaveBeenCalledWith({
@@ -59,7 +62,14 @@ describe("DeviceForm", () => {
         favorite: true,
       },
       connections: [
-        { protocol: "ssh", credentialId: "0190a0a0-0000-7000-8000-000000000301", options: {} },
+        {
+          protocol: "ssh",
+          credentialId: "0190a0a0-0000-7000-8000-000000000301",
+          signIn: "shared",
+          adUsernameFormat: null,
+          adDomain: null,
+          options: {},
+        },
       ],
     });
   });
@@ -210,6 +220,9 @@ describe("DeviceForm", () => {
           protocol: "web",
           port: 443,
           credentialId: null,
+          signIn: "shared",
+          adUsernameFormat: null,
+          adDomain: null,
           options: { url: "http://10.10.9.175:3001/login", hostHeader: "dashboard" },
           createdAt: "2026-11-01T00:00:00.000Z",
         },
@@ -244,6 +257,9 @@ describe("DeviceForm", () => {
           protocol: "ssh",
           port: 2222,
           credentialId: null,
+          signIn: "shared",
+          adUsernameFormat: null,
+          adDomain: null,
           options: { keepaliveSeconds: 30, term: "xterm-256color" },
           createdAt: "2026-11-28T10:00:00.000Z",
         },
@@ -318,6 +334,9 @@ describe("DeviceForm", () => {
           protocol: "ssh",
           port: 22,
           credentialId: null,
+          signIn: "shared",
+          adUsernameFormat: null,
+          adDomain: null,
           options: { jumpHost: { connectionId: bastion.connectionId }, keepaliveSeconds: 30 },
           createdAt: "2026-11-28T10:00:00.000Z",
         },
@@ -358,6 +377,9 @@ describe("DeviceForm", () => {
           {
             protocol: "rdp",
             credentialId: null,
+            signIn: "shared",
+            adUsernameFormat: null,
+            adDomain: null,
             options: { domain: "CORP", security: "nla", ignoreCert: true, driveRedirection: true },
           },
         ],
@@ -378,7 +400,16 @@ describe("DeviceForm", () => {
     await userEvent.click(screen.getByRole("button", { name: "Create device" }));
     expect(onSubmit).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        connections: [{ protocol: "telnet", credentialId: null, options: { fontSize: 14 } }],
+        connections: [
+          {
+            protocol: "telnet",
+            credentialId: null,
+            signIn: "shared",
+            adUsernameFormat: null,
+            adDomain: null,
+            options: { fontSize: 14 },
+          },
+        ],
       }),
     );
   });

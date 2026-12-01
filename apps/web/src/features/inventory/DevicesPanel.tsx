@@ -47,6 +47,9 @@ function duplicateRequest(device: Device) {
       protocol: c.protocol,
       port: c.port,
       credentialId: c.credentialId,
+      signIn: c.signIn,
+      adUsernameFormat: c.adUsernameFormat,
+      adDomain: c.adDomain,
       options: c.options,
     })),
   };

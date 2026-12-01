@@ -68,6 +68,15 @@ export function toGroup(row: GroupRow): Group {
   return { id: row.id, name: row.name, parentId: row.parentId, createdAt: row.createdAt };
 }
 
+/** See signin/ephemeral.ts. */
+export interface EphemeralLookup {
+  get(
+    id: string,
+  ):
+    { credential: Credential; reveal(): { secret: string; passphrase: string | null } } | undefined;
+  domainFor(id: string): string | null;
+}
+
 export function toConnection(row: ConnectionRow): Connection {
   return {
     id: row.id,
@@ -75,6 +84,9 @@ export function toConnection(row: ConnectionRow): Connection {
     protocol: row.protocol,
     port: row.port,
     credentialId: row.credentialId,
+    signIn: row.signIn,
+    adUsernameFormat: row.adUsernameFormat,
+    adDomain: row.adDomain,
     options: row.optionsJson,
     createdAt: row.createdAt,
   };
@@ -324,6 +336,9 @@ export class InventoryRepository {
             protocol: input.protocol,
             port: input.port,
             credentialId: input.credentialId,
+            signIn: input.signIn,
+            adUsernameFormat: input.adUsernameFormat,
+            adDomain: input.adDomain,
             optionsJson: input.options,
             createdAt: nowIso(this.now()),
           })
@@ -379,6 +394,9 @@ export class InventoryRepository {
       protocol: input.protocol,
       port: input.port,
       credentialId: input.credentialId,
+      signIn: input.signIn,
+      adUsernameFormat: input.adUsernameFormat,
+      adDomain: input.adDomain,
       optionsJson: input.options,
       createdAt: nowIso(this.now()),
     };
@@ -410,6 +428,15 @@ export class InventoryRepository {
       port:
         patch.port ?? (protocolChanged ? defaultPort(protocol, parsedOptions.data) : current.port),
       credentialId: patch.credentialId === undefined ? current.credentialId : patch.credentialId,
+      signIn: patch.signIn ?? current.signIn,
+      adUsernameFormat:
+        patch.adUsernameFormat === undefined ? current.adUsernameFormat : patch.adUsernameFormat,
+      adDomain:
+        patch.adDomain === undefined
+          ? current.adDomain
+          : patch.adDomain === ""
+            ? null
+            : patch.adDomain,
       options: parsedOptions.data,
     });
     this.assertConnectionReferences(input);
@@ -419,6 +446,9 @@ export class InventoryRepository {
         protocol: input.protocol,
         port: input.port,
         credentialId: input.credentialId,
+        signIn: input.signIn,
+        adUsernameFormat: input.adUsernameFormat,
+        adDomain: input.adDomain,
         optionsJson: input.options,
       })
       .where(eq(connections.id, id))
@@ -452,7 +482,19 @@ export class InventoryRepository {
   }
 
   getCredential(id: string): Credential {
+    const ephemeral = this.ephemeral?.get(id);
+    if (ephemeral !== undefined) return ephemeral.credential;
     return toCredential(this.credentialRow(id));
+  }
+
+  /**
+   * In-memory logins for one connection attempt ("ad", "personal", "ask" sign-in), looked up by
+   * the same id-based calls the session managers already use for saved credentials.
+   */
+  ephemeral: EphemeralLookup | null = null;
+
+  credentialDomain(id: string): string | null {
+    return this.ephemeral?.domainFor(id) ?? null;
   }
 
   /** Encrypts with the vault; throws VaultLockedError when locked. */
@@ -531,6 +573,8 @@ export class InventoryRepository {
     id: string,
     vault: Vault,
   ): { secret: string; passphrase: string | null } {
+    const ephemeral = this.ephemeral?.get(id);
+    if (ephemeral !== undefined) return ephemeral.reveal();
     const row = this.credentialRow(id);
     return {
       secret: vault.decrypt(row.secretBlob, secretContext(id, "secret")),

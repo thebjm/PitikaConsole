@@ -312,6 +312,19 @@ Full description and upgrade steps: [USERS_AND_ACCESS.md](USERS_AND_ACCESS.md).
   keep the old derived key as the data key; admins can claim it once with the old shared password
   until it is retired. There is still **no recovery for a lost master password of the last
   person with access**, so keep the superuser's master password safe.
+- **Sign in with / personal vaults / recovery key** ([SIGN_IN_AND_PERSONAL_VAULT.md](SIGN_IN_AND_PERSONAL_VAULT.md)).
+  Personal vaults: a random 32-byte personal key per user, wrapped with an Argon2id KEK from the
+  user's own master password (`personal_vaults`); entries in `personal_credentials` are sealed
+  with it (user id and entry id as associated data) and only the owner's API calls can list them,
+  without secrets. AD pass-through: the AD password from an LDAP sign-in is held only in process
+  memory, sealed with a per-process random key, keyed by the session-token hash; wiped on
+  sign-out, expiry and restart; never persisted, logged or audited. "Ask every time" logins live
+  in memory for that connect only (12 h max, bound to the browser session). Recovery key: X25519
+  key pair; the server stores only the public key and sealed boxes (escrows) of the shared data
+  key and each personal key (`vault_recovery`, `personal_vaults.recovery_escrow`); the private
+  key is shown once as `RK1-…` and never stored. Whoever holds it plus the database can decrypt
+  personal vaults; the app never shows them to anyone but their owner. Resets, recovery-key
+  creation/use and sign-in mode changes are audited without secrets.
 - **Password policies.** Strong / Moderate / Weak / None, separately for sign-in and master
   passwords, enforced server-side (`checkPasswordPolicy` in `packages/shared`, the same code the
   UI uses for hints). Tightening sets a change-required flag at next sign-in/unlock; a sign-in

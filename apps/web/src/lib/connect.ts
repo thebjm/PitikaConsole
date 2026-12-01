@@ -122,7 +122,11 @@ export function connectionBlockReason(connection: Connection, canConnect: boolea
     return `Coming in Phase ${String(PROTOCOL_PHASE[connection.protocol])}`;
   }
   if (!canConnect && !viewerCanOpen(connection.protocol)) return "Viewers can't open sessions";
-  if (connection.credentialId === null && needsCredential(connection.protocol)) {
+  if (
+    connection.credentialId === null &&
+    connection.signIn === "shared" &&
+    needsCredential(connection.protocol)
+  ) {
     return "No credential: pick one in Edit device";
   }
   return null;

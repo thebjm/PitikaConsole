@@ -627,6 +627,40 @@ describe("services: systemd over SSH", () => {
   });
 });
 
+describe('services: Sign in with "Ask every time"', () => {
+  it("asks for a login, keeps it in memory for this session only, then lists", async () => {
+    const h = await harness();
+    const { ssh } = await addDevice(h, { ssh: {} });
+    const patched = await h.admin.patch(`/api/v1/connections/${ssh}`, { signIn: "ask" });
+    expect(patched.statusCode, patched.body).toBe(200);
+    const needs = await h.admin.get(`/api/v1/services/${ssh}`);
+    expect(needs.statusCode).toBe(409);
+    expect(needs.json()).toMatchObject({
+      error: { code: "login_required", details: { reason: "ask" } },
+    });
+    const wrong = await h.admin.post(`/api/v1/me/connection-sign-in/${ssh}`, {
+      username: "alice",
+      password: "not-the-password",
+    });
+    expect(wrong.statusCode).toBe(204);
+    expect((await h.admin.get(`/api/v1/services/${ssh}`)).statusCode).toBeGreaterThanOrEqual(400);
+    expect(
+      (
+        await h.admin.post(`/api/v1/me/connection-sign-in/${ssh}`, {
+          username: "alice",
+          password: PASSWORD,
+        })
+      ).statusCode,
+    ).toBe(204);
+    const list = await h.admin.get(`/api/v1/services/${ssh}`);
+    expect(list.statusCode, list.body).toBe(200);
+    // Cleared: asks again.
+    expect((await h.admin.delete(`/api/v1/me/connection-sign-in/${ssh}`)).statusCode).toBe(204);
+    expect((await h.admin.get(`/api/v1/services/${ssh}`)).statusCode).toBe(409);
+    expect(JSON.stringify(h.app.ctx.audit.list({ limit: 500 }).items)).not.toContain(PASSWORD);
+  });
+});
+
 describe("services: Windows over OpenSSH", () => {
   it("lists services, acts with PowerShell and follows events", async () => {
     const h = await harness();

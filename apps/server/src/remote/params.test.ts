@@ -67,6 +67,9 @@ function connection(
     protocol,
     port: protocol === "rdp" ? 3389 : protocol === "vnc" ? 5900 : 23,
     credentialId,
+    signIn: "shared",
+    adUsernameFormat: null,
+    adDomain: null,
     options,
     createdAt: TS,
   };
@@ -166,6 +169,19 @@ describe("buildRemoteParams", () => {
       "client-name": "PitikaConsole",
       timezone: "Asia/Kolkata",
     });
+  });
+
+  it("sends the AD sign-in domain instead of the connection's domain option", () => {
+    const base = view([password]);
+    const withDomain: SshInventoryView = {
+      ...base,
+      credentialDomain: (id) => (id === password.id ? "CORP" : null),
+    };
+    const plan = resolveRemotePlan(withDomain, connection("rdp", { domain: "OTHER" }), true);
+    expect(plan.domain).toBe("CORP");
+    expect(build(plan).get("domain")).toBe("CORP");
+    const plain = resolveRemotePlan(base, connection("rdp", { domain: "OTHER" }), true);
+    expect(build(plain).get("domain")).toBe("OTHER");
   });
 
   it("uses a fixed size without live resizing", () => {

@@ -138,7 +138,7 @@ describe("Vault (per-user master passwords)", () => {
     const { vault, db, close } = makeVault();
     await vault.initialize("alice", "s1", MP);
     const blob = runInVaultSession("s1", () => vault.encrypt("secret", "c"));
-    const temp = await vault.grantAccess("s1", "bob", "alice");
+    const temp = (await vault.grantAccess("s1", "bob", "alice")) ?? "";
     const before = db.$client
       .prepare("SELECT user_id, wrapped_key FROM vault_user_keys ORDER BY user_id")
       .all() as { user_id: string; wrapped_key: Buffer }[];
@@ -156,35 +156,48 @@ describe("Vault (per-user master passwords)", () => {
       ok: true,
       mustChange: true,
       claimedLegacy: false,
+      claimedGrant: false,
+      createdPersonal: true,
     });
     expect(runInVaultSession("s4", () => vault.decrypt(blob, "c"))).toBe("secret");
     close();
   });
 
-  it("grants with a temporary password that must be changed, resets and revokes", async () => {
+  it("grants with a temporary password that must be changed, re-grants as pending and revokes", async () => {
     const { vault, close } = makeVault();
     await vault.initialize("alice", "s1", MP);
     expect(vault.accessState("bob")).toBe("none");
     expect((await vault.unlock("s2", "bob", MP, true)).ok).toBe(false);
     await expect(vault.grantAccess("nope", "bob", "alice")).rejects.toThrow(VaultLockedError);
-    const temp = await vault.grantAccess("s1", "bob", "alice");
+    const temp = (await vault.grantAccess("s1", "bob", "alice")) ?? "";
     expect(temp).toMatch(/^[A-Za-z0-9-]{20,}$/);
     expect(vault.accessState("bob")).toBe("must_change");
-    await vault.unlock("s2", "bob", temp, false);
+    // First unlock creates bob's personal vault with the same (temporary) password.
+    expect(await vault.unlock("s2", "bob", temp, false)).toMatchObject({
+      ok: true,
+      mustChange: true,
+      createdPersonal: true,
+    });
+    expect(vault.personalState("bob")).toBe("must_change");
     await vault.setOwnMasterPassword("s2", "bob", "Bob's own master 42!");
     expect(vault.accessState("bob")).toBe("active");
-    // Reset: bob's sessions lock, the old password stops working.
-    const temp2 = await vault.grantAccess("s1", "bob", "alice");
+    expect(vault.personalState("bob")).toBe("active");
+    // Granting again: bob has a personal vault, so the key is sealed to it (no new password).
+    expect(await vault.grantAccess("s1", "bob", "alice")).toBeNull();
+    expect(vault.accessState("bob")).toBe("pending");
     expect(vault.isLocked("s2")).toBe(true);
-    expect((await vault.unlock("s2", "bob", "Bob's own master 42!", false)).ok).toBe(false);
-    expect((await vault.unlock("s2", "bob", temp2, false)).ok).toBe(true);
+    expect(await vault.unlock("s2", "bob", "Bob's own master 42!", false)).toMatchObject({
+      ok: true,
+      claimedGrant: true,
+    });
+    expect(vault.accessState("bob")).toBe("active");
     expect(vault.revokeAccess("bob")).toBe(true);
     expect(vault.isLocked("s2")).toBe(true);
     expect(vault.accessState("bob")).toBe("none");
-    expect(await vault.unlock("s2", "bob", temp2, false)).toEqual({
-      ok: false,
-      reason: "no_access",
-    });
+    // Bob still has his personal vault: it unlocks, the shared vault stays locked.
+    expect((await vault.unlock("s2", "bob", "Bob's own master 42!", false)).ok).toBe(true);
+    expect(vault.isLocked("s2")).toBe(true);
+    expect(vault.isPersonalUnlocked("s2")).toBe(true);
     close();
   });
 
@@ -281,6 +294,8 @@ describe("Vault (per-user master passwords)", () => {
       ok: true,
       mustChange: false,
       claimedLegacy: true,
+      claimedGrant: false,
+      createdPersonal: true,
     });
     expect(runInVaultSession("s1", () => vault.decrypt(secret, "cred:legacy"))).toBe(
       "legacy-secret",

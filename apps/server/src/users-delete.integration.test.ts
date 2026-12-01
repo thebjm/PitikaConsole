@@ -85,7 +85,15 @@ describe("deleting a user", () => {
     await enrollMfa(opClient, clock); // also issues recovery codes
     await giveVaultAccess(head.client, op.id, opClient, "Operator own master 1!");
     // Things that hang off the account.
-    const cred = await opClient.post("/api/v1/credentials", {
+    // Shared credentials are managed by admins; the operator keeps one in their personal vault.
+    const mine = await opClient.post("/api/v1/me/credentials", {
+      label: "my router login",
+      username: "op1",
+      secretType: "password",
+      secret: "personal-secret-1",
+    });
+    expect(mine.statusCode, mine.body).toBe(201);
+    const cred = await head.client.post("/api/v1/credentials", {
       label: "router",
       username: "admin",
       secretType: "password",
@@ -158,10 +166,24 @@ describe("deleting a user", () => {
       result: "success",
       username: ADMIN.username,
       target: `user:${op.id}`,
-      detail: { username: "op1", role: "operator", source: "local" },
+      detail: {
+        username: "op1",
+        role: "operator",
+        source: "local",
+        personalCredentialsRemoved: 1,
+      },
     });
+    // Their personal vault went with them.
+    const left = app.ctx.db.$client
+      .prepare("SELECT count(*) AS n FROM personal_credentials WHERE user_id = ?")
+      .get(op.id) as { n: number };
+    expect(left.n).toBe(0);
+    const vaultRow = app.ctx.db.$client
+      .prepare("SELECT count(*) AS n FROM personal_vaults WHERE user_id = ?")
+      .get(op.id) as { n: number };
+    expect(vaultRow.n).toBe(0);
 
-    // The credential they saved is still readable with everyone else's key.
+    // Shared credentials are still readable with everyone else's key.
     expect((await head.client.get("/api/v1/vault/status")).json()).toMatchObject({ locked: false });
     const revealed = runInVaultBackground(() =>
       app.ctx.inventory.revealSecretForServerUse(credId, app.ctx.vault),
