@@ -260,6 +260,91 @@ describe("buildRemoteParams", () => {
     });
   });
 
+  const EXTRA_RDP = [
+    "cert-tofu",
+    "normalize-clipboard",
+    "disable-gfx",
+    "disable-glyph-caching",
+    "disable-bitmap-caching",
+    "disable-offscreen-caching",
+    "enable-wallpaper",
+    "enable-theming",
+    "enable-font-smoothing",
+    "enable-full-window-drag",
+    "enable-desktop-composition",
+    "enable-menu-animations",
+  ];
+
+  it("sends none of the extra RDP switches for an existing (older) connection", () => {
+    const plan = resolveRemotePlan(
+      view([password]),
+      connection("rdp", { domain: "nrc.assam.in", security: "any", ignoreCert: true }),
+      true,
+    );
+    const params = build(plan);
+    for (const name of EXTRA_RDP) expect(params.has(name)).toBe(false);
+    expect(params.has("clipboard-encoding")).toBe(false);
+  });
+
+  it("maps the extra RDP display, performance and clipboard switches", () => {
+    const plan = resolveRemotePlan(
+      view([password]),
+      connection("rdp", {
+        security: "nla",
+        ignoreCert: true,
+        certTofu: true,
+        normalizeClipboard: "windows",
+        disableGfx: true,
+        disableGlyphCaching: true,
+        disableBitmapCaching: true,
+        disableOffscreenCaching: true,
+        enableWallpaper: true,
+        enableTheming: true,
+        enableFontSmoothing: true,
+        enableFullWindowDrag: true,
+        enableDesktopComposition: true,
+        enableMenuAnimations: true,
+      }),
+      true,
+    );
+    const params = build(plan);
+    expect(params.get("security")).toBe("nla");
+    expect(params.get("normalize-clipboard")).toBe("windows");
+    for (const name of EXTRA_RDP.filter((n) => n !== "normalize-clipboard")) {
+      expect(params.get(name)).toBe("true");
+    }
+  });
+
+  it("leaves a switch out when it is turned off", () => {
+    const plan = resolveRemotePlan(
+      view([password]),
+      connection("rdp", { enableWallpaper: false, disableGfx: false, certTofu: false }),
+      true,
+    );
+    const params = build(plan);
+    expect(params.has("enable-wallpaper")).toBe(false);
+    expect(params.has("disable-gfx")).toBe(false);
+    expect(params.has("cert-tofu")).toBe(false);
+  });
+
+  it("rejects unknown clipboard choices", () => {
+    expect(ConnectionOptionsSchemas.rdp.safeParse({ normalizeClipboard: "mac" }).success).toBe(
+      false,
+    );
+    expect(ConnectionOptionsSchemas.vnc.safeParse({ clipboardEncoding: "latin1" }).success).toBe(
+      false,
+    );
+  });
+
+  it("sends the VNC clipboard encoding only when chosen", () => {
+    const plan = resolveRemotePlan(
+      view([password]),
+      connection("vnc", { clipboardEncoding: "UTF-8" }),
+      true,
+    );
+    expect(build(plan).get("clipboard-encoding")).toBe("UTF-8");
+  });
+
   it("never emits a parameter outside the per-protocol allowlist", () => {
     const dangerous = ["recording-include-keys", "typescript-path", "sftp-hostname", "remote-app"];
     for (const protocol of ["rdp", "vnc", "telnet"] as const) {

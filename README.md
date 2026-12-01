@@ -94,6 +94,12 @@ to a temporary one; with the offline **vault recovery key** personal credentials
 without it the personal vault is emptied. Details:
 [docs/SIGN_IN_AND_PERSONAL_VAULT.md](docs/SIGN_IN_AND_PERSONAL_VAULT.md).
 
+**More RDP options.** Under **Advanced** in an RDP connection: trust the certificate on first
+use, clipboard line endings (Windows/Unix), turn off the graphics pipeline or glyph/bitmap/
+offscreen caching, and the desktop experience (wallpaper, themes, font smoothing, window contents
+while dragging, desktop composition, menu animations). VNC connections can choose the clipboard
+text encoding. All are off until ticked. Details: [docs/PROTOCOLS.md](docs/PROTOCOLS.md).
+
 Phase 0 still applies:
 single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 [docs/PHASE_1.md](docs/PHASE_1.md).

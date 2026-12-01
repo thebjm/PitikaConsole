@@ -408,6 +408,53 @@ export function ProtocolOptionsFields({
           {check("console", "Admin console session (mstsc /admin)", false)}
           {record}
         </div>
+        <details className="rounded border border-slate-200 px-3 py-2 sm:col-span-3 dark:border-slate-700">
+          <summary className="cursor-pointer text-sm font-medium">
+            Advanced: display, performance and clipboard
+          </summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <SelectField
+              label="Clipboard line endings"
+              value={str("normalizeClipboard")}
+              onChange={(e) => {
+                set("normalizeClipboard", e.target.value === "" ? undefined : e.target.value);
+              }}
+            >
+              <option value="">Default</option>
+              <option value="windows">Windows (CRLF)</option>
+              <option value="unix">Unix (LF)</option>
+              <option value="preserve">Keep as is</option>
+            </SelectField>
+            <div className="space-y-2 sm:col-span-3">
+              {check(
+                "certTofu",
+                "Trust the certificate on first use",
+                false,
+                "Remembers the computer's certificate the first time and refuses a different one later. If certificate checks are turned off above, that setting wins. The remembered certificate is kept in temporary storage inside the container, so it is learned again after a restart.",
+              )}
+            </div>
+            <fieldset className="space-y-2 sm:col-span-3" aria-label="Desktop experience">
+              <legend className="text-xs font-semibold uppercase text-slate-500">
+                Desktop experience (off by default for speed)
+              </legend>
+              {check("enableWallpaper", "Show wallpaper", false)}
+              {check("enableTheming", "Visual themes", false)}
+              {check("enableFontSmoothing", "Font smoothing (ClearType)", false)}
+              {check("enableFullWindowDrag", "Show window contents while dragging", false)}
+              {check("enableDesktopComposition", "Desktop composition (Aero)", false)}
+              {check("enableMenuAnimations", "Menu animations", false)}
+            </fieldset>
+            <fieldset className="space-y-2 sm:col-span-3" aria-label="Performance">
+              <legend className="text-xs font-semibold uppercase text-slate-500">
+                Performance (only if the screen draws wrongly)
+              </legend>
+              {check("disableGfx", "Turn off the graphics pipeline (GFX)", false)}
+              {check("disableGlyphCaching", "Turn off glyph caching", false)}
+              {check("disableBitmapCaching", "Turn off bitmap caching", false)}
+              {check("disableOffscreenCaching", "Turn off offscreen caching", false)}
+            </fieldset>
+          </div>
+        </details>
       </fieldset>
     );
   }
@@ -425,6 +472,18 @@ export function ProtocolOptionsFields({
         >
           <option value="">Drawn in the browser (default)</option>
           <option value="remote">Drawn by the server</option>
+        </SelectField>
+        <SelectField
+          label="Clipboard text encoding"
+          value={str("clipboardEncoding")}
+          onChange={(e) => {
+            set("clipboardEncoding", e.target.value === "" ? undefined : e.target.value);
+          }}
+        >
+          <option value="">Default (ISO 8859-1, basic Latin)</option>
+          <option value="UTF-8">UTF-8</option>
+          <option value="UTF-16">UTF-16</option>
+          <option value="CP1252">Windows-1252</option>
         </SelectField>
         <div className="space-y-2 sm:col-span-3">
           {check("clipboard", "Clipboard sharing", true)}
