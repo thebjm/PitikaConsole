@@ -17,6 +17,7 @@ import { AuthKey } from "./auth/auth-key.js";
 import { PasswordHasher } from "./auth/password.js";
 import type { PasswordHashParams } from "./auth/password.js";
 import { authRoutes } from "./auth/routes.js";
+import { passwordResetRoutes } from "./auth/password-reset-routes.js";
 import { AuthService, DEFAULT_AUTH_POLICY } from "./auth/service.js";
 import { userRoutes } from "./auth/user-routes.js";
 import type { ServerConfig } from "./config.js";
@@ -657,6 +658,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     startedAt: options.startedAt ?? now(),
   });
   await app.register(authRoutes, { ctx });
+  await app.register(passwordResetRoutes, { ctx });
   await app.register(userRoutes, { ctx });
   await app.register(vaultRoutes, { ctx });
   await app.register(personalRoutes, { ctx });

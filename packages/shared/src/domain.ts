@@ -115,7 +115,11 @@ export type OsType = z.infer<typeof OsTypeSchema>;
 
 // ───────────────────────────── Setup & auth ─────────────────────────────
 
-export const SetupStatusSchema = z.object({ setupComplete: z.boolean() });
+export const SetupStatusSchema = z.object({
+  setupComplete: z.boolean(),
+  /** E-mail is set up, so the sign-in screen offers "Forgot password?" (local accounts). */
+  passwordResetAvailable: z.boolean().optional(),
+});
 export type SetupStatus = z.infer<typeof SetupStatusSchema>;
 
 export const SetupRequestSchema = z.object({

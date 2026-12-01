@@ -345,6 +345,16 @@ Full description and upgrade steps: [USERS_AND_ACCESS.md](USERS_AND_ACCESS.md).
   user per hour; the link only removes the authenticator and revokes all sessions (the password
   is still needed). SMTP password sealed with `auth.key`; built-in client with STARTTLS/TLS 1.2+,
   certificate verification on by default, CR/LF stripped from headers.
+- **Forgot password (optional SMTP, local accounts).** Unauthenticated request by username or
+  e-mail; the reply is always the same `204`, sent before the e-mail goes out, so neither the
+  reply nor its timing reveals whether the account exists, is AD/LDAP, disabled or has no
+  e-mail. Rate-limited per client address (the login limit) and at most 3 e-mails per account per
+  hour. Random 256-bit token, only its SHA-256 stored, purpose-bound (`password_reset`, not
+  usable for the authenticator reset and vice versa), single use, 30-minute expiry, older unused
+  links revoked. The new password must meet the sign-in policy and differ from the current one
+  (checked before the token is used up); success revokes every session, locks that user's vault
+  sessions, closes their WebSockets and drops in-memory sign-in data. It never signs anyone in
+  and does not touch the vault master password. AD/LDAP and disabled accounts get nothing.
 - **Device allocation.** Operators and viewers only see devices granted to them or their user
   groups (device, device group recursive, or all). Enforced server-side on device/group lists,
   device and connection reads and writes, session creation (SSH, RDP/VNC/Telnet, web proxy),

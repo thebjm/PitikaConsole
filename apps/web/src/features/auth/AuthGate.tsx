@@ -6,8 +6,10 @@ import { apiClient, queryKeys } from "../../lib/api";
 import { isApiError } from "../../lib/errors";
 import { SessionContext } from "../../lib/session";
 import { readMfaResetToken } from "../../lib/mfaReset";
+import { readPasswordResetToken } from "../../lib/passwordReset";
 import { ForcedPasswordChange, MfaResetConfirm } from "./AccountScreens";
 import { LoginForm } from "./LoginForm";
+import { PasswordResetConfirm } from "./PasswordReset";
 import { MfaEnroll } from "./MfaEnroll";
 import { SetupWizard } from "./SetupWizard";
 
@@ -26,6 +28,7 @@ function Loading() {
 export function AuthGate({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [resetToken, setResetToken] = useState(readMfaResetToken);
+  const [passwordToken, setPasswordToken] = useState(readPasswordResetToken);
   const setup = useQuery({
     queryKey: queryKeys.setupStatus,
     queryFn: ({ signal }) => apiClient.getSetupStatus(signal),
@@ -70,9 +73,27 @@ export function AuthGate({ children }: { children: ReactNode }) {
       />
     );
   }
+  if (passwordToken !== null) {
+    return (
+      <PasswordResetConfirm
+        token={passwordToken}
+        onDone={() => {
+          setPasswordToken(null);
+          refresh();
+        }}
+      />
+    );
+  }
   if (me.isPending) return <Loading />;
   if (me.isError) {
-    if (isApiError(me.error, 401)) return <LoginForm onSignedIn={refresh} />;
+    if (isApiError(me.error, 401)) {
+      return (
+        <LoginForm
+          onSignedIn={refresh}
+          forgotPasswordAvailable={setup.data.passwordResetAvailable === true}
+        />
+      );
+    }
     return (
       <AuthCard title="Something went wrong">
         <ErrorText error={me.error} />

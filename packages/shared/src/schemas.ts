@@ -60,6 +60,10 @@ export const API_ROUTES = {
   mfaOptions: `${API_PREFIX}/auth/mfa/options`,
   mfaEmailReset: `${API_PREFIX}/auth/mfa/email-reset`,
   mfaEmailResetConfirm: `${API_PREFIX}/auth/mfa/email-reset/confirm`,
+  /** Forgotten sign-in password (local accounts): ask for a link, check it, set a new password. */
+  passwordReset: `${API_PREFIX}/auth/password-reset`,
+  passwordResetCheck: `${API_PREFIX}/auth/password-reset/check`,
+  passwordResetComplete: `${API_PREFIX}/auth/password-reset/complete`,
   vaultMasterPassword: `${API_PREFIX}/vault/master-password`,
   vaultRetireShared: `${API_PREFIX}/vault/retire-shared-password`,
   /** Create your personal vault (when you have no master password yet). */

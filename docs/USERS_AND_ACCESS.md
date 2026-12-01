@@ -183,7 +183,30 @@ policy is saved, the setting in the panel decides and the env var is ignored.
   at most 3 can be requested per hour. Opening it removes the authenticator and signs out all of
   that user's sessions; they sign in with their password and enrol again.
 
-Everything except the e-mail link works without SMTP.
+Everything except the e-mail links works without SMTP.
+
+## Forgot password (local accounts, by e-mail)
+
+When SMTP is set up and switched on (Settings → E-mail), the sign-in screen shows **Forgot
+password?**. It asks for a username or e-mail address and always gives the same reply ("If that
+account exists and has an e-mail address, we've sent a link"), so it never tells anyone which
+accounts exist.
+
+- **Who gets an e-mail:** enabled **local** accounts (the superuser included) that have an e-mail
+  address. Nothing is sent for AD/LDAP accounts (their password lives in the directory; reset it
+  the way your organisation normally does), disabled accounts or accounts without an e-mail.
+- **The link** (`https://<PitikaConsole address>/?password-reset=…`, built from the address in the
+  SMTP settings) works once, for 30 minutes. A newer link replaces an older one; at most 3 are
+  sent per account per hour. It cannot be used as an authenticator-reset link, or the other way
+  round.
+- **Set a new password:** the page shows whose password it sets and checks the sign-in password
+  policy (and refuses the current password). Saving signs that account out everywhere, clears a
+  sign-in lockout and drops any remembered AD/"ask every time" logins of those sessions. The link
+  signs nobody in: sign in as usual afterwards, with 2FA as the policy says.
+- **Vault master password:** not changed. If that is forgotten too, the superuser resets it
+  (Users → **Reset vault password**), as before.
+- **Audit:** `auth.password_reset.request` (with whether a matching account was found and why
+  nothing was sent, if so) and `auth.password_reset.complete`. Tokens are never logged.
 
 ### SMTP settings
 

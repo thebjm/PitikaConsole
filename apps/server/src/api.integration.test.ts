@@ -51,7 +51,10 @@ describe("first-run setup", () => {
   it("reports status, rejects weak passwords and refuses a second setup", async () => {
     const { app } = await start();
     const anon = new TestClient(app);
-    expect((await anon.get("/api/v1/setup/status")).json()).toEqual({ setupComplete: false });
+    expect((await anon.get("/api/v1/setup/status")).json()).toEqual({
+      setupComplete: false,
+      passwordResetAvailable: false,
+    });
 
     const weak = await anon.post("/api/v1/setup", { ...ADMIN, masterPassword: "short" });
     expect(weak.statusCode).toBe(400);
@@ -67,7 +70,10 @@ describe("first-run setup", () => {
     const cookie = ok.headers["set-cookie"]?.toString() ?? "";
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/SameSite=Strict/i);
-    expect((await anon.get("/api/v1/setup/status")).json()).toEqual({ setupComplete: true });
+    expect((await anon.get("/api/v1/setup/status")).json()).toEqual({
+      setupComplete: true,
+      passwordResetAvailable: false,
+    });
 
     const again = await new TestClient(app).post("/api/v1/setup", { ...ADMIN, username: "other" });
     expect(again.statusCode).toBe(409);

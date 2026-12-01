@@ -286,6 +286,33 @@ export const MfaEmailResetConfirmSchema = z.object({
 });
 export type MfaEmailResetConfirm = z.infer<typeof MfaEmailResetConfirmSchema>;
 
+// ───────────────────────────── Forgotten sign-in password (e-mail) ─────────────────────────────
+
+/** "Forgot password?": a username or e-mail. The reply is the same whether or not it exists. */
+export const PasswordResetRequestSchema = z.object({
+  login: z.string().trim().min(1).max(254),
+});
+export type PasswordResetRequest = z.infer<typeof PasswordResetRequestSchema>;
+
+/** The token from the e-mailed `?password-reset=` link. */
+export const PasswordResetTokenSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+});
+export type PasswordResetToken = z.infer<typeof PasswordResetTokenSchema>;
+
+/** A valid, unused link: whose password it sets and the policy the new one must meet. */
+export const PasswordResetCheckResponseSchema = z.object({
+  username: z.string(),
+  passwordPolicy: PasswordPolicyLevelSchema,
+});
+export type PasswordResetCheckResponse = z.infer<typeof PasswordResetCheckResponseSchema>;
+
+export const PasswordResetCompleteSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+  newPassword: PasswordSchema,
+});
+export type PasswordResetComplete = z.infer<typeof PasswordResetCompleteSchema>;
+
 // ───────────────────────────── Vault (per-user master passwords) ─────────────────────────────
 
 export const VaultAccessStateSchema = z.enum(["none", "active", "must_change", "pending"]);
