@@ -43,6 +43,8 @@ export interface PaletteContext {
   devices: Device[];
   isOperator: boolean;
   isAdmin: boolean;
+  /** Shared vault access (given by the superuser): shows the Shared credentials page. */
+  sharedVaultAccess?: boolean;
   vaultLocked: boolean | null;
   themeMode: ThemeMode;
   tabs: OpenTab[];
@@ -149,15 +151,17 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
         request: { id: "device:new", component: "device", title: "New device", params: {} },
       },
     });
-    items.push(
-      page("credentials", "Shared credentials", "Shared credentials", [
-        "credentials",
-        "logins",
-        "passwords",
-        "keys",
-        "shared vault",
-      ]),
-    );
+    if (ctx.sharedVaultAccess !== false) {
+      items.push(
+        page("credentials", "Shared credentials", "Shared credentials", [
+          "credentials",
+          "logins",
+          "passwords",
+          "keys",
+          "shared vault",
+        ]),
+      );
+    }
     items.push(page("sessions", "Sessions", "Sessions & host keys", ["fingerprints"]));
     items.push(
       page("discovery", "Discovery", "Network discovery", ["scan", "find hosts", "ports"]),

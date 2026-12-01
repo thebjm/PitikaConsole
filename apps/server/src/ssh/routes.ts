@@ -28,12 +28,14 @@ import type { AppContext } from "../context.js";
 import {
   auditFor,
   authOf,
+  hasSharedVaultAccess,
   isOriginAllowed,
   parse,
   requireRole,
   signInActorOf,
 } from "../context.js";
-import { HttpError, badRequest, notFound } from "../lib/errors.js";
+import { HttpError, badRequest, forbidden, notFound } from "../lib/errors.js";
+import { NO_SHARED_REFS, sharedCredentialRefs } from "../inventory/shared-refs.js";
 import { nowIso } from "../lib/ids.js";
 import type { SessionActor } from "./session-manager.js";
 import {
@@ -186,6 +188,17 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
             login,
             personalCredentialId,
           });
+    // Shared password connections need shared vault access (given only by the superuser).
+    if (
+      override === null &&
+      sharedCredentialRefs(connection) !== NO_SHARED_REFS &&
+      !hasSharedVaultAccess(ctx, authOf(request).user.id)
+    ) {
+      throw forbidden(
+        "This connection signs in with a shared password, and you don't have shared vault access. Ask the superuser for access, or use another Sign in with option.",
+        "no_shared_vault_access",
+      );
+    }
     if (connection.protocol === "web") {
       const created = ctx.web.create(actorOf(request), connectionId);
       void reply.code(201);

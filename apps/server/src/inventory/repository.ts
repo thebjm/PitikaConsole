@@ -410,7 +410,12 @@ export class InventoryRepository {
    * really goes away); leave `options` out to keep them. Changing the protocol without options
    * resets them, since old ones rarely fit the new protocol.
    */
-  updateConnection(id: string, patch: UpdateConnectionRequest): Connection {
+  updateConnection(
+    id: string,
+    patch: UpdateConnectionRequest,
+    /** Runs on the merged result before anything is written; throw to refuse the change. */
+    guard?: (current: Connection, next: ParsedConnectionInput) => void,
+  ): Connection {
     const current = this.getConnection(id);
     const protocol: Protocol = patch.protocol ?? current.protocol;
     const protocolChanged = protocol !== current.protocol;
@@ -440,6 +445,7 @@ export class InventoryRepository {
       options: parsedOptions.data,
     });
     this.assertConnectionReferences(input);
+    guard?.(current, input);
     this.db
       .update(connections)
       .set({

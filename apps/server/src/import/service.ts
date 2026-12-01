@@ -75,10 +75,12 @@ export function buildPreview(
   format: ImportPreviewResponse["format"],
   parsed: ParseResult,
   repo: InventoryRepository,
+  /** False for people without shared vault access: no shared credential suggestions. */
+  suggestCredentials = true,
 ): ImportPreviewResponse {
   const existing = existingIdentities(repo);
   const byUsername = new Map<string, string[]>();
-  for (const credential of repo.listCredentials()) {
+  for (const credential of suggestCredentials ? repo.listCredentials() : []) {
     if (credential.username === null) continue;
     const key = credential.username.toLowerCase();
     byUsername.set(key, [...(byUsername.get(key) ?? []), credential.id]);

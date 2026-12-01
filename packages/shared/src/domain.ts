@@ -4,6 +4,14 @@ import type { Protocol } from "./schemas.js";
 
 // ───────────────────────────── Primitives ─────────────────────────────
 
+/** "active" when this user may see and use shared credentials (see sharedVaultAccess). */
+export function sharedAccessOf(
+  vaultAccess: "none" | "active" | "must_change" | "pending" | undefined,
+): "none" | "active" | "pending" {
+  if (vaultAccess === "active" || vaultAccess === "must_change") return "active";
+  return vaultAccess === "pending" ? "pending" : "none";
+}
+
 export const IdSchema = z.uuid();
 export const TimestampSchema = z.iso.datetime();
 
@@ -172,6 +180,12 @@ export const UserSchema = z.object({
   passwordChangeRequired: z.boolean().optional(),
   /** Own vault master password: none, active, or a temporary one that must be changed. */
   vaultAccess: z.enum(["none", "active", "must_change", "pending"]).optional(),
+  /**
+   * Shared vault access, simplified: "active" = may use the shared credentials (Shared password
+   * sign-in, the Shared credentials page); "pending" = given, taken up at the next unlock.
+   * Only the superuser gives or removes it.
+   */
+  sharedVaultAccess: z.enum(["none", "active", "pending"]).optional(),
   /** Their personal vault: none yet, active, or a temporary master password to change. */
   personalVault: z.enum(["none", "active", "must_change"]).optional(),
   /** Temporarily locked after too many wrong passwords. */

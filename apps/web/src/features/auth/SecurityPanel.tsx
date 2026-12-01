@@ -91,8 +91,8 @@ function MasterPasswordSection() {
   if (vault.data.access === "none") {
     return (
       <p className="text-slate-600 dark:text-slate-400">
-        You have no vault master password yet. The superuser or an admin gives you one; you then
-        choose your own at the first unlock.
+        You have no vault master password yet. The superuser gives you one; you then choose your own
+        at the first unlock.
       </p>
     );
   }

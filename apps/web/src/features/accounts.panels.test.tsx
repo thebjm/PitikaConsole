@@ -209,7 +209,7 @@ describe("Users panel", () => {
     wrap(<UsersPanel />);
     expect(await screen.findByText("Superuser")).toBeVisible();
     expect(screen.getByRole("button", { name: "Unlock account" })).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Give vault access" }));
+    await userEvent.click(screen.getByRole("button", { name: "Give shared vault access" }));
     expect(await screen.findByText("TEMP-abcd-efgh-ijkl-mnop")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByText("TEMP-abcd-efgh-ijkl-mnop")).toBeNull();
@@ -232,6 +232,9 @@ describe("Users panel", () => {
     expect(screen.getAllByRole("button", { name: "Disable" })).toHaveLength(1);
     // Resetting existing vault access is for the superuser only.
     expect(screen.queryByRole("button", { name: "Reset master password" })).toBeNull();
+    // Giving or removing shared vault access is for the superuser only, too.
+    expect(screen.queryByRole("button", { name: "Give shared vault access" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove shared vault access" })).toBeNull();
   });
 });
 

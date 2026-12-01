@@ -38,6 +38,8 @@ export function useLiveEvents(): void {
               previous ? { ...previous, locked: message.locked } : previous,
             );
             void queryClient.invalidateQueries({ queryKey: queryKeys.vault });
+            // Shared vault access may have been given or removed: menus follow /me.
+            void queryClient.invalidateQueries({ queryKey: queryKeys.me });
             break;
           case "inventory.changed":
             void queryClient.invalidateQueries({ queryKey: queryKeys.allDevices });

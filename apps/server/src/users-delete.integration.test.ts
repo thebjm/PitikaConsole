@@ -250,7 +250,10 @@ describe("deleting a user", () => {
     expect(refused.json<{ error: { code: string } }>().error.code).toBe("vault_last_key");
     expect(app.ctx.auth.findUser(first.id)).toBeDefined();
     // Once someone else has their own copy, it is allowed and the vault still opens.
+    // (Giving access needs a superuser: the helper makes `first` one; undo that afterwards so
+    // this install is back to "no superuser" for the delete.)
     await giveVaultAccess(first.client, second.id, admin2, "Second own master 2026!");
+    app.ctx.db.$client.prepare("UPDATE users SET is_superuser = 0").run();
     expect((await admin2.delete(`/api/v1/users/${first.id}`)).statusCode).toBe(204);
     expect((await first.client.get("/api/v1/auth/me")).statusCode).toBe(401);
     await admin2.post("/api/v1/vault/lock");

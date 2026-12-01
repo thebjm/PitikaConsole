@@ -327,7 +327,7 @@ describe("Users: reset vault password (superuser)", () => {
       [`POST /api/v1/users/${OP_ID}/vault-access`]: { temporaryMasterPassword: null },
     });
     wrap(<UsersPanel />);
-    await userEvent.click(await screen.findByRole("button", { name: "Give vault access" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Give shared vault access" }));
     expect(await screen.findByText(/Shared access is waiting for noc1/)).toBeVisible();
   });
 });

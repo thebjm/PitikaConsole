@@ -45,6 +45,11 @@ export const vaultRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { c
       if (!ctx.vault.isInitialized())
         throw conflict("The vault has not been set up", "vault_uninitialized");
       const audit = auditFor(ctx, request);
+      // The pre-upgrade shared master password: only the superuser (or, before one is designated,
+      // the admin doing the upgrade) may still claim a copy with it. Everyone else gets shared
+      // access from the superuser, so a removed person cannot let themselves back in this way.
+      const superuser = ctx.auth.findSuperuser();
+      const allowLegacy = superuser === undefined || superuser.id === auth.user.id;
       if (ctx.vault.hasMasterPassword(auth.user.id)) {
         // Check first, so a temporary or non-compliant password never unlocks on its own.
         if (!(await ctx.vault.verifyMasterPassword(auth.user.id, masterPassword))) {
@@ -74,14 +79,23 @@ export const vaultRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { c
             "New master password",
           );
         }
-      } else if (auth.user.role !== "admin" || !ctx.vault.legacySharedPasswordOpen()) {
+      } else if (
+        auth.user.role !== "admin" ||
+        !ctx.vault.legacySharedPasswordOpen() ||
+        !allowLegacy
+      ) {
         audit({ action: "vault.unlock", result: "denied", detail: { reason: "no_access" } });
         throw forbidden(
-          "You have no master password yet. Create your personal vault, or ask the superuser or an admin to give you shared vault access.",
+          "You have no master password yet. Create your personal vault, or ask the superuser to give you shared vault access.",
           "vault_no_access",
         );
       }
-      const result = await ctx.vault.unlock(auth.session.id, auth.user.id, masterPassword, true);
+      const result = await ctx.vault.unlock(
+        auth.session.id,
+        auth.user.id,
+        masterPassword,
+        allowLegacy,
+      );
       if (!result.ok) {
         audit({ action: "vault.unlock", result: "failure" });
         throw unauthorized("Wrong master password", "invalid_master_password");

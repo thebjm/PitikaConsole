@@ -561,15 +561,15 @@ function UserRow({
               Set password
             </Button>
           )}
-          {!isSelf && vaultAccess === "none" && !(user.isSuperuser === true) ? (
+          {!isSelf && iAmSuperuser && vaultAccess === "none" && !(user.isSuperuser === true) ? (
             <Button
               variant="ghost"
-              title="Seal the shared vault key for this user (your vault must be unlocked)"
+              title="Let this user see and use the shared credentials (your vault must be unlocked)"
               onClick={() => {
                 grant.mutate();
               }}
             >
-              Give vault access
+              Give shared vault access
             </Button>
           ) : null}
           {iAmSuperuser && hasMasterPassword ? (
@@ -587,10 +587,15 @@ function UserRow({
             <Button
               variant="ghost"
               onClick={() => {
-                if (window.confirm(`Remove ${user.username}'s vault access?`)) revoke.mutate();
+                if (
+                  window.confirm(
+                    `Remove ${user.username}'s shared vault access? They can no longer see, use or change the shared credentials. Their personal vault stays.`,
+                  )
+                )
+                  revoke.mutate();
               }}
             >
-              Remove vault access
+              Remove shared vault access
             </Button>
           ) : null}
         </div>

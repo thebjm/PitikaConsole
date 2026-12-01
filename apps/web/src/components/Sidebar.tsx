@@ -3,6 +3,7 @@ import type { SyntheticEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Device, DeviceStatusValue, Group } from "@pitikaconsole/shared";
 import { apiClient, queryKeys } from "../lib/api";
+import { useSharedCredentials } from "../lib/sharedCredentials";
 import { errorMessage } from "../lib/errors";
 import { useHasRole } from "../lib/session";
 import { useDeviceStatusStore } from "../stores/deviceStatus";
@@ -49,11 +50,7 @@ function DeviceRow({ device, depth }: { device: Device; depth: number }) {
   const [choosing, setChoosing] = useState(false);
   const rowRef = useRef<HTMLButtonElement>(null);
   // Credential labels only (never secrets); the list endpoint is operator-only.
-  const credentials = useQuery({
-    queryKey: queryKeys.credentials,
-    queryFn: ({ signal }) => apiClient.listCredentials(signal),
-    enabled: choosing && canConnect,
-  });
+  const credentials = useSharedCredentials(choosing && canConnect);
 
   const close = useCallback(() => {
     setChoosing(false);

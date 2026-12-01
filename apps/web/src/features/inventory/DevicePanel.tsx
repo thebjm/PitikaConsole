@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { IDockviewPanelProps } from "dockview-react";
 import type { Device } from "@pitikaconsole/shared";
 import { apiClient, queryKeys } from "../../lib/api";
-import { useHasRole } from "../../lib/session";
+import { useSharedCredentials } from "../../lib/sharedCredentials";
+import { useHasRole, useSharedVaultAccess } from "../../lib/session";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useDeviceStatusStore } from "../../stores/deviceStatus";
 import { connectionLabel } from "../../lib/inventory";
@@ -66,11 +67,8 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
     queryKey: queryKeys.groups,
     queryFn: ({ signal }) => apiClient.listGroups(signal),
   });
-  const credentials = useQuery({
-    queryKey: queryKeys.credentials,
-    queryFn: ({ signal }) => apiClient.listCredentials(signal),
-    enabled: canEdit,
-  });
+  const sharedAccess = useSharedVaultAccess();
+  const credentials = useSharedCredentials(canEdit);
   const allDevices = useQuery({
     queryKey: queryKeys.devices(),
     queryFn: ({ signal }) => apiClient.listDevices({}, signal),
@@ -184,6 +182,7 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
           credentials={credentials.data ?? []}
           jumpTargets={jumpTargets}
           readOnly={!canEdit}
+          sharedAccess={sharedAccess}
           submitting={save.isPending}
           error={save.error ?? remove.error}
           onSubmit={(result) => {

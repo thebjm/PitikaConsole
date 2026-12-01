@@ -1,5 +1,5 @@
 import { and, eq, lt, ne, sql } from "drizzle-orm";
-import { checkPasswordPolicy } from "@pitikaconsole/shared";
+import { checkPasswordPolicy, sharedAccessOf } from "@pitikaconsole/shared";
 import type {
   MfaRequirement,
   PasswordPolicies,
@@ -144,6 +144,7 @@ export class AuthService {
       isSuperuser: row.isSuperuser,
       passwordChangeRequired: row.passwordChangeRequired,
       vaultAccess: this.vaultAccessOf?.(row.id) ?? "none",
+      sharedVaultAccess: sharedAccessOf(this.vaultAccessOf?.(row.id) ?? "none"),
       personalVault: this.personalVaultOf?.(row.id) ?? "none",
       locked: row.lockedUntil !== null && Date.parse(row.lockedUntil) > this.now(),
       recoveryCodesRemaining: this.recovery.remaining(row.id),

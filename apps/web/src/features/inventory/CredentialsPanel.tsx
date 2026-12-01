@@ -5,7 +5,8 @@ import { SecretTypeSchema } from "@pitikaconsole/shared";
 import type { Credential, SecretType } from "@pitikaconsole/shared";
 import { Button, ErrorText, SelectField, TextArea, TextField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
-import { useHasRole } from "../../lib/session";
+import { useSharedCredentials } from "../../lib/sharedCredentials";
+import { useHasRole, useSharedVaultAccess } from "../../lib/session";
 
 const SECRET_LABEL: Record<SecretType, string> = {
   password: "Password",
@@ -175,10 +176,7 @@ function CredentialForm({
 export function CredentialsPanel() {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<string | null>(null); // a credential id, "new", or null;
-  const credentials = useQuery({
-    queryKey: queryKeys.credentials,
-    queryFn: ({ signal }) => apiClient.listCredentials(signal),
-  });
+  const credentials = useSharedCredentials();
   const vault = useQuery({
     queryKey: queryKeys.vault,
     queryFn: ({ signal }) => apiClient.getVaultStatus(signal),
@@ -191,8 +189,21 @@ export function CredentialsPanel() {
     },
   });
   const vaultLocked = vault.data?.locked ?? true;
-  // Shared credentials ("Shared password" sign-in) are managed by admins and the superuser.
-  const canManage = useHasRole("admin");
+  // Shared credentials ("Shared password" sign-in): admins with shared vault access manage them.
+  const sharedAccess = useSharedVaultAccess();
+  const canManage = useHasRole("admin") && sharedAccess;
+
+  if (!sharedAccess) {
+    return (
+      <div className="h-full overflow-y-auto p-6 text-slate-800 dark:text-slate-200">
+        <h1 className="mb-4 text-lg font-semibold">Shared credentials</h1>
+        <p className="max-w-prose text-sm text-slate-600 dark:text-slate-400">
+          You don&apos;t have shared vault access, so the shared credentials are not available to
+          you. Only the superuser can give it. Your own logins are under My credentials.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="h-full overflow-y-auto p-6 text-slate-800 dark:text-slate-200">

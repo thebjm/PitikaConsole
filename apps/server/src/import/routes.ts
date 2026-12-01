@@ -8,7 +8,14 @@ import {
 import type { ImportCommitResponse, ImportPreviewResponse } from "@pitikaconsole/shared";
 import { subjectOf } from "../access/routes.js";
 import type { AppContext } from "../context.js";
-import { auditFor, parse, requireRole } from "../context.js";
+import {
+  assertSharedVaultAccess,
+  auditFor,
+  authOf,
+  hasSharedVaultAccess,
+  parse,
+  requireRole,
+} from "../context.js";
 import { badRequest } from "../lib/errors.js";
 import { parseImport } from "./parsers.js";
 import { buildPreview, commitImport } from "./service.js";
@@ -31,7 +38,12 @@ export const importRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { 
       if (bytes > IMPORT_MAX_TEXT_BYTES) {
         throw badRequest("The files are too large to import at once (4 MB of text)", "too_large");
       }
-      return buildPreview(body.format, parseImport(body.format, body.files), ctx.inventory);
+      return buildPreview(
+        body.format,
+        parseImport(body.format, body.files),
+        ctx.inventory,
+        hasSharedVaultAccess(ctx, authOf(request).user.id),
+      );
     },
   );
 
@@ -40,6 +52,10 @@ export const importRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { 
     { preHandler: operator, bodyLimit: 4 * 1024 * 1024 },
     (request): ImportCommitResponse => {
       const body = parse(ImportCommitRequestSchema, request.body);
+      // Attaching a shared credential needs shared vault access.
+      if (body.devices.some((d) => d.connections.some((c) => c.credentialId !== null))) {
+        assertSharedVaultAccess(ctx, request);
+      }
       const result = commitImport(ctx.inventory, body);
       if (!body.dryRun) {
         // Operators keep access to the devices they import.

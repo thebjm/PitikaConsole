@@ -290,10 +290,10 @@ export function VaultBanner() {
     message = "Admins: unlock once with the old shared master password to make it your own.";
   } else if (hasPersonal) {
     message =
-      "Unlock it with your own master password to use your personal logins. For shared credentials, ask the superuser or an admin for access.";
+      "Unlock it with your own master password to use your personal logins. For shared credentials, ask the superuser for access.";
   } else {
     message =
-      "You have no vault yet. Create a personal vault for your own logins, or ask the superuser or an admin for shared access.";
+      "You have no vault yet. Create a personal vault for your own logins, or ask the superuser for shared access.";
   }
   return (
     <div

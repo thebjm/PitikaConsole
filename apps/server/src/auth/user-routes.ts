@@ -21,6 +21,16 @@ const IdParams = z.object({ id: IdSchema });
 
 export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx }, done) => {
   const admin = { preHandler: requireRole(ctx, "admin") };
+  /** Tell every open browser session of this user to refetch (menus follow shared access). */
+  const notifyVaultChange = (userId: string): void => {
+    for (const locked of [true, false]) {
+      ctx.hub.broadcastWhere(
+        { type: "vault.state", locked },
+        (client) =>
+          client.userId === userId && ctx.vault.isSessionLocked(client.sessionId) === locked,
+      );
+    }
+  };
 
   app.get(API_ROUTES.users, admin, () => ({
     items: ctx.auth.listUsers().map((row) => ctx.auth.toUser(row)),
@@ -127,9 +137,8 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
   /**
    * Give a user vault access (their own master password), or reset it: the server seals the vault
    * key for them with a new temporary master password, shown once here; they must replace it at
-   * their first unlock. First-time access: the superuser or an admin. Resetting someone who
-   * already has access, or revoking it: only the superuser. Either way the caller's own vault
-   * must be unlocked in this session (their copy of the key is what gets sealed).
+   * their first unlock. Only the superuser gives, resets or removes shared vault access, and
+   * their own vault must be unlocked in this session (their copy of the key is what gets sealed).
    */
   app.post(
     `${API_ROUTES.users}/:id/vault-access`,
@@ -141,11 +150,12 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
       if (target === undefined) throw notFound("No such user");
       const existing = ctx.vault.accessState(id);
       const superuser = ctx.auth.findSuperuser();
-      if (existing !== "none" && !auth.user.isSuperuser) {
+      // Shared vault access is the superuser's call alone: giving it, resetting it, removing it.
+      if (!auth.user.isSuperuser) {
         throw forbidden(
           superuser === undefined
-            ? "Only the superuser can reset someone's master password. Designate the superuser in Settings first."
-            : "Only the superuser can reset someone's master password",
+            ? "Only the superuser can give shared vault access. Designate the superuser in Settings first."
+            : "Only the superuser can give shared vault access",
           "superuser_required",
         );
       }
@@ -181,6 +191,7 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
         // Someone who already has a personal vault takes up access at their next unlock.
         ...(temporaryMasterPassword === null ? { detail: { pending: true } } : {}),
       });
+      notifyVaultChange(id);
       return { temporaryMasterPassword };
     },
   );
@@ -277,6 +288,7 @@ export const userRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ct
       ctx,
       request,
     )({ action: "vault.access.revoke", result: "success", target: `user:${id}` });
+    notifyVaultChange(id);
     return reply.code(204).send();
   });
 

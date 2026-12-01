@@ -8,12 +8,12 @@ recovery key. Upgrade steps are at the end.
 
 Add/Edit device → each SSH, RDP, VNC, Telnet or WinRM connection has a **Sign in with** choice:
 
-| Choice              | What happens when someone connects                                                                                                                                                                                                                                                                              |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Shared password** | Uses the **Shared credential** picked on the connection (Shared credentials page). Only admins and the superuser add, change or delete shared credentials; everyone allowed on the device can connect with them but never sees them. The person connecting still needs shared vault access (an unlocked vault). |
-| **AD password**     | Uses the AD/LDAP username and password of the person connecting (see below).                                                                                                                                                                                                                                    |
-| **My credentials**  | Uses a login from the connecting person's own **personal vault** (My credentials). The first time, they pick one (or type one); the pick is remembered for that connection.                                                                                                                                     |
-| **Ask every time**  | A dialog asks for a username and password at connect. It is used for that connection only and never saved.                                                                                                                                                                                                      |
+| Choice              | What happens when someone connects                                                                                                                                                                                                                                                                                                                        |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Shared password** | Uses the **Shared credential** picked on the connection (Shared credentials page). Only admins **with shared vault access** add, change or delete shared credentials; operators with access can pick them. Everyone allowed on the device can connect with them but never sees them. The person connecting needs shared vault access (an unlocked vault). |
+| **AD password**     | Uses the AD/LDAP username and password of the person connecting (see below).                                                                                                                                                                                                                                                                              |
+| **My credentials**  | Uses a login from the connecting person's own **personal vault** (My credentials). The first time, they pick one (or type one); the pick is remembered for that connection.                                                                                                                                                                               |
+| **Ask every time**  | A dialog asks for a username and password at connect. It is used for that connection only and never saved.                                                                                                                                                                                                                                                |
 
 Web and Docker connections, and jump hosts, always use a shared credential.
 
@@ -85,7 +85,7 @@ a password or key.
 - **Without the recovery key**: their personal vault is **emptied** (the dialog warns and asks
   for their username to be typed). Shared credentials are not affected. Their shared access is
   re-sealed from your unlocked session; if your vault is locked it is removed and has to be given
-  again (Users → **Give vault access**).
+  again (Users → **Give shared vault access**, superuser only).
 
 Giving shared access to someone who already has a personal vault no longer needs a temporary
 password: it shows "pending" and they take it up the next time they unlock with their own master
@@ -108,13 +108,49 @@ lost recovery key cannot be shown again — only replaced (the old one stops wor
 - Making, replacing and using the key are audited (`vault.recovery_key.create`, `vault.recover`,
   `vault.reset`).
 
+## Shared vault access: given and removed by the superuser only
+
+Shared vault access (your own sealed copy of the shared vault key) is what opens the **shared
+credentials**. Only the **superuser** gives it (Users → **Give shared vault access**) or removes
+it (**Remove shared vault access**); admins cannot, and the superuser's own access cannot be
+removed. Without a designated superuser nobody can give access — designate one in Settings first.
+
+Every shared credential route checks it on the server, not just the role: list, add, change,
+delete, the credential pickers (device form, importer suggestions, recordings SMB storage),
+exports (credential labels are left out) and attaching or changing a shared credential on a
+connection. Without access the API answers `403` with code `no_shared_vault_access`, and the
+attempt is audited as `access.denied`. A grant waiting for the person's next unlock (**pending**)
+does not count yet.
+
+Without access, in the web app:
+
+- **Shared credentials** disappears from the account menu and the command palette; opening the
+  page anyway shows a short explanation.
+- The device form has no **Shared password** choice and no shared credential picker. A connection
+  that already uses a shared password shows **"Shared password — managed by people with shared
+  vault access"** read-only; other fields can be edited and the saved credential is kept as it is.
+- Connecting with a shared password is refused with a clear message (ask the superuser for access,
+  or use another **Sign in with** choice). AD password, My credentials and Ask every time still
+  work.
+
+Removing access takes effect at once: that person's unlocked sessions are locked and their
+browser refreshes the account, so the shared options disappear without signing out. Their
+personal vault (My credentials) is not affected.
+
+The **old shared master password** (from before per-user master passwords) can only still be used
+by the superuser, or by an admin before any superuser is designated, so someone whose access was
+removed cannot get it back that way.
+
 ## Upgrading
 
 Migration `0011_credential_modes` runs automatically at start:
 
 - Every connection becomes **Shared password** with its existing credential — nothing breaks.
-- **Shared credentials can now only be added, changed or deleted by admins and the superuser**
-  (operators can still pick them on connections and connect with them).
+- **Shared credentials can now only be added, changed or deleted by admins with shared vault
+  access** (operators with access can still pick them on connections and connect with them).
+- **Only the superuser gives or removes shared vault access.** Everyone who already has it keeps
+  it. After upgrading, admins who should manage shared passwords and do not have access yet need
+  the superuser to give it to them (Users → **Give shared vault access**).
 - People with shared access get their personal vault at their next unlock.
 - After upgrading, the superuser should unlock and make a **vault recovery key** (Settings), then
   ask everyone to unlock once so their personal vaults are covered.

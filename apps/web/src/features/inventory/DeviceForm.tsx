@@ -158,13 +158,14 @@ function toDraft(connection: Device["connections"][number], deviceHost: string):
   };
 }
 
-function emptyDraft(protocol: Protocol = "ssh"): ConnectionDraft {
+function emptyDraft(protocol: Protocol = "ssh", sharedAccess = true): ConnectionDraft {
   return {
     key: nextKey(),
     protocol,
     port: "",
     credentialId: "",
-    signIn: "shared",
+    // Without shared vault access there is no "Shared password" to pick.
+    signIn: sharedAccess || !supportsSignInModes(protocol) ? "shared" : "ask",
     adUsernameFormat: "",
     adDomain: "",
     jumpConnectionId: "",
@@ -180,6 +181,12 @@ interface DeviceFormProps {
   jumpTargets?: JumpTarget[];
   /** Viewers see the form read-only. */
   readOnly?: boolean;
+  /**
+   * Shared vault access (given by the superuser). Without it the "Shared password" option and the
+   * shared credential picker are hidden, and a shared credential already on a connection is
+   * shown read-only and kept as it is.
+   */
+  sharedAccess?: boolean;
   submitting?: boolean;
   error?: unknown;
   onSubmit: (result: DeviceFormResult) => void;
@@ -193,6 +200,7 @@ export function DeviceForm({
   credentials,
   jumpTargets = [],
   readOnly = false,
+  sharedAccess = true,
   submitting = false,
   error,
   onSubmit,
@@ -206,7 +214,9 @@ export function DeviceForm({
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [favorite, setFavorite] = useState(initial?.favorite ?? false);
   const [connections, setConnections] = useState<ConnectionDraft[]>(
-    initial ? initial.connections.map((c) => toDraft(c, initial.host)) : [emptyDraft()],
+    initial
+      ? initial.connections.map((c) => toDraft(c, initial.host))
+      : [emptyDraft("ssh", sharedAccess)],
   );
   // A connection added with "Add connection" scrolls into view with its protocol focused.
   const addedKeyRef = useRef<string | null>(null);
@@ -225,7 +235,7 @@ export function DeviceForm({
     }
   }, [connections]);
   const addConnection = () => {
-    const draft = emptyDraft();
+    const draft = emptyDraft("ssh", sharedAccess);
     addedKeyRef.current = draft.key;
     setConnections((list) => [...list, draft]);
   };
@@ -469,18 +479,32 @@ export function DeviceForm({
                 <SelectField
                   label="Sign in with"
                   value={draft.signIn}
+                  // A shared credential already on the connection stays as it is without access.
+                  disabled={!sharedAccess && draft.credentialId !== ""}
                   onChange={(e) => {
                     patchConnection(draft.key, { signIn: SignInModeSchema.parse(e.target.value) });
                   }}
                 >
-                  {SignInModeSchema.options.map((mode) => (
-                    <option key={mode} value={mode}>
-                      {SIGN_IN_LABELS[mode]}
-                    </option>
-                  ))}
+                  {SignInModeSchema.options
+                    .filter(
+                      (mode) => sharedAccess || mode !== "shared" || draft.signIn === "shared",
+                    )
+                    .map((mode) => (
+                      <option key={mode} value={mode}>
+                        {SIGN_IN_LABELS[mode]}
+                      </option>
+                    ))}
                 </SelectField>
               ) : null}
-              {!supportsSignInModes(draft.protocol) || draft.signIn === "shared" ? (
+              {!sharedAccess && draft.credentialId !== "" ? (
+                <p
+                  className="self-end pb-2 text-xs text-slate-600 dark:text-slate-400"
+                  data-testid="shared-credential-readonly"
+                >
+                  Shared password — managed by people with shared vault access
+                </p>
+              ) : sharedAccess &&
+                (!supportsSignInModes(draft.protocol) || draft.signIn === "shared") ? (
                 <SelectField
                   label={supportsSignInModes(draft.protocol) ? "Shared credential" : "Credential"}
                   value={draft.credentialId}

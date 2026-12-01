@@ -241,7 +241,7 @@ describe("password policies", () => {
 });
 
 describe("per-user vault master passwords", () => {
-  it("gives each user their own master password; only the superuser resets existing access", async () => {
+  it("gives each user their own master password; only the superuser gives or resets access", async () => {
     const { app, clock } = await start();
     const { client: head } = await setupHead(app, clock);
     const second = await createUser(head, "admin2", "admin");
@@ -255,11 +255,12 @@ describe("per-user vault master passwords", () => {
       (await opClient.post("/api/v1/vault/unlock", { masterPassword: ADMIN.masterPassword }))
         .statusCode,
     ).toBe(403);
-    // An admin without an unlocked vault cannot grant.
-    expect((await admin2.post(`/api/v1/users/${op.id}/vault-access`)).statusCode).toBe(409);
     await giveVaultAccess(head, second.id, admin2, "Second own master 2026!");
-    // First grant by an admin is allowed...
-    const grant = await admin2.post(`/api/v1/users/${op.id}/vault-access`);
+    // Only the superuser gives shared vault access: an admin, even with an unlocked vault, cannot.
+    const byAdmin = await admin2.post(`/api/v1/users/${op.id}/vault-access`);
+    expect(byAdmin.statusCode).toBe(403);
+    expect(byAdmin.json()).toMatchObject({ error: { code: "superuser_required" } });
+    const grant = await head.post(`/api/v1/users/${op.id}/vault-access`);
     expect(grant.statusCode, grant.body).toBe(200);
     const temporary = grant.json<{ temporaryMasterPassword: string }>().temporaryMasterPassword;
     // ...a temporary password alone never unlocks.
