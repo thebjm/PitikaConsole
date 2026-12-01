@@ -87,7 +87,11 @@ export const authRoutes: FastifyPluginCallback<AuthRouteOptions> = (app, { ctx }
     );
   };
 
-  app.get(API_ROUTES.setupStatus, (): SetupStatus => ({ setupComplete: isSetupComplete(ctx) }));
+  app.get(API_ROUTES.setupStatus, (): SetupStatus => ({
+    setupComplete: isSetupComplete(ctx),
+    // "Forgot password?" on the sign-in screen: only when e-mail is set up and switched on.
+    passwordResetAvailable: isSetupComplete(ctx) && ctx.mail.ready(),
+  }));
 
   app.post(API_ROUTES.setup, { config: rateLimit }, async (request, reply) => {
     const body = parse(SetupRequestSchema, request.body);

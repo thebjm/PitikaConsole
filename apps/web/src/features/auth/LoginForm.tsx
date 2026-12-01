@@ -4,12 +4,15 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import type { LoginResponse } from "@pitikaconsole/shared";
 import { AuthCard, Button, ErrorText, TextField } from "../../components/ui";
 import { apiClient } from "../../lib/api";
+import { ForgotPasswordForm } from "./PasswordReset";
 
 interface LoginFormProps {
   /** Start at the code step when the session is already waiting for TOTP (e.g. after reload). */
   initialStep?: "password" | "code";
   /** Called once the server has moved the session past the password (and code) steps. */
   onSignedIn: (response: LoginResponse) => void;
+  /** E-mail is set up: offer "Forgot password?" (local accounts). */
+  forgotPasswordAvailable?: boolean;
 }
 
 type CodeMode = "totp" | "recovery" | "email";
@@ -18,8 +21,12 @@ type CodeMode = "totp" | "recovery" | "email";
  * Username (or the superuser's e-mail) + password, then a 6-digit authenticator code when MFA is
  * enrolled, with a recovery code or an e-mailed reset link when the authenticator is lost.
  */
-export function LoginForm({ initialStep = "password", onSignedIn }: LoginFormProps) {
-  const [step, setStep] = useState(initialStep);
+export function LoginForm({
+  initialStep = "password",
+  onSignedIn,
+  forgotPasswordAvailable = false,
+}: LoginFormProps) {
+  const [step, setStep] = useState<"password" | "code" | "forgot">(initialStep);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -226,6 +233,17 @@ export function LoginForm({ initialStep = "password", onSignedIn }: LoginFormPro
     );
   }
 
+  if (step === "forgot") {
+    return (
+      <ForgotPasswordForm
+        initialLogin={username}
+        onBack={() => {
+          setStep("password");
+        }}
+      />
+    );
+  }
+
   return (
     <AuthCard title="Sign in">
       <form className="space-y-3" onSubmit={submitPassword}>
@@ -258,6 +276,19 @@ export function LoginForm({ initialStep = "password", onSignedIn }: LoginFormPro
         >
           {login.isPending ? "Signing in…" : "Sign in"}
         </Button>
+        {forgotPasswordAvailable ? (
+          <button
+            type="button"
+            className="text-sm text-sky-700 underline dark:text-sky-400"
+            onClick={() => {
+              login.reset();
+              setPassword("");
+              setStep("forgot");
+            }}
+          >
+            Forgot password?
+          </button>
+        ) : null}
       </form>
     </AuthCard>
   );

@@ -853,6 +853,39 @@ export class AuthService {
     return "ok";
   }
 
+  /**
+   * Forgotten password, after the e-mailed link was checked: set a new sign-in password for a
+   * local, enabled account, clear a sign-in lockout and end every session of that user. Returns
+   * the ended session ids (so in-memory sign-in data for them can be dropped too).
+   */
+  async resetForgottenPassword(userId: string, next: string): Promise<string[]> {
+    const user = this.findUser(userId);
+    if (user === undefined || user.disabled || user.source !== "local") {
+      throw badRequest("This reset link is invalid, used or expired", "invalid_token");
+    }
+    this.assertStrongPassword(next, user.username, "New password");
+    const passwordHash = await this.hasher.hash(next);
+    const ended = this.db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.userId, userId))
+      .all()
+      .map((row) => row.id);
+    this.db
+      .update(users)
+      .set({
+        passwordHash,
+        passwordChangeRequired: false,
+        failedLogins: 0,
+        lockedUntil: null,
+        updatedAt: nowIso(this.now()),
+      })
+      .where(eq(users.id, userId))
+      .run();
+    this.revokeUserSessions(userId);
+    return ended;
+  }
+
   setOwnEmail(userId: string, email: string | null): UserRow {
     const user = this.findUser(userId);
     if (user === undefined) throw notFound("No such user");

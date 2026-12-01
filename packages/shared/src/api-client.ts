@@ -7,6 +7,7 @@ import {
   MailSettingsResponseSchema,
   MailTestResultSchema,
   MfaOptionsSchema,
+  PasswordResetCheckResponseSchema,
   RecoveryCodesResponseSchema,
   RecoveryCodesStatusSchema,
   UserGroupListSchema,
@@ -35,6 +36,7 @@ import type {
   UpdateOwnEmailRequest,
   UpdateUserGroupRequest,
   UserGroup,
+  PasswordResetCheckResponse,
 } from "./accounts.js";
 import {
   AuditPageSchema,
@@ -244,6 +246,10 @@ export interface ApiClient {
   mfaOptions(signal?: AbortSignal): Promise<MfaOptions>;
   requestMfaEmailReset(): Promise<void>;
   confirmMfaEmailReset(token: string): Promise<void>;
+  /** "Forgot password?": always resolves the same way, whether or not the account exists. */
+  requestPasswordReset(login: string): Promise<void>;
+  checkPasswordReset(token: string): Promise<PasswordResetCheckResponse>;
+  completePasswordReset(token: string, newPassword: string): Promise<void>;
   changePassword(body: ChangePasswordRequest): Promise<void>;
   updateOwnEmail(body: UpdateOwnEmailRequest): Promise<User>;
   recoveryCodesStatus(signal?: AbortSignal): Promise<RecoveryCodesStatus>;
@@ -567,6 +573,14 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     confirmMfaEmailReset: async (token) => {
       await request("POST", API_ROUTES.mfaEmailResetConfirm, null, { token });
+    },
+    requestPasswordReset: async (login) => {
+      await request("POST", API_ROUTES.passwordReset, null, { login });
+    },
+    checkPasswordReset: (token) =>
+      send("POST", API_ROUTES.passwordResetCheck, PasswordResetCheckResponseSchema, { token }),
+    completePasswordReset: async (token, newPassword) => {
+      await request("POST", API_ROUTES.passwordResetComplete, null, { token, newPassword });
     },
     changePassword: async (body) => {
       await request("POST", API_ROUTES.mePassword, null, body);

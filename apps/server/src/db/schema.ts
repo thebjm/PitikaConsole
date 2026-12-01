@@ -142,7 +142,10 @@ export const mfaRecoveryCodes = sqliteTable(
   (table) => [index("mfa_recovery_codes_user").on(table.userId)],
 );
 
-/** E-mailed one-time links (authenticator reset). Only the SHA-256 of the token is kept. */
+/**
+ * E-mailed one-time links (authenticator reset, forgotten password). Only the SHA-256 of the token
+ * is kept.
+ */
 export const emailTokens = sqliteTable(
   "email_tokens",
   {
@@ -150,7 +153,7 @@ export const emailTokens = sqliteTable(
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    purpose: text("purpose", { enum: ["mfa_reset"] }).notNull(),
+    purpose: text("purpose", { enum: ["mfa_reset", "password_reset"] }).notNull(),
     createdAt: text("created_at").notNull(),
     expiresAt: text("expires_at").notNull(),
     usedAt: text("used_at"),
