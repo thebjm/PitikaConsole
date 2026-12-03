@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { SyntheticEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Device, DeviceStatusValue, Group } from "@pitikaconsole/shared";
+import type { Device, Group } from "@pitikaconsole/shared";
 import { apiClient, queryKeys } from "../lib/api";
 import { useSharedCredentials } from "../lib/sharedCredentials";
 import { errorMessage } from "../lib/errors";
@@ -11,6 +11,8 @@ import { useDeviceStatusStore } from "../stores/deviceStatus";
 import { useWorkspaceStore } from "../stores/workspace";
 import { editPanelRequest, connectPanelRequest } from "../lib/connect";
 import { ConnectChooser } from "../features/inventory/ConnectChooser";
+import { STATUS_DOT, STATUS_TEXT, useServiceStatuses } from "../features/alerts/alertHelpers";
+import { ServiceChips } from "../features/alerts/statusDots";
 
 interface SidebarProps {
   /** Phone/narrow screens: the device list is a drawer shown over the tabs. */
@@ -21,12 +23,6 @@ interface SidebarProps {
   /** Width in px on desktop/tablet (the phone drawer keeps its own width). */
   width?: number;
 }
-
-const DOT: Record<DeviceStatusValue, string> = {
-  online: "bg-emerald-500",
-  offline: "bg-rose-500",
-  unknown: "bg-slate-400",
-};
 
 function matches(
   device: Device,
@@ -48,6 +44,7 @@ function matches(
 
 function DeviceRow({ device, depth }: { device: Device; depth: number }) {
   const status = useDeviceStatusStore((s) => s.byId[device.id]?.status ?? "unknown");
+  const services = useServiceStatuses(device.id);
   const openPanel = useWorkspaceStore((s) => s.openPanel);
   const canConnect = useHasRole("operator");
   const [choosing, setChoosing] = useState(false);
@@ -84,21 +81,26 @@ function DeviceRow({ device, depth }: { device: Device; depth: number }) {
           }}
           className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
           style={{ paddingLeft: `${String(0.5 + depth * 0.75)}rem` }}
-          title={`${device.name} · ${device.host} · ${status}`}
+          title={`${device.name} · ${device.host} · ${STATUS_TEXT[status]}`}
         >
           <span
             aria-label={status}
             role="img"
-            className={`inline-block h-2 w-2 shrink-0 rounded-full ${DOT[status]}`}
+            className={`mt-1.5 inline-block h-2 w-2 shrink-0 self-start rounded-full ${STATUS_DOT[status]}`}
           />
-          <span className="min-w-0 truncate">{device.name}</span>
-          {device.favorite ? (
-            <span className="shrink-0 text-amber-500" aria-label="favorite">
-              ★
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 truncate">{device.name}</span>
+              {device.favorite ? (
+                <span className="shrink-0 text-amber-500" aria-label="favorite">
+                  ★
+                </span>
+              ) : null}
+              <span className="ml-auto max-w-[45%] shrink-0 truncate pl-2 text-xs text-slate-500">
+                {device.host}
+              </span>
             </span>
-          ) : null}
-          <span className="ml-auto max-w-[45%] shrink-0 truncate pl-2 text-xs text-slate-500">
-            {device.host}
+            <ServiceChips services={services} />
           </span>
         </button>
         <button

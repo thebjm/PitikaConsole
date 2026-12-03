@@ -34,4 +34,7 @@ export const queryKeys = {
   recordings: (filter: Record<string, string> = {}) => ["recordings", filter] as const,
   allRecordings: ["recordings"] as const,
   recording: (id: string) => ["recording", id] as const,
+  notifications: ["notifications"] as const,
+  alertSettings: ["alert-settings"] as const,
+  alertIgnores: ["alert-ignores"] as const,
 };

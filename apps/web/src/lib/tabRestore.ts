@@ -31,6 +31,7 @@ const PAGE_PANELS = new Set<string>([
   "settings",
   "directory",
   "certificate",
+  "alerts",
   "device",
   "discovery",
   "vulnscan",

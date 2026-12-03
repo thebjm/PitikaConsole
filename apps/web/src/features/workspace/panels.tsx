@@ -42,7 +42,7 @@ const FEATURES: { title: string; text: string }[] = [
   },
   {
     title: "Network tools",
-    text: "Session recording and playback, network discovery and vulnerability scanning.",
+    text: "Up/down dots for every service with bell and e-mail alerts, session recording, network discovery and vulnerability scanning.",
   },
 ];
 

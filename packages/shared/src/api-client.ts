@@ -111,6 +111,20 @@ import type {
 } from "./credmodes.js";
 import type { ConnectLogin } from "./ssh.js";
 import { MfaPolicyResponseSchema } from "./mfa-policy.js";
+import {
+  AlertIgnoreListSchema,
+  AlertIgnoreSchema,
+  AlertSettingsResponseSchema,
+  NotificationListSchema,
+} from "./alerts.js";
+import type {
+  AlertIgnore,
+  AlertSettingsResponse,
+  IgnoreAlertRequest,
+  MarkNotificationsReadRequest,
+  NotificationList,
+  UpdateAlertSettingsRequest,
+} from "./alerts.js";
 import type { DisableMfaRequest, MfaPolicyResponse, UpdateMfaPolicyRequest } from "./mfa-policy.js";
 import {
   CreateSessionResponseSchema,
@@ -260,6 +274,16 @@ export interface ApiClient {
   /** Admins can read the 2FA policy; only the superuser can change it. */
   getMfaPolicy(signal?: AbortSignal): Promise<MfaPolicyResponse>;
   updateMfaPolicy(body: UpdateMfaPolicyRequest): Promise<MfaPolicyResponse>;
+  /** Device / service down and up alerts for the devices this user can see. */
+  listNotifications(signal?: AbortSignal): Promise<NotificationList>;
+  markNotificationsRead(body: MarkNotificationsReadRequest): Promise<NotificationList>;
+  /** Operators and admins: stop alerts for a device or one of its services. */
+  ignoreAlert(body: IgnoreAlertRequest): Promise<AlertIgnore>;
+  /** Admins: ignored alerts, and resuming them. */
+  listAlertIgnores(signal?: AbortSignal): Promise<AlertIgnore[]>;
+  resumeAlert(id: string): Promise<void>;
+  getAlertSettings(signal?: AbortSignal): Promise<AlertSettingsResponse>;
+  updateAlertSettings(body: UpdateAlertSettingsRequest): Promise<AlertSettingsResponse>;
   changeMasterPassword(body: ChangeMasterPasswordRequest): Promise<VaultStatus>;
   grantVaultAccess(userId: string): Promise<GrantVaultAccessResponse>;
   /** Superuser: reset someone's forgotten master password (their own too). */
@@ -595,6 +619,17 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     disableOwnMfa: (body) => send("POST", API_ROUTES.meDisableMfa, UserSchema, body),
     getMfaPolicy: (signal) => get(API_ROUTES.mfaPolicy, MfaPolicyResponseSchema, signal),
     updateMfaPolicy: (body) => send("PUT", API_ROUTES.mfaPolicy, MfaPolicyResponseSchema, body),
+    listNotifications: (signal) => get(API_ROUTES.notifications, NotificationListSchema, signal),
+    markNotificationsRead: (body) =>
+      send("POST", API_ROUTES.notificationsRead, NotificationListSchema, body),
+    ignoreAlert: (body) => send("POST", API_ROUTES.alertIgnores, AlertIgnoreSchema, body),
+    listAlertIgnores: async (signal) =>
+      (await get(API_ROUTES.alertIgnores, AlertIgnoreListSchema, signal)).items,
+    resumeAlert: (id) => remove(`${API_ROUTES.alertIgnores}/${enc(id)}`),
+    getAlertSettings: (signal) =>
+      get(API_ROUTES.alertSettings, AlertSettingsResponseSchema, signal),
+    updateAlertSettings: (body) =>
+      send("PUT", API_ROUTES.alertSettings, AlertSettingsResponseSchema, body),
     changeMasterPassword: (body) =>
       send("POST", API_ROUTES.vaultMasterPassword, VaultStatusSchema, body),
     grantVaultAccess: (userId) =>

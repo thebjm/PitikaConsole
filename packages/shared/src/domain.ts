@@ -998,14 +998,39 @@ export type DeviceListQuery = z.infer<typeof DeviceListQuerySchema>;
 
 export const DeviceListSchema = z.object({ items: z.array(DeviceSchema) });
 
-export const DeviceStatusValueSchema = z.enum(["online", "offline", "unknown"]);
+/**
+ * A device's overall state: "online" when every checked service answers, "degraded" when some
+ * do and some don't, "offline" when none do, "unknown" when nothing could be checked yet.
+ */
+export const DeviceStatusValueSchema = z.enum(["online", "degraded", "offline", "unknown"]);
 export type DeviceStatusValue = z.infer<typeof DeviceStatusValueSchema>;
+
+/** One service (connection) of a device: SSH, RDP, HTTPS… */
+export const ConnectionStatusValueSchema = z.enum(["online", "offline", "unknown"]);
+export type ConnectionStatusValue = z.infer<typeof ConnectionStatusValueSchema>;
+
+export const ConnectionStatusSchema = z.object({
+  connectionId: IdSchema,
+  protocol: ProtocolSchema,
+  port: z.number().int().nonnegative(),
+  /** Short name shown next to the dot: "SSH", "RDP", "HTTPS", "RDP :3390"… */
+  label: z.string(),
+  status: ConnectionStatusValueSchema,
+  latencyMs: z.number().nonnegative().nullable(),
+  /** Someone chose "Ignore" for this service's alerts (an admin can resume them). */
+  alertsIgnored: z.boolean().default(false),
+});
+export type ConnectionStatus = z.infer<typeof ConnectionStatusSchema>;
 
 export const DeviceStatusSchema = z.object({
   deviceId: IdSchema,
   status: DeviceStatusValueSchema,
   checkedAt: TimestampSchema.nullable(),
   latencyMs: z.number().nonnegative().nullable(),
+  /** Per-service state (older servers did not send it). */
+  services: z.array(ConnectionStatusSchema).default([]),
+  /** Alerts for the whole device are ignored. */
+  alertsIgnored: z.boolean().default(false),
 });
 export type DeviceStatus = z.infer<typeof DeviceStatusSchema>;
 

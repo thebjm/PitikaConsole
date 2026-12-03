@@ -31,6 +31,7 @@ import { VulnScanResultPanel } from "../vulnscan/VulnScanResultPanel";
 import { ImportPanel } from "../import/ImportPanel";
 import { RecordingPanel } from "../recordings/RecordingPanel";
 import { RecordingsPanel } from "../recordings/RecordingsPanel";
+import { AlertsPanel } from "../alerts/AlertsPanel";
 import { ServerPanel, WelcomePanel } from "./panels";
 import { RestorePanel } from "./RestorePanel";
 import { EmptyWorkspace } from "./EmptyWorkspace";
@@ -50,6 +51,7 @@ const components: Record<
   users: UsersPanel,
   access: AccessPanel,
   audit: AuditPanel,
+  alerts: AlertsPanel,
   security: SecurityPanel,
   terminal: TerminalPanel,
   remote: RemotePanel,

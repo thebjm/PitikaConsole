@@ -85,6 +85,13 @@
       "when": 1796097389915,
       "tag": "0011_credential_modes",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796282309031,
+      "tag": "0012_alerts",
+      "breakpoints": true
     }
   ]
 }

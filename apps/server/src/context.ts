@@ -31,6 +31,7 @@ import type { StorageDeps } from "./recordings/targets.js";
 import type { SettingsStore } from "./settings/store.js";
 import type { AccessService } from "./access/service.js";
 import type { MailService } from "./mail/service.js";
+import type { AlertService } from "./alerts/service.js";
 import type { BrandingService } from "./branding/service.js";
 import type { MfaPolicyStore } from "./auth/mfa-policy.js";
 import type { SignInMemory } from "./signin/memory.js";
@@ -75,6 +76,10 @@ export interface AppContext {
   access: AccessService;
   /** Optional SMTP mail (authenticator reset links, test e-mails). */
   mail: MailService;
+  /** Device / service down and up alerts: notifications, Ignore, alert e-mails. */
+  alerts: AlertService;
+  /** Tell users who can see these devices to refresh their Notifications menu. */
+  notifyAlertsChanged: (deviceIds: string[]) => void;
   /** Organisation name + logo (superuser); the copyright notice itself is fixed in the code. */
   branding: BrandingService;
   /** Two-factor authentication policy (superuser). */

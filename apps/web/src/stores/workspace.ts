@@ -26,7 +26,8 @@ export type PanelKind =
   | "vulnscanResult"
   | "import"
   | "recordings"
-  | "recording";
+  | "recording"
+  | "alerts";
 
 export interface OpenPanelRequest {
   id: string;

@@ -149,6 +149,8 @@ describe("Sidebar", () => {
           status: "online",
           checkedAt: "2026-11-28T10:00:00.000Z",
           latencyMs: 2,
+          services: [],
+          alertsIgnored: false,
         },
       },
     });

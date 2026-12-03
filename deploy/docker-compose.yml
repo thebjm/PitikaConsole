@@ -70,6 +70,7 @@ services:
       PITIKA_TLS_PUBLIC_PORT: ${PITIKA_HTTPS_PORT:-8443}
       PITIKA_VAULT_IDLE_MINUTES: ${PITIKA_VAULT_IDLE_MINUTES:-15}
       PITIKA_STATUS_INTERVAL_SECONDS: ${PITIKA_STATUS_INTERVAL_SECONDS:-30}
+      PITIKA_ALERT_CONFIRM_CHECKS: ${PITIKA_ALERT_CONFIRM_CHECKS:-2}
       # Per-session RDP drives live in the container's /tmp (a size-capped tmpfs below), wiped on
       # restart. Set to "" to turn drive redirection off.
       PITIKA_ENGINE_DRIVE_ROOT: ${PITIKA_ENGINE_DRIVE_ROOT:-/tmp}

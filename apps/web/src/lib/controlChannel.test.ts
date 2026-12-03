@@ -80,7 +80,11 @@ describe("startControlChannel", () => {
     };
     sockets[0]?.receive(status);
     sockets[0]?.receive({ type: "vault.state", locked: true });
-    expect(events).toEqual([status, { type: "vault.state", locked: true }]);
+    // An older server's message without per-service data still parses (empty list).
+    expect(events).toEqual([
+      { ...status, services: [], alertsIgnored: false },
+      { type: "vault.state", locked: true },
+    ]);
     stop();
   });
 
