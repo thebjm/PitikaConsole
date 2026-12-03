@@ -126,3 +126,21 @@ html[data-accent="pitika"] .dv-tab.dv-active-tab {
   overflow-x: auto;
   scrollbar-width: thin;
 }
+
+/* Welcome tab watermark: the PitikaConsole logo, faint, behind the content. Change the strength
+   here (one value per theme). The edges fade out so the logo's navy background never shows as a box. */
+:root {
+  --pitika-watermark-opacity: 0.08;
+}
+html.dark {
+  --pitika-watermark-opacity: 0.07;
+}
+.welcome-watermark {
+  opacity: var(--pitika-watermark-opacity);
+  -webkit-mask-image: radial-gradient(ellipse 60% 60% at center, #000 45%, transparent 100%);
+  mask-image: radial-gradient(ellipse 60% 60% at center, #000 45%, transparent 100%);
+}
+/* Light theme: flip the navy background to a pale tone (colours keep their hue). */
+html:not(.dark) .welcome-watermark {
+  filter: invert(1) hue-rotate(180deg);
+}
