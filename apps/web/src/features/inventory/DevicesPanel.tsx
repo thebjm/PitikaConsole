@@ -5,6 +5,8 @@ import type { Device, DeviceStatusValue, Group, OsType, Protocol } from "@pitika
 import { apiClient, queryKeys } from "../../lib/api";
 import { useSharedCredentials } from "../../lib/sharedCredentials";
 import { groupPaths } from "../../lib/inventory";
+import { STATUS_DOT } from "../alerts/alertHelpers";
+import { ServiceChips } from "../alerts/statusDots";
 import { PROTOCOL_LABELS, editPanelRequest, connectPanelRequest, webUrl } from "../../lib/connect";
 import { useHasRole } from "../../lib/session";
 import { useDeviceStatusStore } from "../../stores/deviceStatus";
@@ -15,12 +17,13 @@ import { ConnectChooser } from "./ConnectChooser";
 type SortKey = "name" | "host" | "group" | "status";
 type Connection = Device["connections"][number];
 
-const DOT: Record<DeviceStatusValue, string> = {
-  online: "bg-emerald-500",
-  offline: "bg-rose-500",
-  unknown: "bg-slate-400",
+const DOT: Record<DeviceStatusValue, string> = STATUS_DOT;
+const STATUS_ORDER: Record<DeviceStatusValue, number> = {
+  online: 0,
+  degraded: 1,
+  offline: 2,
+  unknown: 3,
 };
-const STATUS_ORDER: Record<DeviceStatusValue, number> = { online: 0, offline: 1, unknown: 2 };
 const OS_TYPES: OsType[] = ["linux", "windows", "macos", "bsd", "network", "iot", "other"];
 const PROTOCOLS = Object.keys(PROTOCOL_LABELS) as Protocol[];
 
@@ -750,6 +753,10 @@ export function DevicesPanel() {
                         />
                         {status}
                       </span>
+                      <ServiceChips
+                        services={statusById[device.id]?.services ?? []}
+                        className="mt-0.5"
+                      />
                     </td>
                     <td className="px-2 py-2 font-medium">
                       {device.favorite ? (

@@ -2,9 +2,11 @@ import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import {
   ConnectionInputSchema,
+  ConnectionOptionsSchemas,
   defaultPort,
   parseConnectionOptions,
   resolveWebTarget,
+  serviceName,
 } from "@pitikaconsole/shared";
 import type {
   Connection,
@@ -21,7 +23,15 @@ import { connections, credentials, devices, groups } from "../db/schema.js";
 import type { ConnectionRow, CredentialRow, DeviceRow, GroupRow } from "../db/schema.js";
 import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { nowIso, uuidv7 } from "../lib/ids.js";
-import type { StatusTarget } from "../status/monitor.js";
+import type { MonitorTarget, ServiceTarget } from "../status/monitor.js";
+
+/** Where the old single-port status check pointed (first connection of a device). */
+export interface StatusTarget {
+  deviceId: string;
+  host: string;
+  /** First connection's port; null when the device has no connections (status stays unknown). */
+  port: number | null;
+}
 import type { Vault } from "../vault/vault.js";
 
 export interface DeviceFilter {
@@ -592,6 +602,72 @@ export class InventoryRepository {
   }
 
   // ───────────── Status & export ─────────────
+
+  /** Every connection of every device, as a service to check (web: its own host and port). */
+  monitorTargets(): MonitorTarget[] {
+    const rows = this.db
+      .select({ id: devices.id, name: devices.name, host: devices.host })
+      .from(devices)
+      .all();
+    const byDevice = new Map<string, ServiceTarget[]>(rows.map((row) => [row.id, []]));
+    const hosts = new Map(rows.map((row) => [row.id, row.host]));
+    const connectionRows = this.db
+      .select({
+        id: connections.id,
+        deviceId: connections.deviceId,
+        protocol: connections.protocol,
+        port: connections.port,
+        options: connections.optionsJson,
+      })
+      .from(connections)
+      .orderBy(asc(connections.createdAt), asc(connections.id))
+      .all();
+    for (const row of connectionRows) {
+      const list = byDevice.get(row.deviceId);
+      const deviceHost = hosts.get(row.deviceId);
+      if (list === undefined || deviceHost === undefined) continue;
+      let host = deviceHost;
+      let port = row.port;
+      let label = serviceName(row.protocol);
+      if (row.protocol === "docker") {
+        // Docker over SSH has no port of its own: it is reachable when the SSH login it uses is.
+        const options = ConnectionOptionsSchemas.docker.safeParse(row.options);
+        const mode = options.success ? options.data.mode : "ssh";
+        if (mode === "ssh") {
+          const wanted = options.success ? options.data.sshConnectionId : undefined;
+          const ssh = connectionRows.find(
+            (c) =>
+              c.deviceId === row.deviceId &&
+              c.protocol === "ssh" &&
+              (wanted === undefined || c.id === wanted),
+          );
+          if (ssh === undefined) continue;
+          port = ssh.port;
+        }
+      }
+      if (row.protocol === "web") {
+        const resolved = resolveWebTarget(row, deviceHost);
+        if ("error" in resolved) continue;
+        host = resolved.target.host;
+        port = resolved.target.port;
+        label = serviceName("web", resolved.target.scheme);
+      }
+      list.push({ connectionId: row.id, protocol: row.protocol, host, port, label });
+    }
+    return rows.map((row) => {
+      const services = byDevice.get(row.id) ?? [];
+      // Two RDPs on one device: "RDP :3389" and "RDP :3390".
+      const counts = new Map<string, number>();
+      for (const s of services) counts.set(s.label, (counts.get(s.label) ?? 0) + 1);
+      return {
+        deviceId: row.id,
+        name: row.name,
+        services: services.map((s) =>
+          (counts.get(s.label) ?? 0) > 1 ? { ...s, label: `${s.label} :${String(s.port)}` } : s,
+        ),
+      };
+    });
+  }
 
   statusTargets(): StatusTarget[] {
     const rows = this.db.select({ id: devices.id, host: devices.host }).from(devices).all();

@@ -30,9 +30,15 @@ export function useLiveEvents(): void {
               status: message.status,
               checkedAt: message.checkedAt,
               latencyMs: message.latencyMs,
+              services: message.services,
+              alertsIgnored: message.alertsIgnored,
             });
             break;
           }
+          case "notifications.changed":
+            void queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.alertIgnores });
+            break;
           case "vault.state":
             queryClient.setQueryData<VaultStatus>(queryKeys.vault, (previous) =>
               previous ? { ...previous, locked: message.locked } : previous,

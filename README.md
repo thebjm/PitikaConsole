@@ -26,7 +26,11 @@ PitikaConsole server to your devices.
 - Inventory: nested groups, devices (tags, OS type, notes, favourites), connections
   (SSH, RDP, VNC, Telnet, web, WinRM, Docker) with per-protocol options and a credential picker;
   search and filter by text, tag, group and favourites; JSON export without secrets
-- Online/offline dots from a TCP reachability check, pushed live over the authenticated WebSocket
+- Online/offline dots from a TCP reachability check, pushed live over the authenticated WebSocket:
+  one dot per service (SSH, RDP, HTTPS, …) and an amber device dot when only some are down
+- Alerts: a bell (Notifications) in the top bar when a device or service goes down or comes back,
+  optional alert e-mails to recipients an admin picks, and "Ignore" for noisy services (an admin
+  can resume them). Details: [docs/ALERTS.md](docs/ALERTS.md)
 - Append-only audit log with a viewer for admins
 - SQLite database (Drizzle ORM, versioned migrations) in `PITIKA_DATA_DIR` (default `./data`)
 
@@ -232,6 +236,7 @@ export formats are described in [docs/SETTINGS.md](docs/SETTINGS.md).
 | `PITIKA_REQUIRE_MFA_FOR_ALL`            | `false`              | Starting 2FA policy only: 2FA for every user (also for non-loopback binds) until the superuser saves one in Settings → Two-factor authentication |
 | `PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE`    | `10`                 | Per-IP limit on setup/login/2FA/unlock requests                                                                                                  |
 | `PITIKA_STATUS_INTERVAL_SECONDS`        | `30`                 | Device reachability check interval; `0` = off                                                                                                    |
+| `PITIKA_ALERT_CONFIRM_CHECKS`           | `2`                  | Checks in a row that must agree before a down/up alert (1-10)                                                                                    |
 | `PITIKA_STATUS_TIMEOUT_MS`              | `3000`               | TCP connect timeout for the reachability check                                                                                                   |
 | `PITIKA_DATABASE_URL`                   | (empty)              | Reserved for PostgreSQL (planned); setting it is rejected today                                                                                  |
 | `PITIKA_ENGINE_HOST` / `_PORT`          | `127.0.0.1` / `4822` | Remote engine address (inside the image: its own engine); old `PITIKA_GUACD_*` names still work                                                  |
@@ -255,6 +260,7 @@ export formats are described in [docs/SETTINGS.md](docs/SETTINGS.md).
 - [Security](docs/SECURITY.md)
 - [Server settings: vault lock, AD/LDAP, HTTPS, audit export](docs/SETTINGS.md)
 - [Users, vault access and device allocation](docs/USERS_AND_ACCESS.md)
+- [Service status, notifications and e-mail alerts](docs/ALERTS.md)
 - [Sign in with, personal vaults, vault password reset and recovery key](docs/SIGN_IN_AND_PERSONAL_VAULT.md)
 - [Docker image: build, run, push](docs/DOCKER_IMAGE.md)
 - [Docker Hub page text](docs/DOCKERHUB.md)

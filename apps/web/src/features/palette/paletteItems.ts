@@ -196,6 +196,9 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     );
     items.push(page("audit", "Audit log", "Audit log", ["history", "events"]));
     items.push(
+      page("alerts", "Alerts", "Alerts", ["notifications", "e-mail", "email", "down", "ignored"]),
+    );
+    items.push(
       page("directory", "Directory", "Directory (AD / LDAP)", [
         "ad",
         "ldap",

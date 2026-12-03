@@ -122,6 +122,7 @@ export function UserMenu() {
           {isAdmin
             ? item("Audit log", { id: "audit", component: "audit", title: "Audit log" })
             : null}
+          {isAdmin ? item("Alerts", { id: "alerts", component: "alerts", title: "Alerts" }) : null}
           {isAdmin
             ? item("Directory (AD / LDAP)", {
                 id: "directory",

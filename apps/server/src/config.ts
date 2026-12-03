@@ -71,6 +71,8 @@ const EnvSchema = z.object({
   PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(10),
   PITIKA_STATUS_INTERVAL_SECONDS: z.coerce.number().int().min(0).max(3600).default(30),
   PITIKA_STATUS_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(3000),
+  /** Status checks in a row that must agree before a down / up alert (no alert for a blip). */
+  PITIKA_ALERT_CONFIRM_CHECKS: z.coerce.number().int().min(1).max(10).default(2),
   PITIKA_SSH_MAX_SESSIONS_PER_USER: z.coerce.number().int().min(1).max(200).default(10),
   PITIKA_SSH_CONNECT_TIMEOUT_SECONDS: z.coerce.number().int().min(2).max(300).default(20),
   PITIKA_SSH_HOSTKEY_PROMPT_SECONDS: z.coerce.number().int().min(10).max(600).default(120),
@@ -246,6 +248,8 @@ export interface ServerConfig {
   /** 0 disables periodic device status checks. */
   statusIntervalMs: number;
   statusTimeoutMs: number;
+  /** Checks in a row before a down / up alert. */
+  alertConfirmChecks: number;
   /** Concurrent SSH sessions one user may hold. */
   sshMaxSessionsPerUser: number;
   /** TCP connect + SSH handshake + authentication, per hop. */
@@ -393,6 +397,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     loginRateLimitPerMinute: parsed.PITIKA_LOGIN_RATE_LIMIT_PER_MINUTE,
     statusIntervalMs: parsed.PITIKA_STATUS_INTERVAL_SECONDS * 1000,
     statusTimeoutMs: parsed.PITIKA_STATUS_TIMEOUT_MS,
+    alertConfirmChecks: parsed.PITIKA_ALERT_CONFIRM_CHECKS,
     sshMaxSessionsPerUser: parsed.PITIKA_SSH_MAX_SESSIONS_PER_USER,
     sshConnectTimeoutMs: parsed.PITIKA_SSH_CONNECT_TIMEOUT_SECONDS * 1000,
     sshHostKeyPromptMs: parsed.PITIKA_SSH_HOSTKEY_PROMPT_SECONDS * 1000,

@@ -637,3 +637,64 @@ export const vaultRecovery = sqliteTable("vault_recovery", {
   createdAt: text("created_at").notNull(),
   createdBy: text("created_by"),
 });
+
+/**
+ * Device / service down and up alerts shown in the Notifications menu. Kept for 30 days (at most
+ * 1000 rows). Deleting a device deletes its notifications; the connection id is not a foreign key
+ * so an alert about a removed service keeps its label.
+ */
+export const notifications = sqliteTable(
+  "notifications",
+  {
+    id: text("id").primaryKey(),
+    createdAt: text("created_at").notNull(),
+    kind: text("kind", { enum: ["down", "up"] }).notNull(),
+    deviceId: text("device_id")
+      .notNull()
+      .references(() => devices.id, { onDelete: "cascade" }),
+    deviceName: text("device_name").notNull(),
+    connectionId: text("connection_id"),
+    serviceLabel: text("service_label"),
+    message: text("message").notNull(),
+  },
+  (table) => [
+    index("notifications_created").on(table.createdAt),
+    index("notifications_device").on(table.deviceId),
+  ],
+);
+
+export type NotificationRow = typeof notifications.$inferSelect;
+
+/** Which notifications each user has read. */
+export const notificationReads = sqliteTable(
+  "notification_reads",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    notificationId: text("notification_id")
+      .notNull()
+      .references(() => notifications.id, { onDelete: "cascade" }),
+  },
+  (table) => [uniqueIndex("notification_reads_pk").on(table.userId, table.notificationId)],
+);
+
+/**
+ * Alerts someone chose to ignore: a whole device (connection_id null) or one service. No new
+ * notifications or e-mails for it until an admin resumes it. The status dots keep working.
+ */
+export const alertIgnores = sqliteTable(
+  "alert_ignores",
+  {
+    id: text("id").primaryKey(),
+    deviceId: text("device_id")
+      .notNull()
+      .references(() => devices.id, { onDelete: "cascade" }),
+    connectionId: text("connection_id").references(() => connections.id, { onDelete: "cascade" }),
+    ignoredBy: text("ignored_by").references(() => users.id, { onDelete: "set null" }),
+    ignoredByName: text("ignored_by_name"),
+    ignoredAt: text("ignored_at").notNull(),
+  },
+  // One row per target is enforced in code (SQLite treats NULL connection ids as distinct).
+  (table) => [index("alert_ignores_device").on(table.deviceId)],
+);

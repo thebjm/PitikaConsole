@@ -9,6 +9,8 @@ import {
   webUrl,
 } from "../../lib/connect";
 import { useWorkspaceStore } from "../../stores/workspace";
+import { useServiceStatuses } from "../alerts/alertHelpers";
+import { ServiceDot } from "../alerts/statusDots";
 
 type Connection = Device["connections"][number];
 
@@ -56,6 +58,7 @@ export function ConnectChooser({
   const menuRef = useRef<HTMLDivElement>(null);
   const openPanel = useWorkspaceStore((state) => state.openPanel);
   const entries = device.connections.map((c) => entryFor(c, canConnect));
+  const serviceStatuses = useServiceStatuses(device.id);
   // Services over SSH (systemd / Windows). Docker and WinRM connections are listed as
   // connections above (they open the Services panel themselves).
   // Viewers may open the panel read-only (list and status; no actions, no logs).
@@ -174,7 +177,12 @@ export function ConnectChooser({
                   : "hover:bg-slate-100 dark:hover:bg-slate-800"
               }`}
             >
-              <span className="font-medium">{PROTOCOL_LABELS[connection.protocol]}</span>
+              <span className="flex items-center gap-1.5 font-medium">
+                <ServiceDot
+                  service={serviceStatuses.find((s) => s.connectionId === connection.id)}
+                />
+                {PROTOCOL_LABELS[connection.protocol]}
+              </span>
               <span className="truncate text-xs text-slate-500">{detail}</span>
               {disabledReason ? (
                 <span className="text-xs italic text-slate-400">{disabledReason}</span>

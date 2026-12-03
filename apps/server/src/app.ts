@@ -42,6 +42,8 @@ import { HostKeyStore } from "./ssh/host-keys.js";
 import { sshRoutes } from "./ssh/routes.js";
 import { SshSessionManager } from "./ssh/session-manager.js";
 import { StatusMonitor } from "./status/monitor.js";
+import { AlertService } from "./alerts/service.js";
+import { alertRoutes } from "./alerts/routes.js";
 import type { Probe } from "./status/monitor.js";
 import type { KdfParams } from "./vault/crypto.js";
 import { Vault, VaultLockedError } from "./vault/vault.js";
@@ -311,15 +313,27 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const user = auth.findUser(userId);
     return user !== undefined && !user.disabled && access.canAccessDevice(user, deviceId);
   };
+  const notifyAlertsChanged = (deviceIds: string[]): void => {
+    hub.broadcastWhere({ type: "notifications.changed" }, (client) =>
+      deviceIds.some((deviceId) => mayAccess(client.userId, deviceId)),
+    );
+  };
+  // Filled in below, once mail exists (the monitor only calls it after a sweep).
+  let alerts: AlertService | null = null;
   const monitor = new StatusMonitor({
-    listTargets: () => inventory.statusTargets(),
+    listTargets: () => inventory.monitorTargets(),
     onChange: (status) => {
       hub.broadcastWhere({ type: "device.status", ...status }, (client) =>
         mayAccess(client.userId, status.deviceId),
       );
     },
+    onAlerts: (events) => {
+      alerts?.handle(events);
+    },
+    isIgnored: (deviceId, connectionId) => alerts?.isIgnored(deviceId, connectionId) ?? false,
     intervalMs: config.statusIntervalMs,
     timeoutMs: config.statusTimeoutMs,
+    confirmChecks: config.alertConfirmChecks,
     now,
     ...(options.probe ? { probe: options.probe } : {}),
   });
@@ -335,6 +349,17 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     timeoutMs: config.ldapTimeoutMs,
     now,
     ...(options.smtpCa === undefined ? {} : { ca: options.smtpCa }),
+  });
+  alerts = new AlertService({
+    db: database.db,
+    mail,
+    targets: () => inventory.monitorTargets(),
+    canSee: mayAccess,
+    notify: notifyAlertsChanged,
+    onMailError: (error, recipient) => {
+      app.log.warn({ err: error, recipient }, "alert e-mail failed");
+    },
+    now,
   });
   const smbDetector = new SmbClientDetector(config.smbclientPath, now);
   const storageDeps: StorageDeps = {
@@ -525,6 +550,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     tls,
     access,
     mail,
+    alerts,
+    notifyAlertsChanged,
     branding: new BrandingService(database.db, SERVER_VERSION, now),
     closeUnauthorizedSessions: () => {
       hub.closeWhere(
@@ -675,6 +702,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(settingsRoutes, { ctx });
   await app.register(adminSettingsRoutes, { ctx });
   await app.register(mfaPolicyRoutes, { ctx });
+  await app.register(alertRoutes, { ctx });
   await app.register(discoveryRoutes, { ctx });
   await app.register(vulnScanRoutes, { ctx });
   await app.register(importRoutes, { ctx });

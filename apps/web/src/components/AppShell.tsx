@@ -4,6 +4,7 @@ import { DEFAULT_MARK, displayName, logoSrc, useBranding } from "../lib/branding
 import { Sidebar } from "./Sidebar";
 import { SidebarResizer } from "./SidebarResizer";
 import { clampSidebarWidth } from "../lib/sidebarWidth";
+import { NotificationsBell } from "../features/alerts/NotificationsBell";
 import { StatusBar } from "./StatusBar";
 import { ThemeToggle } from "./ThemeToggle";
 import { UserMenu } from "./UserMenu";
@@ -200,6 +201,7 @@ export function AppShell() {
             </kbd>
           </button>
           <ThemeToggle />
+          <NotificationsBell />
           <UserMenu />
         </div>
       </header>

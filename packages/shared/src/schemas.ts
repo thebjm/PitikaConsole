@@ -58,6 +58,13 @@ export const API_ROUTES = {
   /** Superuser: the two-factor authentication policy (GET for admins). */
   mfaPolicy: `${API_PREFIX}/settings/mfa-policy`,
   mfaOptions: `${API_PREFIX}/auth/mfa/options`,
+  /** The signed-in user's notifications (device / service down and up). */
+  notifications: `${API_PREFIX}/notifications`,
+  notificationsRead: `${API_PREFIX}/notifications/read`,
+  /** Admin: alert e-mail settings. */
+  alertSettings: `${API_PREFIX}/settings/alerts`,
+  /** Ignored alerts: POST to ignore (operators+), GET list and DELETE /:id to resume (admins). */
+  alertIgnores: `${API_PREFIX}/alerts/ignored`,
   mfaEmailReset: `${API_PREFIX}/auth/mfa/email-reset`,
   mfaEmailResetConfirm: `${API_PREFIX}/auth/mfa/email-reset/confirm`,
   /** Forgotten sign-in password (local accounts): ask for a link, check it, set a new password. */
@@ -163,9 +170,27 @@ export const WsServerMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("device.status"),
     deviceId: z.uuid(),
-    status: z.enum(["online", "offline", "unknown"]),
+    status: z.enum(["online", "degraded", "offline", "unknown"]),
     checkedAt: z.iso.datetime().nullable(),
     latencyMs: z.number().nonnegative().nullable(),
+    services: z
+      .array(
+        z.object({
+          connectionId: z.uuid(),
+          protocol: ProtocolSchema,
+          port: z.number().int().nonnegative(),
+          label: z.string(),
+          status: z.enum(["online", "offline", "unknown"]),
+          latencyMs: z.number().nonnegative().nullable(),
+          alertsIgnored: z.boolean().default(false),
+        }),
+      )
+      .default([]),
+    alertsIgnored: z.boolean().default(false),
+  }),
+  /** A device or service went down or came back: refresh the Notifications menu. */
+  z.object({
+    type: z.literal("notifications.changed"),
   }),
   z.object({
     type: z.literal("vault.state"),

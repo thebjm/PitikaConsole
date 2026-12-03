@@ -14,3 +14,4 @@ export * from "./branding.js";
 export * from "./vulnscan.js";
 export * from "./mfa-policy.js";
 export * from "./credmodes.js";
+export * from "./alerts.js";
