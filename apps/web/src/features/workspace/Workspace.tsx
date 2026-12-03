@@ -33,6 +33,8 @@ import { RecordingPanel } from "../recordings/RecordingPanel";
 import { RecordingsPanel } from "../recordings/RecordingsPanel";
 import { ServerPanel, WelcomePanel } from "./panels";
 import { RestorePanel } from "./RestorePanel";
+import { EmptyWorkspace } from "./EmptyWorkspace";
+import { useWelcomeShortcut } from "./welcomeShortcut";
 
 const components: Record<
   PanelKind | typeof RESTORE_COMPONENT,
@@ -100,6 +102,8 @@ export function Workspace() {
     };
   }, [setApi]);
 
+  useWelcomeShortcut(api);
+
   // Save the layout (debounced) whenever tabs open, close, move or resize.
   useEffect(() => {
     if (!api) return;
@@ -127,6 +131,7 @@ export function Workspace() {
       <DockviewReact
         components={components}
         onReady={onReady}
+        watermarkComponent={EmptyWorkspace}
         theme={theme === "dark" ? themeDark : themeLight}
         // Phone: one tab strip, no drag-to-split (a long-press would start a drag).
         disableDnd={phone}
