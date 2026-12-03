@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import {
   ConnectionInputSchema,
+  ConnectionOptionsSchemas,
   defaultPort,
   parseConnectionOptions,
   resolveWebTarget,
@@ -628,6 +629,22 @@ export class InventoryRepository {
       let host = deviceHost;
       let port = row.port;
       let label = serviceName(row.protocol);
+      if (row.protocol === "docker") {
+        // Docker over SSH has no port of its own: it is reachable when the SSH login it uses is.
+        const options = ConnectionOptionsSchemas.docker.safeParse(row.options);
+        const mode = options.success ? options.data.mode : "ssh";
+        if (mode === "ssh") {
+          const wanted = options.success ? options.data.sshConnectionId : undefined;
+          const ssh = connectionRows.find(
+            (c) =>
+              c.deviceId === row.deviceId &&
+              c.protocol === "ssh" &&
+              (wanted === undefined || c.id === wanted),
+          );
+          if (ssh === undefined) continue;
+          port = ssh.port;
+        }
+      }
       if (row.protocol === "web") {
         const resolved = resolveWebTarget(row, deviceHost);
         if ("error" in resolved) continue;

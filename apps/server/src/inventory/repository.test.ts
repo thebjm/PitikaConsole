@@ -223,6 +223,27 @@ describe("web connections", () => {
     close();
   });
 
+  it("checks Docker over SSH on its SSH port and Docker over TLS on its own port", () => {
+    const { repo, close } = fixture();
+    const device = repo.createDevice({ ...base, name: "nms", host: "10.0.0.7" }, [
+      ssh(2222),
+      ConnectionInputSchema.parse({ protocol: "docker" }),
+    ]);
+    const tls = repo.createDevice({ ...base, name: "dock", host: "10.0.0.8" }, [
+      ConnectionInputSchema.parse({ protocol: "docker", options: { mode: "tcp-tls" } }),
+    ]);
+    const lonely = repo.createDevice({ ...base, name: "nossh", host: "10.0.0.9" }, [
+      ConnectionInputSchema.parse({ protocol: "docker" }),
+    ]);
+    const targets = repo.monitorTargets();
+    const docker = (id: string) =>
+      targets.find((t) => t.deviceId === id)?.services.find((s) => s.protocol === "docker");
+    expect(docker(device.id)).toMatchObject({ host: "10.0.0.7", port: 2222 });
+    expect(docker(tls.id)).toMatchObject({ host: "10.0.0.8", port: 2376 });
+    expect(docker(lonely.id)).toBeUndefined();
+    close();
+  });
+
   it("start-up fix rewrites older single-URL rows to the current format", () => {
     const { db, repo, close } = fixture();
     const device = repo.createDevice({ ...base, name: "dash", host: "10.10.9.175" }, [ssh()]);
