@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { SIDEBAR_WIDTH } from "@pitikaconsole/shared";
 import { DEFAULT_MARK, displayName, logoSrc, useBranding } from "../lib/branding";
 import { Sidebar } from "./Sidebar";
+import { SidebarResizer } from "./SidebarResizer";
+import { clampSidebarWidth } from "../lib/sidebarWidth";
 import { StatusBar } from "./StatusBar";
 import { ThemeToggle } from "./ThemeToggle";
 import { UserMenu } from "./UserMenu";
@@ -12,6 +15,7 @@ import { useLayoutMode } from "../lib/layoutMode";
 import { useSession } from "../lib/session";
 import { useLiveEvents } from "../lib/useLiveEvents";
 import { Workspace } from "../features/workspace/Workspace";
+import { platform } from "../platform";
 import { applyUpdate, usePwaStore } from "../platform/pwa";
 import { usePreferencesStore } from "../stores/preferences";
 import { useSessionViewStore } from "../stores/sessionView";
@@ -36,6 +40,9 @@ function HeaderBrand() {
     </>
   );
 }
+
+const subscribeViewport = (onChange: () => void) => platform.onViewportResize(onChange);
+const viewportSnapshot = () => platform.viewportWidth();
 
 function UpdateToast() {
   const waiting = usePwaStore((s) => s.waiting);
@@ -76,6 +83,19 @@ export function AppShell() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // Devices sidebar width (desktop/tablet): saved per user, previewed live while dragging.
+  const savedSidebarWidth = usePreferencesStore((s) => s.prefs.sidebarWidth);
+  const [previewWidth, setPreviewWidth] = useState<number | null>(null);
+  const viewportWidth = useSyncExternalStore(subscribeViewport, viewportSnapshot, viewportSnapshot);
+  const sidebarWidth = clampSidebarWidth(
+    previewWidth ?? savedSidebarWidth ?? SIDEBAR_WIDTH.default,
+    viewportWidth,
+  );
+  const commitSidebarWidth = useCallback((width: number | null) => {
+    usePreferencesStore
+      .getState()
+      .update({ sidebarWidth: width === SIDEBAR_WIDTH.default ? null : width });
+  }, []);
   const api = useWorkspaceStore((s) => s.api);
   // Focus mode: a session tab fills the window; the shell keeps everything mounted but hidden
   // so sessions, the sidebar's state and the live-events channel survive the switch.
@@ -199,10 +219,19 @@ export function AppShell() {
           <Sidebar
             open={sidebarOpen}
             collapsed={sidebarCollapsed}
+            width={sidebarWidth}
             onClose={() => {
               setSidebarOpen(false);
             }}
           />
+          {layoutMode !== "phone" && !sidebarCollapsed ? (
+            <SidebarResizer
+              width={sidebarWidth}
+              viewportWidth={viewportWidth}
+              onPreview={setPreviewWidth}
+              onCommit={commitSidebarWidth}
+            />
+          ) : null}
         </div>
         <main className={`min-w-0 flex-1 ${focus ? "pc-focus-mode" : ""}`}>
           {prefsReady ? (

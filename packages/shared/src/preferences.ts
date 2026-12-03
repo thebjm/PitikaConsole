@@ -37,6 +37,14 @@ export const TerminalPreferencesSchema = z.object({
 });
 export type TerminalPreferences = z.infer<typeof TerminalPreferencesSchema>;
 
+/**
+ * Devices sidebar width in CSS pixels (desktop/tablet). The web app also caps it at half the
+ * window; `null` in preferences means "use the default".
+ */
+export const SIDEBAR_WIDTH = { min: 200, max: 560, default: 256 } as const;
+
+const SidebarWidthSchema = z.number().int().min(SIDEBAR_WIDTH.min).max(SIDEBAR_WIDTH.max);
+
 /** Upper bound for the serialized tab layout (dockview JSON after sanitizing). */
 export const MAX_LAYOUT_BYTES = 48 * 1024;
 /** Upper bound for the whole preferences document on the wire. */
@@ -63,6 +71,8 @@ export const UserPreferencesSchema = z.object({
   }),
   /** Restore open tabs after a reload or the next sign-in. */
   restoreTabs: z.boolean().default(true),
+  /** Devices sidebar width; null = default. */
+  sidebarWidth: SidebarWidthSchema.nullable().default(null),
   /** Command palette ids, most recent first. */
   recent: z.array(z.string().min(1).max(200)).max(MAX_RECENT_ITEMS).default([]),
   layout: SavedLayoutSchema.nullable().default(null),
@@ -82,6 +92,7 @@ export const UpdatePreferencesRequestSchema = z
       .strict()
       .optional(),
     restoreTabs: z.boolean().optional(),
+    sidebarWidth: SidebarWidthSchema.nullable().optional(),
     recent: z.array(z.string().min(1).max(200)).max(MAX_RECENT_ITEMS).optional(),
     layout: SavedLayoutSchema.nullable().optional(),
   })

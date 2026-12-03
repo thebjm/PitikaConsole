@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { SyntheticEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,6 +18,8 @@ interface SidebarProps {
   onClose: () => void;
   /** Wide screens: the user hid the sidebar to give the tabs more room. */
   collapsed?: boolean;
+  /** Width in px on desktop/tablet (the phone drawer keeps its own width). */
+  width?: number;
 }
 
 const DOT: Record<DeviceStatusValue, string> = {
@@ -81,20 +84,22 @@ function DeviceRow({ device, depth }: { device: Device; depth: number }) {
           }}
           className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
           style={{ paddingLeft: `${String(0.5 + depth * 0.75)}rem` }}
-          title={`${device.host} · ${status}`}
+          title={`${device.name} · ${device.host} · ${status}`}
         >
           <span
             aria-label={status}
             role="img"
             className={`inline-block h-2 w-2 shrink-0 rounded-full ${DOT[status]}`}
           />
-          <span className="truncate">{device.name}</span>
+          <span className="min-w-0 truncate">{device.name}</span>
           {device.favorite ? (
-            <span className="text-amber-500" aria-label="favorite">
+            <span className="shrink-0 text-amber-500" aria-label="favorite">
               ★
             </span>
           ) : null}
-          <span className="ml-auto truncate text-xs text-slate-500">{device.host}</span>
+          <span className="ml-auto max-w-[45%] shrink-0 truncate pl-2 text-xs text-slate-500">
+            {device.host}
+          </span>
         </button>
         <button
           type="button"
@@ -307,7 +312,7 @@ const CHIP = "rounded-full border px-2 py-0.5 text-xs";
 const CHIP_OFF = "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300";
 
 /** Device tree: nested groups, tag and favorite filters, search, and live online/offline dots. */
-export function Sidebar({ open, onClose, collapsed = false }: SidebarProps) {
+export function Sidebar({ open, onClose, collapsed = false, width }: SidebarProps) {
   const canEdit = useHasRole("operator");
   const openPanel = useWorkspaceStore((s) => s.openPanel);
   const [query, setQuery] = useState("");
@@ -354,7 +359,12 @@ export function Sidebar({ open, onClose, collapsed = false }: SidebarProps) {
   return (
     <aside
       aria-label="Devices"
-      className={`${open ? "flex" : "hidden"} absolute inset-y-0 left-0 z-20 w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-xl md:static md:w-64 md:shadow-none ${collapsed ? "md:hidden" : "md:flex"} dark:border-slate-800 dark:bg-slate-900`}
+      style={
+        width === undefined
+          ? undefined
+          : ({ "--pc-sidebar-width": `${String(width)}px` } as CSSProperties)
+      }
+      className={`${open ? "flex" : "hidden"} absolute inset-y-0 left-0 z-20 w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-xl md:static md:w-(--pc-sidebar-width,16rem) md:max-w-none md:shrink-0 md:shadow-none ${collapsed ? "md:hidden" : "md:flex"} dark:border-slate-800 dark:bg-slate-900`}
     >
       <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
         <h2 className="text-xs font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
