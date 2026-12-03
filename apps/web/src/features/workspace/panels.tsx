@@ -131,7 +131,8 @@ export function WelcomePanel() {
           </li>
           <li>
             Press Ctrl+K (Cmd+K on a Mac) to find a device, a tab or a page. Inside a terminal, use
-            Ctrl+Shift+K.
+            Ctrl+Shift+K. Closed this Welcome tab? Press Alt+Shift+H (Option+Shift+H on a Mac) to
+            bring it back.
           </li>
           <li>User menu → Settings: theme, accent colour, terminal colours and font size.</li>
         </ol>
