@@ -36,7 +36,8 @@ A self-hosted, local-first remote access hub. One browser tab holds an inventory
 - **Device access** per user and group, append-only **audit log** with CSV/JSON/Excel/syslog/CEF export
 - **Network discovery**, importers (CSV, OpenSSH, mRemoteNG, Remmina, PuTTY), **session recording** to local, SFTP or SMB storage
 - **Vulnerability scanning** of your own hosts with the bundled open-source Nuclei engine
-- Built-in **HTTPS** (self-signed or your own certificate), organisation logo/branding, installable PWA, phone layout
+- **Status and alerts**: a green/red dot for every service (SSH, RDP, HTTPS, WinRM, Docker…), a Notifications bell when something goes down or comes back, optional alert e-mails, and Ignore/Resume for noisy services
+- Built-in **HTTPS** (self-signed or your own certificate), organisation logo/branding, installable PWA, phone layout, resizable device list
 
 Everything runs in **one container**: the web app, the remote desktop engine and HTTPS.
 
