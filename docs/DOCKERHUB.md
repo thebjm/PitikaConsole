@@ -68,6 +68,7 @@ Docker Compose file, backup/restore scripts and full guides: **https://github.co
 
 ## Tags
 
+- `1.3.0`: up/down dots for every service, Notifications bell, e-mail alerts with Ignore/Resume (admin Alerts page), resizable devices sidebar, empty-tabs watermark with Alt+Shift+H to reopen Welcome
 - `1.2.1`: redesigned Welcome page (feature overview, Getting started, PitikaConsole watermark)
 - `1.2.0`: more RDP display, performance and clipboard options, VNC clipboard encoding, "Forgot password?" by e-mail for local accounts
 - `1.1.0`: per-connection "Sign in with" (shared, AD pass-through, personal, ask), personal vaults, vault recovery key, RDP fix for the single image
