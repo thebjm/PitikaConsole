@@ -26,7 +26,7 @@ services:
   # the PitikaConsole image (built for `pitikaconsole` first; never pulled from a registry).
   # Runs on every `up`; it never touches files inside the folders.
   init:
-    image: ${PITIKA_IMAGE:-pitikaconsole/pitikaconsole:1.2.0}
+    image: ${PITIKA_IMAGE:-pitikaconsole/pitikaconsole:1.2.1}
     pull_policy: never
     user: "0:0"
     restart: "no"
@@ -55,7 +55,7 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
-    image: ${PITIKA_IMAGE:-pitikaconsole/pitikaconsole:1.2.0}
+    image: ${PITIKA_IMAGE:-pitikaconsole/pitikaconsole:1.2.1}
     container_name: pitikaconsole
     restart: unless-stopped
     ports:
