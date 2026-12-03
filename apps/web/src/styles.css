@@ -130,7 +130,7 @@ html[data-accent="pitika"] .dv-tab.dv-active-tab {
 /* Welcome tab watermark: the PitikaConsole logo, faint, behind the content. Change the strength
    here (one value per theme). The edges fade out so the logo's navy background never shows as a box. */
 :root {
-  --pitika-watermark-opacity: 0.08;
+  --pitika-watermark-opacity: 0.16;
 }
 html.dark {
   --pitika-watermark-opacity: 0.07;

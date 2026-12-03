@@ -102,7 +102,7 @@ export function WelcomePanel() {
           {FEATURES.map((feature) => (
             <li
               key={feature.title}
-              className="rounded-lg border border-slate-200 bg-white/80 p-3 backdrop-blur-[1px] dark:border-slate-800 dark:bg-slate-900/70"
+              className="welcome-card rounded-lg border border-slate-300 bg-slate-50/90 p-3 shadow-md shadow-slate-300/60 backdrop-blur-[1px] dark:border-slate-800 dark:bg-slate-900/70 dark:shadow-none"
             >
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {feature.title}
