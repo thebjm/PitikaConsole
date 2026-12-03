@@ -14,6 +14,7 @@ describe("user preferences", () => {
       accent: "sky",
       terminal: { theme: "follow-app", fontSize: 14 },
       restoreTabs: true,
+      sidebarWidth: null,
       recent: [],
       layout: null,
     });
@@ -59,5 +60,16 @@ describe("user preferences", () => {
       UpdatePreferencesRequestSchema.safeParse({ layout: { ...big, dockview: {} } }).success,
     ).toBe(true);
     expect(UpdatePreferencesRequestSchema.safeParse({ layout: null }).success).toBe(true);
+  });
+
+  it("keeps the sidebar width in range; old documents without it get the default", () => {
+    expect(normalizePreferences({ theme: "dark" }).sidebarWidth).toBeNull();
+    expect(normalizePreferences({ sidebarWidth: 320 }).sidebarWidth).toBe(320);
+    expect(normalizePreferences({ sidebarWidth: 5000 }).sidebarWidth).toBeNull();
+    expect(UpdatePreferencesRequestSchema.safeParse({ sidebarWidth: 300 }).success).toBe(true);
+    expect(UpdatePreferencesRequestSchema.safeParse({ sidebarWidth: null }).success).toBe(true);
+    expect(UpdatePreferencesRequestSchema.safeParse({ sidebarWidth: 100 }).success).toBe(false);
+    expect(UpdatePreferencesRequestSchema.safeParse({ sidebarWidth: 600 }).success).toBe(false);
+    expect(mergePreferences(DEFAULT_PREFERENCES, { sidebarWidth: 300 }).sidebarWidth).toBe(300);
   });
 });

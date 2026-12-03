@@ -189,6 +189,58 @@ describe("AppShell", () => {
     });
   });
 
+  it("the device list can be resized and the width is saved for the user", async () => {
+    render(withSession(<ThemedShell />));
+    await screen.findByTestId("workspace");
+    const aside = screen.getByRole("complementary", { name: "Devices" });
+    const handle = screen.getByRole("separator", { name: "Resize device list" });
+    expect(aside.style.getPropertyValue("--pc-sidebar-width")).toBe("256px");
+    act(() => {
+      handle.focus();
+    });
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    expect(aside.style.getPropertyValue("--pc-sidebar-width")).toBe("288px");
+    expect(usePreferencesStore.getState().prefs.sidebarWidth).toBe(288);
+    await act(async () => {
+      await usePreferencesStore.getState().flush();
+    });
+    const bodies = vi
+      .mocked(fetch)
+      .mock.calls.filter(
+        ([url, init]) => url === "/api/v1/me/preferences" && init?.method === "PUT",
+      )
+      .map(([, init]) => JSON.parse(init?.body as string) as Record<string, unknown>);
+    expect(bodies).toContainEqual(expect.objectContaining({ sidebarWidth: 288 }));
+
+    // Hiding the device list also hides the handle.
+    await userEvent.click(screen.getByRole("button", { name: "Toggle device list" }));
+    expect(screen.queryByRole("separator", { name: "Resize device list" })).toBeNull();
+  });
+
+  it("starts at the saved width", async () => {
+    mockApi({
+      "GET /api/v1/groups": { items: [] },
+      "GET /api/v1/devices": { items: [] },
+      "GET /api/v1/devices/status": { items: [] },
+      "GET /api/v1/vault/status": {
+        initialized: true,
+        locked: true,
+        idleTimeoutSeconds: 900,
+        autoLockAt: null,
+      },
+      "GET /api/v1/me/preferences": { ...DEFAULT_PREFERENCES, sidebarWidth: 400 },
+      "PUT /api/v1/me/preferences": DEFAULT_PREFERENCES,
+    });
+    render(withSession(<ThemedShell />));
+    await screen.findByTestId("workspace");
+    expect(screen.getByRole("separator")).toHaveAttribute("aria-valuenow", "400");
+    expect(
+      screen
+        .getByRole("complementary", { name: "Devices" })
+        .style.getPropertyValue("--pc-sidebar-width"),
+    ).toBe("400px");
+  });
+
   it("on a phone the device list is a drawer with a backdrop; Ctrl+K opens the palette", async () => {
     const width = window.innerWidth;
     window.innerWidth = 390;
@@ -197,6 +249,7 @@ describe("AppShell", () => {
       render(withSession(<ThemedShell />));
       const shell = await screen.findByTestId("workspace");
       expect(shell).toHaveAttribute("data-layout", "phone");
+      expect(screen.queryByRole("separator", { name: "Resize device list" })).toBeNull();
       const toggle = screen.getByRole("button", { name: "Toggle device list" });
       expect(toggle).toHaveAttribute("aria-expanded", "false");
       await userEvent.click(toggle);
