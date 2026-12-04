@@ -37,7 +37,7 @@ A self-hosted, local-first remote access hub. One browser tab holds an inventory
 - **Network discovery**, importers (CSV, OpenSSH, mRemoteNG, Remmina, PuTTY), **session recording** to local, SFTP or SMB storage
 - **Vulnerability scanning** of your own hosts with the bundled open-source Nuclei engine
 - **Status and alerts**: a green/red dot for every service (SSH, RDP, HTTPS, WinRM, Docker…), a Notifications bell when something goes down or comes back, optional alert e-mails, and Ignore/Resume for noisy services
-- Built-in **HTTPS** (self-signed or your own certificate), organisation logo/branding, installable PWA, phone layout, resizable device list
+- Built-in **HTTPS** (self-signed or your own certificate), organisation logo/branding, installable PWA, phone layout, resizable device list with a Devices / Web UI / RDP / VNC / SSH / Telnet strip and a pin for auto-hide
 
 Everything runs in **one container**: the web app, the remote desktop engine and HTTPS.
 
@@ -69,6 +69,7 @@ Docker Compose file, backup/restore scripts and full guides: **https://github.co
 
 ## Tags
 
+- `1.3.1`: device-list icon strip (Devices, Web UI, RDP, VNC, SSH, Telnet; one click opens a connection), pin button with auto-hide, collapsed groups kept after a reload
 - `1.3.0`: up/down dots for every service, Notifications bell, e-mail alerts with Ignore/Resume (admin Alerts page), resizable devices sidebar, empty-tabs watermark with Alt+Shift+H to reopen Welcome
 - `1.2.1`: redesigned Welcome page (feature overview, Getting started, PitikaConsole watermark)
 - `1.2.0`: more RDP display, performance and clipboard options, VNC clipboard encoding, "Forgot password?" by e-mail for local accounts
