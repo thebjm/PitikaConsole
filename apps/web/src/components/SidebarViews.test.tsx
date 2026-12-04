@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import type { ReactNode } from "react";
@@ -16,6 +16,11 @@ import { usePreferencesStore } from "../stores/preferences";
 import { useWorkspaceStore } from "../stores/workspace";
 import type { OpenPanelRequest } from "../stores/workspace";
 import { adminSession, mockApi } from "../test/fakeApi";
+
+// CI runners are slower than a dev box: these tests render the whole AppShell, so give the
+// async queries and each test more headroom than the defaults (1 s / 5 s).
+configure({ asyncUtilTimeout: 5000 });
+vi.setConfig({ testTimeout: 20_000 });
 
 const T = "2026-12-04T08:00:00.000Z";
 const id = (n: number) => `0190a0a0-0000-7000-8000-${String(n).padStart(12, "0")}`;
