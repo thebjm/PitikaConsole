@@ -1,18 +1,34 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, HTMLAttributes, Ref } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { SyntheticEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Device, Group } from "@pitikaconsole/shared";
+import type { Device, Group, SidebarView } from "@pitikaconsole/shared";
 import { apiClient, queryKeys } from "../lib/api";
 import { useSharedCredentials } from "../lib/sharedCredentials";
 import { errorMessage } from "../lib/errors";
 import { useHasRole } from "../lib/session";
 import { useDeviceStatusStore } from "../stores/deviceStatus";
 import { useWorkspaceStore } from "../stores/workspace";
-import { editPanelRequest, connectPanelRequest } from "../lib/connect";
+import {
+  PROTOCOL_LABELS,
+  connectPanelRequest,
+  connectionBlockReason,
+  editPanelRequest,
+  webUrl,
+} from "../lib/connect";
+import { useLayoutMode } from "../lib/layoutMode";
+import {
+  connectionsOfView,
+  sidebarViewLabel,
+  statusOfConnection,
+  toggleCollapsed,
+} from "../lib/sidebarViews";
+import { usePreferencesStore } from "../stores/preferences";
 import { ConnectChooser } from "../features/inventory/ConnectChooser";
 import { STATUS_DOT, STATUS_TEXT, useServiceStatuses } from "../features/alerts/alertHelpers";
 import { ServiceChips } from "../features/alerts/statusDots";
+
+type Connection = Device["connections"][number];
 
 interface SidebarProps {
   /** Phone/narrow screens: the device list is a drawer shown over the tabs. */
@@ -22,6 +38,16 @@ interface SidebarProps {
   collapsed?: boolean;
   /** Width in px on desktop/tablet (the phone drawer keeps its own width). */
   width?: number;
+  /**
+   * Desktop/tablet only. "docked": next to the tabs (pinned). "overlay": unpinned, slides over
+   * the tabs next to the icon strip and is shown only while `overlayOpen`.
+   */
+  mode?: "docked" | "overlay";
+  overlayOpen?: boolean;
+  /** The panel element (auto-hide checks focus and open menus inside it). */
+  panelRef?: Ref<HTMLElement>;
+  /** Pointer/focus/key handlers for auto-hide, spread on the panel. */
+  panelProps?: HTMLAttributes<HTMLElement> | undefined;
 }
 
 function matches(
@@ -135,15 +161,113 @@ function DeviceRow({ device, depth }: { device: Device; depth: number }) {
   );
 }
 
+/**
+ * One connection in a protocol view (Web UI, RDP, VNC, SSH, Telnet): its own status dot, and
+ * a click opens the tab straight away (no chooser).
+ */
+function ConnectionRow({
+  device,
+  connection,
+  depth,
+}: {
+  device: Device;
+  connection: Connection;
+  depth: number;
+}) {
+  const services = useServiceStatuses(device.id);
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
+  const canConnect = useHasRole("operator");
+  const service = statusOfConnection(services, connection);
+  const status = service?.status ?? "unknown";
+  const blocked = connectionBlockReason(connection, canConnect);
+  const address =
+    (connection.protocol === "web" ? webUrl(connection, device.host) : null) ??
+    `${device.host}:${String(connection.port)}`;
+  const protocol = PROTOCOL_LABELS[connection.protocol];
+  const statusText = status === "unknown" ? "not checked yet" : status;
+  return (
+    <li role="treeitem" aria-selected={false} className="group/row relative">
+      <div className="flex items-center">
+        <button
+          type="button"
+          aria-disabled={blocked !== null}
+          aria-label={`Open ${protocol} on ${device.name} (${address})`}
+          onClick={() => {
+            if (blocked !== null) return;
+            const request = connectPanelRequest(device, connection);
+            if (request) openPanel(request);
+          }}
+          className={`flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-sm ${
+            blocked === null
+              ? "hover:bg-slate-100 dark:hover:bg-slate-800"
+              : "cursor-not-allowed text-slate-400 dark:text-slate-500"
+          }`}
+          style={{ paddingLeft: `${String(0.5 + depth * 0.75)}rem` }}
+          title={`${protocol}: ${device.name} · ${address} · ${statusText}${
+            service?.alertsIgnored ? " · alerts ignored" : ""
+          }${blocked === null ? "" : ` · ${blocked}`}`}
+        >
+          <span
+            aria-label={status}
+            role="img"
+            className={`inline-block h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[status]}`}
+          />
+          <span className="min-w-0 truncate">{device.name}</span>
+          {device.favorite ? (
+            <span className="shrink-0 text-amber-500" aria-label="favorite">
+              ★
+            </span>
+          ) : null}
+          <span className="ml-auto max-w-[50%] shrink-0 truncate pl-2 font-mono text-[11px] text-slate-500">
+            {address}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            openPanel(editPanelRequest(device));
+          }}
+          aria-label={`${canConnect ? "Edit" : "View"} ${device.name}`}
+          title={canConnect ? "Edit device" : "View details"}
+          className="ml-1 shrink-0 rounded px-1.5 py-1 text-xs text-slate-400 opacity-0 hover:bg-slate-100 hover:text-slate-700 focus:opacity-100 group-hover/row:opacity-100 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+        >
+          <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="currentColor">
+            <path d="M11.7 1.3a1 1 0 0 1 1.4 0l1.6 1.6a1 1 0 0 1 0 1.4l-8.4 8.4-3.3.9.9-3.3 7.8-7.8z" />
+          </svg>
+        </button>
+      </div>
+    </li>
+  );
+}
+
 interface TreeData {
   childGroups: Map<string | null, Group[]>;
   devicesByGroup: Map<string | null, Device[]>;
+  knownGroupIds: Set<string>;
+  view: SidebarView;
 }
 
-function countDevices(tree: TreeData, id: string): number {
+/** Rows a device adds to the list: one in "Devices", one per matching connection otherwise. */
+function rowsOf(tree: TreeData, device: Device): number {
+  return tree.view === "devices" ? 1 : connectionsOfView(device, tree.view).length;
+}
+
+function countRows(tree: TreeData, id: string): number {
   return (
-    (tree.devicesByGroup.get(id)?.length ?? 0) +
-    (tree.childGroups.get(id) ?? []).reduce((n, g) => n + countDevices(tree, g.id), 0)
+    (tree.devicesByGroup.get(id) ?? []).reduce((n, d) => n + rowsOf(tree, d), 0) +
+    (tree.childGroups.get(id) ?? []).reduce((n, g) => n + countRows(tree, g.id), 0)
+  );
+}
+
+/** The rows for one device in the current view. */
+function DeviceRows({ device, depth, view }: { device: Device; depth: number; view: SidebarView }) {
+  if (view === "devices") return <DeviceRow device={device} depth={depth} />;
+  return (
+    <>
+      {connectionsOfView(device, view).map((connection) => (
+        <ConnectionRow key={connection.id} device={device} connection={connection} depth={depth} />
+      ))}
+    </>
   );
 }
 
@@ -160,7 +284,14 @@ function GroupNode({
   filtering: boolean;
   canEdit: boolean;
 }) {
-  const [expanded, setExpanded] = useState(true);
+  // Remembered per user on the server, so a reload (or another browser) keeps it.
+  const expanded = usePreferencesStore((s) => !s.prefs.collapsedGroups.includes(group.id));
+  const toggleExpanded = () => {
+    const store = usePreferencesStore.getState();
+    store.update({
+      collapsedGroups: toggleCollapsed(store.prefs.collapsedGroups, group.id, tree.knownGroupIds),
+    });
+  };
   const queryClient = useQueryClient();
   const onError = (error: unknown) => {
     window.alert(errorMessage(error));
@@ -176,7 +307,7 @@ function GroupNode({
     onError,
   });
 
-  const total = countDevices(tree, group.id);
+  const total = countRows(tree, group.id);
   if (filtering && total === 0) return null;
 
   const children = tree.childGroups.get(group.id) ?? [];
@@ -189,9 +320,7 @@ function GroupNode({
       >
         <button
           type="button"
-          onClick={() => {
-            setExpanded((v) => !v);
-          }}
+          onClick={toggleExpanded}
           className="flex min-w-0 flex-1 items-center gap-1 text-left"
           aria-label={`${expanded ? "Collapse" : "Expand"} ${group.name}`}
         >
@@ -239,7 +368,7 @@ function GroupNode({
             />
           ))}
           {devices.map((device) => (
-            <DeviceRow key={device.id} device={device} depth={depth + 1} />
+            <DeviceRows key={device.id} device={device} depth={depth + 1} view={tree.view} />
           ))}
         </ul>
       ) : null}
@@ -314,8 +443,23 @@ const CHIP = "rounded-full border px-2 py-0.5 text-xs";
 const CHIP_OFF = "border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300";
 
 /** Device tree: nested groups, tag and favorite filters, search, and live online/offline dots. */
-export function Sidebar({ open, onClose, collapsed = false, width }: SidebarProps) {
+export function Sidebar({
+  open,
+  onClose,
+  collapsed = false,
+  width,
+  mode = "docked",
+  overlayOpen = false,
+  panelRef,
+  panelProps,
+}: SidebarProps) {
   const canEdit = useHasRole("operator");
+  const layoutMode = useLayoutMode();
+  const savedView = usePreferencesStore((s) => s.prefs.sidebarView);
+  const pinned = usePreferencesStore((s) => s.prefs.sidebarPinned);
+  // The phone drawer keeps today's device list.
+  const view: SidebarView = layoutMode === "phone" ? "devices" : savedView;
+  const viewLabel = sidebarViewLabel(view);
   const openPanel = useWorkspaceStore((s) => s.openPanel);
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState<string | null>(null);
@@ -348,29 +492,40 @@ export function Sidebar({ open, onClose, collapsed = false, width }: SidebarProp
     const devicesByGroup = new Map<string | null, Device[]>();
     for (const device of allDevices) {
       if (!matches(device, trimmed, tag, favoritesOnly)) continue;
+      if (view !== "devices" && connectionsOfView(device, view).length === 0) {
+        continue;
+      }
       const key = device.groupId !== null && known.has(device.groupId) ? device.groupId : null;
       devicesByGroup.set(key, [...(devicesByGroup.get(key) ?? []), device]);
     }
-    return { childGroups, devicesByGroup };
-  }, [allGroups, allDevices, trimmed, tag, favoritesOnly]);
+    return { childGroups, devicesByGroup, knownGroupIds: known, view };
+  }, [allGroups, allDevices, trimmed, tag, favoritesOnly, view]);
 
   const visibleCount = [...tree.devicesByGroup.values()].reduce((n, list) => n + list.length, 0);
+  // Protocol views hide groups that have none of that type, like a filter does.
+  const hideEmptyGroups = filtering || view !== "devices";
   const topGroups = tree.childGroups.get(null) ?? [];
   const ungrouped = tree.devicesByGroup.get(null) ?? [];
 
   return (
     <aside
+      ref={panelRef}
+      id="device-panel"
       aria-label="Devices"
+      data-mode={mode}
+      {...panelProps}
       style={
         width === undefined
           ? undefined
           : ({ "--pc-sidebar-width": `${String(width)}px` } as CSSProperties)
       }
-      className={`${open ? "flex" : "hidden"} absolute inset-y-0 left-0 z-20 w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-xl md:static md:w-(--pc-sidebar-width,16rem) md:max-w-none md:shrink-0 md:shadow-none ${collapsed ? "md:hidden" : "md:flex"} dark:border-slate-800 dark:bg-slate-900`}
+      className={`${open ? "flex" : "hidden"} absolute inset-y-0 left-0 z-20 w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-xl md:w-(--pc-sidebar-width,16rem) md:max-w-none md:shrink-0 ${
+        mode === "overlay" ? "md:left-10 md:z-30 md:shadow-2xl" : "md:static md:shadow-none"
+      } ${collapsed || (mode === "overlay" && !overlayOpen) ? "md:hidden" : "md:flex"} dark:border-slate-800 dark:bg-slate-900`}
     >
       <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
-        <h2 className="text-xs font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-          Devices
+        <h2 className="truncate text-xs font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
+          {view === "devices" ? "Devices" : viewLabel}
         </h2>
         <div className="flex items-center gap-1">
           {canEdit ? (
@@ -402,6 +557,36 @@ export function Sidebar({ open, onClose, collapsed = false, width }: SidebarProp
           ) : null}
           <button
             type="button"
+            aria-pressed={pinned}
+            aria-label={pinned ? "Unpin device list" : "Pin device list"}
+            title={
+              pinned
+                ? "Unpin: the list slides over the tabs and hides when the pointer leaves"
+                : "Pin: keep the list open next to the tabs"
+            }
+            onClick={() => {
+              usePreferencesStore.getState().update({ sidebarPinned: !pinned });
+            }}
+            className={`hidden h-6 w-6 items-center justify-center rounded border md:inline-flex ${
+              pinned
+                ? "border-sky-400 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300"
+                : "border-slate-300 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            }`}
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className={`h-3.5 w-3.5 ${pinned ? "" : "rotate-45"}`}
+              fill={pinned ? "currentColor" : "none"}
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinejoin="round"
+            >
+              <path d="M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3z" />
+            </svg>
+          </button>
+          <button
+            type="button"
             onClick={onClose}
             className="rounded px-2 py-1 text-sm text-slate-500 hover:bg-slate-100 md:hidden dark:hover:bg-slate-800"
             aria-label="Close device list"
@@ -412,7 +597,7 @@ export function Sidebar({ open, onClose, collapsed = false, width }: SidebarProp
       </div>
       <div className="space-y-2 px-3 pb-3">
         <label className="sr-only" htmlFor="device-search">
-          Search devices
+          {view === "devices" ? "Search devices" : `Search ${viewLabel} connections`}
         </label>
         <input
           id="device-search"
@@ -421,7 +606,9 @@ export function Sidebar({ open, onClose, collapsed = false, width }: SidebarProp
           onChange={(event) => {
             setQuery(event.target.value);
           }}
-          placeholder="Search devices, tags…"
+          placeholder={
+            view === "devices" ? "Search devices, tags…" : `Search ${viewLabel} connections…`
+          }
           className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
         />
         <div className="flex flex-wrap gap-1" aria-label="Filters">
@@ -476,22 +663,38 @@ export function Sidebar({ open, onClose, collapsed = false, width }: SidebarProp
         ) : null}
         {devices.isSuccess && filtering && visibleCount === 0 ? (
           <p className="text-sm text-slate-500">
-            {trimmed !== "" ? `No devices match “${trimmed}”.` : "No devices match these filters."}
+            {view === "devices"
+              ? trimmed !== ""
+                ? `No devices match “${trimmed}”.`
+                : "No devices match these filters."
+              : trimmed !== ""
+                ? `No ${viewLabel} connections match “${trimmed}”.`
+                : `No ${viewLabel} connections match these filters.`}
           </p>
         ) : null}
-        <ul role="tree" aria-label="Device tree">
+        {devices.isSuccess &&
+        !filtering &&
+        view !== "devices" &&
+        allDevices.length > 0 &&
+        visibleCount === 0 ? (
+          <p className="text-sm text-slate-500">No connections of this type</p>
+        ) : null}
+        <ul
+          role="tree"
+          aria-label={view === "devices" ? "Device tree" : `${viewLabel} connections`}
+        >
           {topGroups.map((group) => (
             <GroupNode
               key={group.id}
               group={group}
               depth={0}
               tree={tree}
-              filtering={filtering}
+              filtering={hideEmptyGroups}
               canEdit={canEdit}
             />
           ))}
           {ungrouped.map((device) => (
-            <DeviceRow key={device.id} device={device} depth={0} />
+            <DeviceRows key={device.id} device={device} depth={0} view={view} />
           ))}
         </ul>
       </div>

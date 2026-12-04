@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SIDEBAR_WIDTH } from "@pitikaconsole/shared";
 import { DEFAULT_MARK, displayName, logoSrc, useBranding } from "../lib/branding";
 import { Sidebar } from "./Sidebar";
+import { SidebarRail } from "./SidebarRail";
 import { SidebarResizer } from "./SidebarResizer";
+import { useAutoHidePanel } from "../lib/autoHidePanel";
 import { clampSidebarWidth } from "../lib/sidebarWidth";
 import { NotificationsBell } from "../features/alerts/NotificationsBell";
 import { StatusBar } from "./StatusBar";
@@ -97,6 +99,18 @@ export function AppShell() {
       .getState()
       .update({ sidebarWidth: width === SIDEBAR_WIDTH.default ? null : width });
   }, []);
+  // Icon strip + pin (desktop/tablet): which list the panel shows, and whether it is docked
+  // (pinned) or slides over the tabs and hides when the pointer leaves (unpinned).
+  const sidebarView = usePreferencesStore((s) => s.prefs.sidebarView);
+  const sidebarPinned = usePreferencesStore((s) => s.prefs.sidebarPinned);
+  const wide = layoutMode !== "phone";
+  const overlay = wide && !sidebarPinned && !sidebarCollapsed;
+  const panelRef = useRef<HTMLElement>(null);
+  const railRef = useRef<HTMLElement>(null);
+  const focusRail = useCallback(() => {
+    railRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+  }, []);
+  const autoHide = useAutoHidePanel(overlay, panelRef, railRef, focusRail);
   const api = useWorkspaceStore((s) => s.api);
   // Focus mode: a session tab fills the window; the shell keeps everything mounted but hidden
   // so sessions, the sidebar's state and the live-events channel survive the switch.
@@ -218,15 +232,31 @@ export function AppShell() {
               }}
             />
           ) : null}
+          {wide && !sidebarCollapsed ? (
+            <SidebarRail
+              ref={railRef}
+              view={sidebarView}
+              panelShown={!overlay || autoHide.open}
+              onSelect={(view) => {
+                usePreferencesStore.getState().update({ sidebarView: view });
+                if (overlay) autoHide.show();
+              }}
+              {...autoHide.handlers}
+            />
+          ) : null}
           <Sidebar
             open={sidebarOpen}
             collapsed={sidebarCollapsed}
             width={sidebarWidth}
+            mode={overlay ? "overlay" : "docked"}
+            overlayOpen={autoHide.open}
+            panelRef={panelRef}
+            panelProps={wide ? autoHide.handlers : undefined}
             onClose={() => {
               setSidebarOpen(false);
             }}
           />
-          {layoutMode !== "phone" && !sidebarCollapsed ? (
+          {wide && !sidebarCollapsed && !overlay ? (
             <SidebarResizer
               width={sidebarWidth}
               viewportWidth={viewportWidth}
