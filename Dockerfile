@@ -44,7 +44,17 @@ ARG NUCLEI_TEMPLATES_SHA256=6a4b0670b52c5186391ed41bbe26de5f14a682aa7dc37aa9bec6
 # ─────────────────────────────── 1. build the app ───────────────────────────────
 FROM ${NODE_IMAGE} AS build
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
-RUN npm install -g pnpm@12.23.0 && npm cache clean --force
+# pnpm 12's Linux program is an optional dependency (@pnpm/exe.linux-x64-musl). npm skips optional
+# downloads silently when they fail on a flaky connection, leaving a pnpm that crashes (exit 139)
+# at the next step. So check that pnpm really runs, and retry the install if it does not.
+RUN set -eu; \
+    for i in 1 2 3 4 5; do \
+      npm install -g pnpm@12.23.0 && pnpm --version && break; \
+      echo "pnpm install attempt $i did not give a working pnpm; retrying" >&2; \
+      npm uninstall -g pnpm || true; npm cache clean --force; \
+      [ "$i" = 5 ] && { echo "pnpm could not be installed" >&2; exit 1; }; sleep 10; \
+    done; \
+    npm cache clean --force
 WORKDIR /repo
 COPY . .
 # The last step makes sure no runtime data that slipped into the build context is shipped.
