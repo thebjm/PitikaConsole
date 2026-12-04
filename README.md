@@ -104,6 +104,13 @@ offscreen caching, and the desktop experience (wallpaper, themes, font smoothing
 while dragging, desktop composition, menu animations). VNC connections can choose the clipboard
 text encoding. All are off until ticked. Details: [docs/PROTOCOLS.md](docs/PROTOCOLS.md).
 
+**Device list: icon strip, pin and auto-hide.** A narrow strip left of the device list switches
+between **Devices** (every device, as before), **Web UI**, **RDP**, **VNC**, **SSH** and **Telnet**
+(only those connections, still in their groups, one click opens the tab). The pin button keeps the
+list docked (the default) or lets it slide over the tabs and hide when the pointer leaves.
+Collapsed groups, the chosen list and the pin stay as you left them after a reload. Details:
+[docs/SIDEBAR.md](docs/SIDEBAR.md).
+
 Phase 0 still applies:
 single-tab dockview UI, status bar, Docker Compose stack, CI. Details:
 [docs/PHASE_1.md](docs/PHASE_1.md).
@@ -261,6 +268,7 @@ export formats are described in [docs/SETTINGS.md](docs/SETTINGS.md).
 - [Server settings: vault lock, AD/LDAP, HTTPS, audit export](docs/SETTINGS.md)
 - [Users, vault access and device allocation](docs/USERS_AND_ACCESS.md)
 - [Service status, notifications and e-mail alerts](docs/ALERTS.md)
+- [Device list: icon strip, pin and auto-hide](docs/SIDEBAR.md)
 - [Sign in with, personal vaults, vault password reset and recovery key](docs/SIGN_IN_AND_PERSONAL_VAULT.md)
 - [Docker image: build, run, push](docs/DOCKER_IMAGE.md)
 - [Docker Hub page text](docs/DOCKERHUB.md)

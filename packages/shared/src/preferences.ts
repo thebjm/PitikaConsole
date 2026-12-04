@@ -45,6 +45,18 @@ export const SIDEBAR_WIDTH = { min: 200, max: 560, default: 256 } as const;
 
 const SidebarWidthSchema = z.number().int().min(SIDEBAR_WIDTH.min).max(SIDEBAR_WIDTH.max);
 
+/**
+ * What the devices sidebar lists: every device ("devices"), or only the connections of one
+ * protocol (one row per connection, one click opens it).
+ */
+export const SIDEBAR_VIEWS = ["devices", "web", "rdp", "vnc", "ssh", "telnet"] as const;
+export const SidebarViewSchema = z.enum(SIDEBAR_VIEWS);
+export type SidebarView = z.infer<typeof SidebarViewSchema>;
+
+/** Collapsed sidebar groups are remembered by id; older ids are dropped past this many. */
+export const MAX_COLLAPSED_GROUPS = 500;
+const CollapsedGroupsSchema = z.array(z.string().min(1).max(100)).max(MAX_COLLAPSED_GROUPS);
+
 /** Upper bound for the serialized tab layout (dockview JSON after sanitizing). */
 export const MAX_LAYOUT_BYTES = 48 * 1024;
 /** Upper bound for the whole preferences document on the wire. */
@@ -73,6 +85,12 @@ export const UserPreferencesSchema = z.object({
   restoreTabs: z.boolean().default(true),
   /** Devices sidebar width; null = default. */
   sidebarWidth: SidebarWidthSchema.nullable().default(null),
+  /** Which list the sidebar shows (icon strip on the left). */
+  sidebarView: SidebarViewSchema.default("devices"),
+  /** Pinned: the panel is docked next to the tabs. Unpinned: it slides over them and hides. */
+  sidebarPinned: z.boolean().default(true),
+  /** Ids of the sidebar groups the user collapsed. */
+  collapsedGroups: CollapsedGroupsSchema.default([]),
   /** Command palette ids, most recent first. */
   recent: z.array(z.string().min(1).max(200)).max(MAX_RECENT_ITEMS).default([]),
   layout: SavedLayoutSchema.nullable().default(null),
@@ -93,6 +111,9 @@ export const UpdatePreferencesRequestSchema = z
       .optional(),
     restoreTabs: z.boolean().optional(),
     sidebarWidth: SidebarWidthSchema.nullable().optional(),
+    sidebarView: SidebarViewSchema.optional(),
+    sidebarPinned: z.boolean().optional(),
+    collapsedGroups: CollapsedGroupsSchema.optional(),
     recent: z.array(z.string().min(1).max(200)).max(MAX_RECENT_ITEMS).optional(),
     layout: SavedLayoutSchema.nullable().optional(),
   })

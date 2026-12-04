@@ -15,6 +15,9 @@ describe("user preferences", () => {
       terminal: { theme: "follow-app", fontSize: 14 },
       restoreTabs: true,
       sidebarWidth: null,
+      sidebarView: "devices",
+      sidebarPinned: true,
+      collapsedGroups: [],
       recent: [],
       layout: null,
     });
@@ -71,5 +74,28 @@ describe("user preferences", () => {
     expect(UpdatePreferencesRequestSchema.safeParse({ sidebarWidth: 100 }).success).toBe(false);
     expect(UpdatePreferencesRequestSchema.safeParse({ sidebarWidth: 600 }).success).toBe(false);
     expect(mergePreferences(DEFAULT_PREFERENCES, { sidebarWidth: 300 }).sidebarWidth).toBe(300);
+  });
+
+  it("keeps the sidebar view, pin and collapsed groups (old documents get the defaults)", () => {
+    const old = normalizePreferences({ theme: "dark", sidebarWidth: 300 });
+    expect(old.sidebarView).toBe("devices");
+    expect(old.sidebarPinned).toBe(true);
+    expect(old.collapsedGroups).toEqual([]);
+    const next = mergePreferences(old, {
+      sidebarView: "rdp",
+      sidebarPinned: false,
+      collapsedGroups: ["g1", "g2"],
+    });
+    expect(next).toMatchObject({
+      sidebarView: "rdp",
+      sidebarPinned: false,
+      collapsedGroups: ["g1", "g2"],
+      sidebarWidth: 300,
+    });
+    expect(normalizePreferences({ sidebarView: "winrm" }).sidebarView).toBe("devices");
+    expect(UpdatePreferencesRequestSchema.safeParse({ sidebarView: "docker" }).success).toBe(false);
+    expect(
+      UpdatePreferencesRequestSchema.safeParse({ collapsedGroups: Array(501).fill("x") }).success,
+    ).toBe(false);
   });
 });

@@ -68,7 +68,8 @@ when the server starts.
 - Phone: the device list is a drawer (Devices button, dimmed backdrop, closes after opening
   something); every tab shares **one tab strip** that scrolls sideways; drag-to-split is off (a
   long press would start a drag); restored split layouts are merged into one strip.
-- Tablet/desktop: the same button hides or shows the sidebar.
+- Tablet/desktop: the same button hides or shows the sidebar (and its icon strip). The strip,
+  the pin and auto-hide are described in [SIDEBAR.md](SIDEBAR.md).
 - Touch: bigger menu items, buttons and dockview tab/close targets on coarse pointers; dialogs
   and the palette fit the screen width.
 - Tables (Devices, Audit, Users, Services, Sessions, SFTP) scroll sideways inside their panel;
