@@ -1,0 +1,178 @@
+import {
+  ConnectionOptionsSchemas,
+  ENGINE_OP,
+  PITIKA_ENGINE_PROTOCOLS,
+  usesPitikaEngine,
+} from "@pitikaconsole/shared";
+import type { Connection, TunnelSession } from "@pitikaconsole/shared";
+import { HttpError, badRequest } from "../lib/errors.js";
+import { nowIso, uuidv7 } from "../lib/ids.js";
+import type { RecordingService, SshRecorder } from "../recordings/service.js";
+import { RemoteConfigError, passwordFor, resolveRemotePlan } from "../remote/params.js";
+import type { RemotePlanRef } from "../remote/params.js";
+import { EPHEMERAL_PREFIX } from "../signin/memory.js";
+import type { SecretReader, SshInventoryView } from "../ssh/params.js";
+import type { SessionActor } from "../ssh/session-manager.js";
+import { runInVaultSession } from "../vault/scope.js";
+import { VaultLockedError } from "../vault/vault.js";
+import type { EngineClientInfo, EngineSessionSpec } from "./session-manager.js";
+
+/** What opening a saved connection through PitikaEngine needs from the rest of the server. */
+export interface EngineConnectionDeps {
+  inventory: SshInventoryView;
+  readSecret: SecretReader;
+  isVaultLocked: () => boolean;
+  /** Frees a one-time "ask every time" credential once its session is over. */
+  releaseCredential?: (credentialId: string) => void;
+  recordings?: Pick<RecordingService, "wants" | "startSsh">;
+  connectTimeoutMs: number;
+  now?: () => number;
+}
+
+const VAULT_LOCKED_MESSAGE =
+  "The vault is locked. Unlock it with your own master password before sessions can use saved credentials.";
+
+/** Whether this saved connection should be opened by PitikaEngine instead of the Classic engine. */
+export function routesToPitikaEngine(connection: Connection): boolean {
+  return usesPitikaEngine(connection.protocol, connection.options);
+}
+
+/**
+ * Builds the session spec for a saved connection whose Engine is PitikaEngine. The credential is
+ * read from the vault only when the browser attaches (inside `buildStart`), goes to the engine
+ * over stdin, and is never sent to the browser.
+ */
+export function connectionSessionSpec(
+  deps: EngineConnectionDeps,
+  actor: SessionActor,
+  connectionId: string,
+  credentialOverride: string | null,
+): EngineSessionSpec {
+  const now = deps.now ?? Date.now;
+  const saved = deps.inventory.getConnection(connectionId);
+  const connection =
+    credentialOverride === null ? saved : { ...saved, credentialId: credentialOverride };
+  if (!(PITIKA_ENGINE_PROTOCOLS as readonly string[]).includes(connection.protocol)) {
+    throw badRequest(
+      `PitikaEngine cannot open ${connection.protocol.toUpperCase()} connections yet. Set the connection's Engine to Classic.`,
+      "engine_unsupported",
+    );
+  }
+  let plan: RemotePlanRef;
+  try {
+    plan = resolveRemotePlan(deps.inventory, connection, false);
+  } catch (error) {
+    if (error instanceof RemoteConfigError) throw badRequest(error.message, "config_invalid");
+    throw error;
+  }
+  const credentialId = plan.credentialId;
+  if (
+    credentialId !== null &&
+    !credentialId.startsWith(EPHEMERAL_PREFIX) &&
+    runInVaultSession(actor.authSessionId, () => deps.isVaultLocked())
+  ) {
+    throw new HttpError(423, "vault_locked", VAULT_LOCKED_MESSAGE);
+  }
+  const device = deps.inventory.getDevice(connection.deviceId);
+  const options = ConnectionOptionsSchemas.telnet.parse(plan.options);
+  const info: TunnelSession = {
+    id: uuidv7(now()),
+    protocol: plan.protocol,
+    connectionId: connection.id,
+    deviceId: device.id,
+    deviceName: device.name,
+    host: device.host,
+    port: connection.port,
+    userId: actor.userId,
+    username: actor.username,
+    state: "pending",
+    createdAt: nowIso(now()),
+    readyAt: null,
+    jumpHost: null,
+    sftpOpen: false,
+    recording: deps.recordings?.wants(plan.protocol, connection.options, "asciicast") ?? false,
+    engine: "pitika",
+  };
+  const detail: Record<string, unknown> = {
+    host: plan.host,
+    port: plan.port,
+    remoteUser: plan.username,
+    signIn: saved.signIn,
+  };
+  let recorder: SshRecorder | null = null;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    if (credentialId?.startsWith(EPHEMERAL_PREFIX) === true) deps.releaseCredential?.(credentialId);
+  };
+
+  return {
+    protocol: plan.protocol,
+    info,
+    clipboard: plan.clipboard,
+    audit: { deviceId: device.id, target: `connection:${connection.id}`, detail },
+    buildStart: (client: EngineClientInfo) => {
+      let password: string | null;
+      try {
+        password = runInVaultSession(actor.authSessionId, () => passwordFor(plan, deps.readSecret));
+      } catch (error) {
+        if (error instanceof VaultLockedError) {
+          throw new HttpError(423, "vault_locked", VAULT_LOCKED_MESSAGE);
+        }
+        throw error;
+      }
+      return {
+        protocol: plan.protocol,
+        host: plan.host,
+        port: plan.port,
+        username: plan.username,
+        password,
+        cols: client.cols,
+        rows: client.rows,
+        connectTimeoutMs: deps.connectTimeoutMs,
+        options: {
+          terminalType: options.terminalType,
+          ...(options.usernameRegex !== undefined ? { usernameRegex: options.usernameRegex } : {}),
+          ...(options.passwordRegex !== undefined ? { passwordRegex: options.passwordRegex } : {}),
+        },
+      };
+    },
+    onReady: (client: EngineClientInfo) => {
+      if (info.recording !== true) return;
+      recorder =
+        deps.recordings?.startSsh(
+          {
+            sessionId: info.id,
+            protocol: plan.protocol,
+            userId: actor.userId,
+            username: actor.username,
+            deviceId: device.id,
+            deviceName: device.name,
+            connectionId: connection.id,
+            host: device.host,
+          },
+          { cols: client.cols, rows: client.rows, term: options.terminalType },
+        ) ?? null;
+      // Could not create the file: say so rather than show a REC badge.
+      info.recording = recorder !== null;
+      if (recorder !== null) detail.recording = recorder.id;
+    },
+    // Records what the terminal shows, never keystrokes (like SSH recordings).
+    onOutput: (message: Buffer) => {
+      if (recorder !== null && message[0] === ENGINE_OP.termOutput) {
+        recorder.output(message.subarray(1));
+      }
+    },
+    onInput: (message: Buffer) => {
+      if (recorder !== null && message[0] === ENGINE_OP.termResize && message.length >= 5) {
+        recorder.resize(message.readUInt16BE(1), message.readUInt16BE(3));
+      }
+    },
+    onClose: () => {
+      recorder?.close();
+      recorder = null;
+      release();
+    },
+  };
+}

@@ -1,4 +1,9 @@
-import { SERVICE_KIND_LABELS, isRemoteProtocol, resolveWebTarget } from "@pitikaconsole/shared";
+import {
+  SERVICE_KIND_LABELS,
+  isRemoteProtocol,
+  resolveWebTarget,
+  usesPitikaEngine,
+} from "@pitikaconsole/shared";
 import type { Device, Protocol, ServiceKind } from "@pitikaconsole/shared";
 import type { OpenPanelRequest } from "../stores/workspace";
 import { connectionLabel } from "./inventory";
@@ -78,6 +83,27 @@ export function remotePanelRequest(device: Device, connection: Connection): Open
   };
 }
 
+/**
+ * Panel request for a terminal carried by PitikaEngine (Telnet connections whose Engine is set to
+ * "PitikaEngine (beta)"): the same xterm.js terminal as SSH.
+ */
+export function pitikaTerminalPanelRequest(
+  device: Device,
+  connection: Connection,
+): OpenPanelRequest {
+  return {
+    id: `terminal:${connection.id}:${String(Date.now())}`,
+    component: "terminal",
+    title: `${PROTOCOL_LABELS[connection.protocol]}: ${device.name}`,
+    params: {
+      connectionId: connection.id,
+      label: connectionLabel(device, connection),
+      engine: "pitika",
+      protocol: connection.protocol,
+    },
+  };
+}
+
 /** Panel request for a new web sub-tab (device web UI through the reverse proxy). */
 export function webPanelRequest(device: Device, connection: Connection): OpenPanelRequest {
   return {
@@ -95,6 +121,9 @@ export function connectPanelRequest(
 ): OpenPanelRequest | null {
   if (!isProtocolAvailable(connection.protocol)) return null;
   if (connection.protocol === "ssh") return sshPanelRequest(device, connection);
+  if (usesPitikaEngine(connection.protocol, connection.options)) {
+    return pitikaTerminalPanelRequest(device, connection);
+  }
   if (isRemoteProtocol(connection.protocol)) return remotePanelRequest(device, connection);
   if (connection.protocol === "web") return webPanelRequest(device, connection);
   if (connection.protocol === "docker")

@@ -5,9 +5,8 @@ import { Button } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
 import {
   connectionBlockReason,
-  remotePanelRequest,
+  connectPanelRequest,
   servicesPanelRequest,
-  sshPanelRequest,
   webPanelRequest,
 } from "../../lib/connect";
 import { useHasRole } from "../../lib/session";
@@ -43,9 +42,11 @@ export function RestorePanel({
     } else {
       blocked = connectionBlockReason(connection, canConnect);
       if (blocked === null) {
-        if (original.component === "terminal") request = sshPanelRequest(device, connection);
-        else if (original.component === "remote") request = remotePanelRequest(device, connection);
-        else if (original.component === "web") request = webPanelRequest(device, connection);
+        // Terminal and remote tabs follow the connection's current Engine setting (a Telnet tab
+        // reopens on PitikaEngine or Classic, whichever the connection uses now).
+        if (original.component === "terminal" || original.component === "remote") {
+          request = connectPanelRequest(device, connection);
+        } else if (original.component === "web") request = webPanelRequest(device, connection);
       }
     }
   }

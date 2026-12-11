@@ -110,16 +110,25 @@ export function ProtocolOptionsFields({
   const engineSelect =
     (PITIKA_ENGINE_PROTOCOLS as readonly string[]).includes(protocol) ||
     options.engine === "pitika" ? (
-      <SelectField
-        label="Engine"
-        value={str("engine") === "pitika" ? "pitika" : ""}
-        onChange={(e) => {
-          set("engine", e.target.value === "pitika" ? "pitika" : undefined);
-        }}
-      >
-        <option value="">Classic (default)</option>
-        <option value="pitika">PitikaEngine (beta)</option>
-      </SelectField>
+      <>
+        <SelectField
+          label="Engine"
+          value={str("engine") === "pitika" ? "pitika" : ""}
+          onChange={(e) => {
+            set("engine", e.target.value === "pitika" ? "pitika" : undefined);
+          }}
+        >
+          <option value="">Classic (default)</option>
+          <option value="pitika">PitikaEngine (beta)</option>
+        </SelectField>
+        {str("engine") === "pitika" ? (
+          <p className="self-end text-xs text-slate-500 sm:col-span-2" data-testid="engine-hint">
+            PitikaEngine is PitikaConsole&apos;s own engine (beta). This connection opens in the
+            same terminal as SSH, using the font and colours from Settings; font size, colour scheme
+            and scrollback below apply to Classic only.
+          </p>
+        ) : null}
+      </>
     ) : null;
 
   if (protocol === "ssh") {

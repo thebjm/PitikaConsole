@@ -360,7 +360,7 @@ export function decodeEngineMessage(input: Uint8Array): EngineMessage {
  * Protocols PitikaEngine can carry today. A connection of one of these types uses PitikaEngine
  * when its options say `engine: "pitika"`; everything else keeps the Classic engine.
  */
-export const PITIKA_ENGINE_PROTOCOLS: readonly RemoteProtocol[] = [];
+export const PITIKA_ENGINE_PROTOCOLS: readonly RemoteProtocol[] = ["telnet"];
 
 /** True when a session on this connection should go through PitikaEngine. */
 export function usesPitikaEngine(protocol: string, options: Record<string, unknown>): boolean {

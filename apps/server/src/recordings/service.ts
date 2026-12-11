@@ -171,13 +171,21 @@ export class RecordingService {
     return { sshAvailable, remoteAvailable, hint };
   }
 
-  /** Whether a new session on this connection should be recorded, per the global mode. */
-  wants(protocol: string, connectionOptions: Record<string, unknown>): boolean {
+  /**
+   * Whether a new session on this connection should be recorded, per the global mode. `format`
+   * is how it would be recorded: SSH and PitikaEngine terminals write asciicast files themselves;
+   * Classic engine sessions are recorded by that engine.
+   */
+  wants(
+    protocol: string,
+    connectionOptions: Record<string, unknown>,
+    format: "asciicast" | "remote" = protocol === "ssh" ? "asciicast" : "remote",
+  ): boolean {
     if (protocol !== "ssh" && protocol !== "rdp" && protocol !== "vnc" && protocol !== "telnet") {
       return false;
     }
     const { sshAvailable, remoteAvailable } = this.availability();
-    if (protocol === "ssh" ? !sshAvailable : !remoteAvailable) return false;
+    if (format === "asciicast" ? !sshAvailable : !remoteAvailable) return false;
     const mode = this.options.settings().recordings.mode;
     if (mode === "off") return false;
     if (mode === "all") return true;

@@ -29,6 +29,11 @@ export interface TunnelState {
   closeCode: number | null;
   /** The server records this session (shows the REC badge). */
   recording: boolean;
+  /**
+   * Clipboard sharing allowed for this connection (PitikaEngine sessions report it; SSH leaves it
+   * unset, which means allowed).
+   */
+  clipboard?: boolean;
 }
 
 export interface TunnelOptions {

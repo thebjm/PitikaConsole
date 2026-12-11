@@ -16,6 +16,8 @@ import { SessionFloatingBar, SessionViewButtons } from "../session-view/SessionV
 import { isViewShortcut, useSessionView } from "../session-view/useSessionView";
 import { RecBadge } from "../recordings/RecBadge";
 import { bridgeInlineStyles } from "./cspStyleBridge";
+import { EngineTerminalTunnel } from "../pitikaengine/terminalTunnel";
+import { terminalKind } from "./terminalKind";
 import { SshTunnel, initialTunnelState, isUnexpectedDrop } from "./tunnel";
 import type { TunnelState } from "./tunnel";
 
@@ -23,6 +25,13 @@ export interface TerminalPanelParams {
   connectionId: string;
   /** Shown in the toolbar and the Files tab title, e.g. "pve-01 (192.168.1.10:22)". */
   label?: string;
+  /**
+   * "pitika": a terminal carried by PitikaEngine (Telnet connections whose Engine is set to
+   * PitikaEngine). Unset: an SSH session.
+   */
+  engine?: "pitika";
+  /** The connection's protocol for PitikaEngine terminals, e.g. "telnet". */
+  protocol?: string;
 }
 
 const MAX_AUTO_RECONNECTS = 5;
@@ -40,7 +49,9 @@ const PHASE_LABEL: Record<TunnelState["phase"], string> = {
 /** xterm.js sub-tab bridged to the server's SSH tunnel. */
 export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanelParams>) {
   const { connectionId } = params;
-  const label = params.label ?? "SSH";
+  const pitika = params.engine === "pitika";
+  const kind = terminalKind(params);
+  const label = params.label ?? kind;
   const theme = useThemeStore((s) => s.theme);
   const terminalPrefs = usePreferencesStore((s) => s.prefs.terminal);
   const openPanel = useWorkspaceStore((s) => s.openPanel);
@@ -52,7 +63,9 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
-  const tunnelRef = useRef<SshTunnel | null>(null);
+  const tunnelRef = useRef<SshTunnel | EngineTerminalTunnel | null>(null);
+  // Read by the key handler (set up once), so it follows the current session.
+  const clipboardAllowed = useRef(true);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const attempts = useRef(0);
   const wasReady = useRef(false);
@@ -84,13 +97,16 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
     clearTimeout(reconnectTimer.current);
     tunnelRef.current?.close();
     wasReady.current = false;
-    const tunnel = new SshTunnel({
+    const Tunnel = pitika ? EngineTerminalTunnel : SshTunnel;
+    const tunnel = new Tunnel({
       connectionId,
+      title: kind,
       onData: (bytes) => {
         term.write(bytes);
       },
       onState: (next) => {
         setState(next);
+        clipboardAllowed.current = next.clipboard !== false;
         if (next.phase === "ready") {
           wasReady.current = true;
           attempts.current = 0;
@@ -121,7 +137,7 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
     });
     tunnelRef.current = tunnel;
     void tunnel.connect(term.cols, term.rows);
-  }, [connectionId]);
+  }, [connectionId, pitika, kind]);
   useEffect(() => {
     startRef.current = start;
   }, [start]);
@@ -179,6 +195,10 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
         return false;
       }
       if (event.type !== "keydown" || !event.ctrlKey || !event.shiftKey) return true;
+      if ((event.code === "KeyC" || event.code === "KeyV") && !clipboardAllowed.current) {
+        setNotice("Clipboard sharing is turned off for this connection.");
+        return false;
+      }
       if (event.code === "KeyC") {
         const selection = term.getSelection();
         if (selection) void platform.clipboard.writeText(selection).catch(() => undefined);
@@ -202,6 +222,17 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
       return true;
     });
 
+    // Clipboard sharing off (PitikaEngine connections can say so): block the browser's own copy
+    // and paste too (Ctrl+C/V on a selection, right-click menu), not only the toolbar buttons.
+    const blockClipboard = (event: Event) => {
+      if (clipboardAllowed.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    host.addEventListener("copy", blockClipboard, true);
+    host.addEventListener("cut", blockClipboard, true);
+    host.addEventListener("paste", blockClipboard, true);
+
     let frame = 0;
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
@@ -219,6 +250,9 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
       clearTimeout(reconnectTimer.current);
       cancelAnimationFrame(frame);
       observer.disconnect();
+      host.removeEventListener("copy", blockClipboard, true);
+      host.removeEventListener("cut", blockClipboard, true);
+      host.removeEventListener("paste", blockClipboard, true);
       input.dispose();
       resize.dispose();
       tunnelRef.current?.close();
@@ -308,6 +342,7 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
   };
 
   const ready = state.phase === "ready";
+  const clipboardOn = state.clipboard !== false;
   const closed = state.phase === "closed";
   const mismatch = state.error?.code === "hostkey_mismatch" ? state.error : null;
 
@@ -336,11 +371,14 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
               Reconnect
             </Button>
           ) : null}
-          <Button className="!px-2 !py-0.5 text-xs" disabled={!ready} onClick={openFiles}>
-            Files
-          </Button>
+          {pitika ? null : (
+            <Button className="!px-2 !py-0.5 text-xs" disabled={!ready} onClick={openFiles}>
+              Files
+            </Button>
+          )}
           <Button
             className="!px-2 !py-0.5 text-xs"
+            disabled={!clipboardOn}
             onClick={copy}
             title="Copy selection (Ctrl+Shift+C)"
           >
@@ -348,7 +386,7 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
           </Button>
           <Button
             className="!px-2 !py-0.5 text-xs"
-            disabled={!ready}
+            disabled={!ready || !clipboardOn}
             onClick={paste}
             title="Paste (Ctrl+Shift+V)"
           >
@@ -452,7 +490,7 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
         data-testid="terminal-host"
         data-session-keys
       />
-      <SessionFloatingBar view={view} label={`SSH · ${label}`}>
+      <SessionFloatingBar view={view} label={`${kind} · ${label}`}>
         <span className={ready ? "text-emerald-400" : closed ? "text-rose-400" : "text-amber-400"}>
           {PHASE_LABEL[state.phase]}
         </span>
@@ -462,7 +500,7 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
             Reconnect
           </Button>
         ) : null}
-        <Button className="!px-2 !py-0.5 text-xs" disabled={!ready} onClick={paste}>
+        <Button className="!px-2 !py-0.5 text-xs" disabled={!ready || !clipboardOn} onClick={paste}>
           Paste
         </Button>
         <Button

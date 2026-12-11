@@ -24,6 +24,28 @@ cargo build --release --locked
 ./target/release/pitika-engine --capabilities
 ```
 
+The server's tests use the real binary when `PITIKA_TEST_ENGINE_BIN` points at it, and the Telnet
+tests additionally talk to a real `busybox telnetd` when `PITIKA_TEST_BUSYBOX` points at a busybox
+binary (or `busybox` is on `PATH`):
+
+```bash
+PITIKA_TEST_ENGINE_BIN=$PWD/target/release/pitika-engine PITIKA_TEST_BUSYBOX=/usr/bin/busybox \
+  pnpm --filter @pitikaconsole/server exec vitest run src/pitikaengine
+```
+
+## Telnet options (E1)
+
+`START.options` for `protocol: "telnet"` (from the connection's options):
+
+| Option          | Meaning                                                           |
+| --------------- | ----------------------------------------------------------------- |
+| `terminalType`  | Sent in TERMINAL-TYPE (default `xterm`, upper-cased on the wire). |
+| `usernameRegex` | Prompt that gets the user name (default `login:` / `username:`).  |
+| `passwordRegex` | Prompt that gets the password (default `password:`).              |
+
+Each value is typed at most once, during the first 60 seconds. Without a credential the user signs
+in by hand in the terminal.
+
 When you run the server with `pnpm dev`, it finds `engine/target/release/pitika-engine` (or
 `target/debug`) on its own. The Docker image compiles the engine in its own stage and ships it
 at `/opt/pitika-engine/pitika-engine`.

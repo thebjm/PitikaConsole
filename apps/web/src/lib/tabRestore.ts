@@ -51,7 +51,7 @@ const PARAM_KEYS: Record<string, readonly string[]> = {
   device: ["deviceId"],
   recording: ["recordingId", "label"],
   vulnscanResult: ["scanId", "label"],
-  terminal: ["connectionId", "label"],
+  terminal: ["connectionId", "label", "engine", "protocol"],
   remote: ["connectionId", "protocol", "label"],
   web: ["connectionId", "label"],
   services: ["connectionId", "kind", "label"],

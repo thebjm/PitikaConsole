@@ -5,7 +5,7 @@ use std::fmt;
 use std::time::Duration;
 
 /// Parsed `START` JSON. The password is kept out of `Debug` output.
-// dpi/cols/rows/connect_timeout are used by the Telnet (E1) and RDP (E3) modules.
+// dpi is used by the RDP module (E3).
 #[allow(dead_code)]
 #[derive(Clone)]
 pub struct StartConfig {
@@ -90,7 +90,6 @@ impl StartConfig {
         })
     }
 
-    #[allow(dead_code)] // Used by the Telnet module (E1).
     pub fn option_str(&self, key: &str) -> Option<&str> {
         self.options
             .get(key)

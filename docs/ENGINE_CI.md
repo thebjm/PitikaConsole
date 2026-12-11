@@ -58,9 +58,15 @@ engine:
         node-version-file: .nvmrc
         cache: pnpm
 
+    - name: Real Telnet server for the Telnet tests (busybox telnetd)
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y busybox-static
+
     - name: Server ⇄ real engine tests
       env:
         PITIKA_TEST_ENGINE_BIN: ${{ github.workspace }}/engine/target/release/pitika-engine
+        PITIKA_TEST_BUSYBOX: /usr/bin/busybox
       run: |
         pnpm install --frozen-lockfile
         pnpm build:shared
