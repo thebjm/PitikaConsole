@@ -497,6 +497,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     maxSessions: config.pitikaEngineMaxSessions,
     maxSessionsPerUser: config.pitikaEngineMaxSessionsPerUser,
     connectTimeoutMs: config.pitikaEngineConnectTimeoutMs,
+    connections: {
+      inventory,
+      readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
+      isVaultLocked: () => vault.isLocked(),
+      releaseCredential: (id) => {
+        signin.release(id);
+      },
+      recordings,
+    },
     now,
   });
   hub.link((predicate) => {

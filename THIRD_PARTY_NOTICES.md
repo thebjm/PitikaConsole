@@ -178,13 +178,17 @@ statically linked with these crates from crates.io, at the versions pinned in `e
 Where a crate offers a choice of licences, PitikaConsole uses it under the MIT licence; the MIT
 text below applies, with each crate's own copyright line.
 
-| Crate      | Version | Licence (offered) | Copyright                         | Source                               |
-| ---------- | ------- | ----------------- | --------------------------------- | ------------------------------------ |
-| serde_json | 1.0.157 | MIT OR Apache-2.0 | Erick Tryzelaar, David Tolnay     | https://github.com/serde-rs/json     |
-| serde_core | 1.0.230 | MIT OR Apache-2.0 | Erick Tryzelaar, David Tolnay     | https://github.com/serde-rs/serde    |
-| itoa       | 1.0.19  | MIT OR Apache-2.0 | David Tolnay                      | https://github.com/dtolnay/itoa      |
-| zmij       | 1.0.23  | MIT               | David Tolnay                      | https://github.com/dtolnay/zmij      |
-| memchr     | 2.8.4   | MIT OR Unlicense  | Copyright (c) 2015 Andrew Gallant | https://github.com/BurntSushi/memchr |
+| Crate          | Version | Licence (offered) | Copyright                                   | Source                                     |
+| -------------- | ------- | ----------------- | ------------------------------------------- | ------------------------------------------ |
+| serde_json     | 1.0.157 | MIT OR Apache-2.0 | Erick Tryzelaar, David Tolnay               | https://github.com/serde-rs/json           |
+| serde_core     | 1.0.230 | MIT OR Apache-2.0 | Erick Tryzelaar, David Tolnay               | https://github.com/serde-rs/serde          |
+| itoa           | 1.0.19  | MIT OR Apache-2.0 | David Tolnay                                | https://github.com/dtolnay/itoa            |
+| zmij           | 1.0.23  | MIT               | David Tolnay                                | https://github.com/dtolnay/zmij            |
+| memchr         | 2.8.4   | MIT OR Unlicense  | Copyright (c) 2015 Andrew Gallant           | https://github.com/BurntSushi/memchr       |
+| regex          | 1.13.2  | MIT OR Apache-2.0 | The Rust Project Developers, Andrew Gallant | https://github.com/rust-lang/regex         |
+| regex-automata | 0.4.19  | MIT OR Apache-2.0 | The Rust Project Developers, Andrew Gallant | https://github.com/rust-lang/regex         |
+| regex-syntax   | 0.8.12  | MIT OR Apache-2.0 | The Rust Project Developers, Andrew Gallant | https://github.com/rust-lang/regex         |
+| aho-corasick   | 1.1.5   | MIT OR Unlicense  | Andrew Gallant                              | https://github.com/BurntSushi/aho-corasick |
 
 The Rust standard library is compiled into the program as well (MIT OR Apache-2.0,
 https://github.com/rust-lang/rust).

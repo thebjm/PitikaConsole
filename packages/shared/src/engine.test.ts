@@ -99,6 +99,8 @@ describe("engine choice", () => {
   });
 
   it("only routes protocols PitikaEngine supports", () => {
+    expect(usesPitikaEngine("telnet", { engine: "pitika" })).toBe(true);
+    expect(usesPitikaEngine("telnet", {})).toBe(false);
     expect(usesPitikaEngine("rdp", { engine: "pitika" })).toBe(false);
     expect(usesPitikaEngine("ssh", { engine: "pitika" })).toBe(false);
   });

@@ -44,3 +44,15 @@ project owner, Bhaskar J Mudoi. Newest at the bottom.
 - The admin-only built-in test display (Settings → PitikaEngine (beta) → Open test display)
   proves the whole chain — browser client, WebSocket, server manager, engine process — without a
   remote machine.
+
+## Implementation notes (E1 Telnet, 2026-12-11)
+
+- Telnet is written in-house (`engine/crates/pitika-engine/src/telnet.rs`): RFC 854 with
+  BINARY, ECHO, SUPPRESS-GO-AHEAD, TERMINAL-TYPE and NAWS negotiation; everything else is refused.
+  It runs in the same xterm.js terminal as SSH (copy, paste, find, Focus/Full screen, recording as
+  asciicast, output only, never keystrokes).
+- Automatic sign-in works like the Classic engine: when the connection has a credential, the
+  engine types the user name at a `login:`/`username:` prompt and the password at a `password:`
+  prompt (or the connection's own prompt patterns), each once, during the first minute.
+- The Engine option is shown for Telnet only. Classic stays the default; switching a connection
+  back to Classic needs no other change.

@@ -23,6 +23,7 @@ import type {
   SftpOkResponse,
 } from "@pitikaconsole/shared";
 import { z } from "zod";
+import { routesToPitikaEngine } from "../pitikaengine/connections.js";
 import { assertConnectionAccess } from "../access/routes.js";
 import type { AppContext } from "../context.js";
 import {
@@ -209,7 +210,13 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
         web: created.web,
       };
     }
-    const manager = isRemoteProtocol(connection.protocol) ? ctx.remote : sessions;
+    // A Telnet connection set to "PitikaEngine (beta)" goes to our own engine; everything else
+    // (and the default, Classic) keeps using the existing engines.
+    const manager = routesToPitikaEngine(connection)
+      ? ctx.engine
+      : isRemoteProtocol(connection.protocol)
+        ? ctx.remote
+        : sessions;
     let created;
     try {
       created = manager.create(actorOf(request), connectionId, override);

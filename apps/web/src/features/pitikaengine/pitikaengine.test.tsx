@@ -97,29 +97,34 @@ describe("Settings → PitikaEngine (beta)", () => {
   });
 });
 
-function OptionsHarness({ initial }: { initial: string }) {
+function OptionsHarness({ initial, protocol }: { initial: string; protocol: "telnet" | "rdp" }) {
   const [json, setJson] = useState(initial);
   return (
     <>
-      <ProtocolOptionsFields protocol="telnet" optionsJson={json} onChange={setJson} />
+      <ProtocolOptionsFields protocol={protocol} optionsJson={json} onChange={setJson} />
       <output data-testid="json">{json}</output>
     </>
   );
 }
 
 describe("Engine option", () => {
-  it("is hidden while PitikaEngine cannot carry the protocol", () => {
-    render(<OptionsHarness initial="{}" />);
-    expect(screen.queryByLabelText("Engine")).toBeNull();
-  });
-
-  it("stays visible on a connection already set to PitikaEngine so it can go back to Classic", async () => {
-    render(<OptionsHarness initial='{"engine":"pitika"}' />);
+  it("is offered for Telnet, Classic by default, and stored in the options", async () => {
+    render(<OptionsHarness protocol="telnet" initial="{}" />);
     const select = screen.getByLabelText("Engine");
-    expect(select).toHaveValue("pitika");
+    expect(select).toHaveValue("");
+    expect(screen.getByRole("option", { name: "Classic (default)" })).toBeInTheDocument();
+    expect(screen.queryByTestId("engine-hint")).toBeNull();
+    await userEvent.selectOptions(select, "pitika");
+    expect(JSON.parse(screen.getByTestId("json").textContent)).toMatchObject({ engine: "pitika" });
+    expect(screen.getByTestId("engine-hint")).toHaveTextContent("same terminal as SSH");
     await userEvent.selectOptions(select, "");
     // Classic is the default, so the key is removed rather than stored.
     expect(screen.getByTestId("json").textContent).not.toContain("engine");
+  });
+
+  it("is hidden for protocols PitikaEngine cannot carry yet", () => {
+    render(<OptionsHarness protocol="rdp" initial="{}" />);
+    expect(screen.queryByLabelText("Engine")).toBeNull();
   });
 });
 

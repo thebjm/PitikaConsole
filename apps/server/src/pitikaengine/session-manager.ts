@@ -16,6 +16,8 @@ import { EngineProcess } from "./process.js";
 import type { EngineExit } from "./process.js";
 import { findEngine, probeEngine } from "./locate.js";
 import type { EngineCapabilities } from "./locate.js";
+import { connectionSessionSpec } from "./connections.js";
+import type { EngineConnectionDeps } from "./connections.js";
 
 /** What the browser told us about its viewport when it opened the tunnel. */
 export interface EngineClientInfo {
@@ -68,6 +70,8 @@ export interface EngineSessionManagerOptions {
   now?: () => number;
   /** Tests: start something other than the real engine. */
   spawnEngine?: (binary: string) => EngineProcess;
+  /** Inventory and vault access for saved connections (Telnet from E1). */
+  connections?: Omit<EngineConnectionDeps, "connectTimeoutMs" | "now">;
 }
 
 const HIGH_WATER_BYTES = 4 * 1024 * 1024;
@@ -254,6 +258,39 @@ export class EngineSessionManager {
     record.pendingTimer.unref();
     this.sessions.set(id, record);
     return { id, token: issued.token, expiresAt: issued.expiresAt };
+  }
+
+  /**
+   * Open a saved connection whose Engine is PitikaEngine (POST /sessions). Same contract as the
+   * Classic managers: a TunnelSession plus a single-use token for the WebSocket.
+   */
+  create(
+    actor: SessionActor,
+    connectionId: string,
+    credentialOverride: string | null = null,
+  ): { session: TunnelSession; token: string; expiresAt: number } {
+    const deps = this.options.connections;
+    if (deps === undefined) {
+      throw new HttpError(503, "engine_missing", "PitikaEngine is not set up on this server.");
+    }
+    const spec = connectionSessionSpec(
+      { ...deps, connectTimeoutMs: this.options.connectTimeoutMs, now: this.now },
+      actor,
+      connectionId,
+      credentialOverride,
+    );
+    let opened;
+    try {
+      opened = this.open(actor, spec);
+    } catch (error) {
+      spec.onClose?.();
+      throw error;
+    }
+    return {
+      session: { ...(spec.info as TunnelSession) },
+      token: opened.token,
+      expiresAt: opened.expiresAt,
+    };
   }
 
   has(id: string): boolean {

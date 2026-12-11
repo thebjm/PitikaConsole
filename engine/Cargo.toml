@@ -17,6 +17,7 @@ rust-version = "1.85"
 [workspace.dependencies]
 pitika-protocol = { path = "crates/pitika-protocol" }
 serde_json = "1.0.157"
+regex = { version = "1.13.2", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 
 [profile.release]
 opt-level = 3

@@ -31,6 +31,17 @@ function onMessage(message) {
       process.exit(0);
     }
     if (start.width === 333) return;
+    if (start.protocol === "telnet") {
+      // Terminal session: say what START carried, without ever printing the password itself.
+      send(0x02, JSON.stringify({ kind: "terminal" }));
+      const has = typeof start.password === "string" && start.password !== "" ? "received" : "none";
+      send(
+        0x30,
+        `FAKE telnet ${start.host}:${start.port} user=${start.username} password=${has} ` +
+          `term=${start.options?.terminalType} size=${start.cols}x${start.rows}\r\n`,
+      );
+      return;
+    }
     send(0x05, JSON.stringify({ level: "info", message: "fake log line" }));
     send(0x02, JSON.stringify({ kind: "display" }));
     send(0x10, Buffer.from([0x01, 0x00, 0x00, 0xc8])); // SIZE 256x200
