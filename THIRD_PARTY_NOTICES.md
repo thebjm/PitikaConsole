@@ -4,6 +4,10 @@ PitikaConsole includes, or its Docker image ships, the third-party software list
 part stays under its own licence; none of it is claimed as PitikaConsole's own work. Copyright
 headers inside these components are kept unchanged.
 
+PitikaEngine (`engine/`, the `pitika-engine` program and `packages/display`) is PitikaConsole's
+own code. It uses the small Rust libraries listed in section 7 and contains no code from other
+remote-display projects.
+
 In the Docker image this file is at `/licenses/THIRD_PARTY_NOTICES.md`; the vendored browser
 client's `LICENSE` and `NOTICE` are at `/licenses/remote-client/`, and the Nuclei and
 nuclei-templates licences are at `/licenses/nuclei/` and `/licenses/nuclei-templates/`.
@@ -165,4 +169,41 @@ xterm.js, dockview and ldapts (MIT). In the image their licence files ship insid
 
 ```bash
 pnpm licenses list --prod
+```
+
+## 7. Rust crates in PitikaEngine (`pitika-engine`)
+
+The `pitika-engine` program (in the Docker image: `/opt/pitika-engine/pitika-engine`) is
+statically linked with these crates from crates.io, at the versions pinned in `engine/Cargo.lock`.
+Where a crate offers a choice of licences, PitikaConsole uses it under the MIT licence; the MIT
+text below applies, with each crate's own copyright line.
+
+| Crate      | Version | Licence (offered) | Copyright                         | Source                               |
+| ---------- | ------- | ----------------- | --------------------------------- | ------------------------------------ |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | Erick Tryzelaar, David Tolnay     | https://github.com/serde-rs/json     |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | Erick Tryzelaar, David Tolnay     | https://github.com/serde-rs/serde    |
+| itoa       | 1.0.19  | MIT OR Apache-2.0 | David Tolnay                      | https://github.com/dtolnay/itoa      |
+| zmij       | 1.0.23  | MIT               | David Tolnay                      | https://github.com/dtolnay/zmij      |
+| memchr     | 2.8.4   | MIT OR Unlicense  | Copyright (c) 2015 Andrew Gallant | https://github.com/BurntSushi/memchr |
+
+The Rust standard library is compiled into the program as well (MIT OR Apache-2.0,
+https://github.com/rust-lang/rust).
+
+```text
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```

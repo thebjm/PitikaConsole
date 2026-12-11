@@ -1,0 +1,26 @@
+# PitikaEngine: PitikaConsole's own remote-display engine (RDP, VNC, Telnet).
+# Copyright 2026 Bhaskar J Mudoi. Licensed under the Apache License, Version 2.0.
+# Design and wire format: docs/ENGINE_PROTOCOL.md and docs/ENGINE_DECISIONS.md.
+
+[workspace]
+resolver = "2"
+members = ["crates/pitika-protocol", "crates/pitika-engine"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["Bhaskar J Mudoi <bhaskarmudoi.bjm@gmail.com>"]
+repository = "https://github.com/thebjm/PitikaConsole"
+rust-version = "1.85"
+
+[workspace.dependencies]
+pitika-protocol = { path = "crates/pitika-protocol" }
+serde_json = "1.0.157"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "unwind"

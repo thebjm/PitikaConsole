@@ -223,7 +223,12 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
 
   app.get(API_ROUTES.sessions, operator, (request) => {
     const actor = actorOf(request);
-    const items = [...sessions.list(actor), ...ctx.remote.list(actor), ...ctx.web.list(actor)];
+    const items = [
+      ...sessions.list(actor),
+      ...ctx.remote.list(actor),
+      ...ctx.engine.list(actor),
+      ...ctx.web.list(actor),
+    ];
     items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return { items };
   });
@@ -235,8 +240,10 @@ export const sshRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { ctx
       ? ctx.web.terminate(actor, id)
       : ctx.remote.has(id)
         ? ctx.remote.terminate(actor, id)
-        : sessions.terminate(actor, id);
-    if (closed.userId !== actor.userId) {
+        : ctx.engine.has(id)
+          ? ctx.engine.terminate(actor, id)
+          : sessions.terminate(actor, id);
+    if (closed !== null && closed.userId !== actor.userId) {
       auditFor(
         ctx,
         request,

@@ -27,6 +27,7 @@ import {
 import { BrandingSection } from "./BrandingSection";
 import { MfaPolicySection } from "./MfaPolicySection";
 import { RecoveryKeySection } from "./RecoveryKeySection";
+import { EngineSection } from "../pitikaengine/EngineSection";
 
 const SECTION = "rounded-lg border border-slate-200 p-4 dark:border-slate-800";
 const HINT = "mt-1 text-xs text-slate-500 dark:text-slate-400";
@@ -827,6 +828,7 @@ export function ServerSettings() {
       <MfaPolicySection />
       <VaultTimeoutSection />
       <MailSection />
+      <EngineSection />
     </>
   );
 }

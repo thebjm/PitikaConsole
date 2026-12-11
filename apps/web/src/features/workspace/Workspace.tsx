@@ -18,6 +18,7 @@ import { MyCredentialsPanel } from "../vault/MyCredentialsPanel";
 import { DevicePanel } from "../inventory/DevicePanel";
 import { DevicesPanel } from "../inventory/DevicesPanel";
 import { RemotePanel } from "../remote/RemotePanel";
+import { DisplayPanel } from "../pitikaengine/DisplayPanel";
 import { ServicesPanel } from "../services/ServicesPanel";
 import { SessionsPanel } from "../ssh/SessionsPanel";
 import { SettingsPanel } from "../settings/SettingsPanel";
@@ -55,6 +56,7 @@ const components: Record<
   security: SecurityPanel,
   terminal: TerminalPanel,
   remote: RemotePanel,
+  display: DisplayPanel as FunctionComponent<IDockviewPanelProps>,
   web: WebPanel,
   sftp: SftpPanel,
   sessions: SessionsPanel,

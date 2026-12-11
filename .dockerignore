@@ -25,3 +25,5 @@ docs
 deploy/archive
 backups
 pitika-root.crt
+# PitikaEngine build output (the image compiles the engine itself).
+engine/target

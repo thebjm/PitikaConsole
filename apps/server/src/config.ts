@@ -90,6 +90,15 @@ const EnvSchema = z.object({
   PITIKA_ENGINE_PORT: z.coerce.number().int().min(1).max(65535).default(4822),
   PITIKA_ENGINE_CONNECT_TIMEOUT_SECONDS: z.coerce.number().int().min(2).max(300).default(15),
   PITIKA_REMOTE_MAX_SESSIONS_PER_USER: z.coerce.number().int().min(1).max(100).default(5),
+  /**
+   * PitikaEngine (our own engine, beta). These are separate from PITIKA_ENGINE_*, which configure
+   * the Classic engine. PATH: the pitika-engine program (default: the image path, then a dev
+   * build in engine/target).
+   */
+  PITIKA_PITIKAENGINE_PATH: z.string().trim().max(4096).optional(),
+  PITIKA_PITIKAENGINE_MAX_SESSIONS: z.coerce.number().int().min(1).max(1000).default(50),
+  PITIKA_PITIKAENGINE_MAX_SESSIONS_PER_USER: z.coerce.number().int().min(1).max(100).default(5),
+  PITIKA_PITIKAENGINE_CONNECT_TIMEOUT_SECONDS: z.coerce.number().int().min(2).max(300).default(15),
   /** Folder inside the engine container for per-session RDP drives; empty turns drives off. */
   PITIKA_ENGINE_DRIVE_ROOT: z
     .string()
@@ -263,6 +272,11 @@ export interface ServerConfig {
   enginePort: number;
   engineConnectTimeoutMs: number;
   remoteMaxSessionsPerUser: number;
+  /** PitikaEngine program path (PITIKA_PITIKAENGINE_PATH); undefined = look in the usual places. */
+  pitikaEnginePath: string | undefined;
+  pitikaEngineMaxSessions: number;
+  pitikaEngineMaxSessionsPerUser: number;
+  pitikaEngineConnectTimeoutMs: number;
   /** engine-side parent folder for RDP drive redirection; null turns drives off. */
   engineDriveRoot: string | null;
   /** Server-side path of the same folder (shared volume) for cleanup; undefined = no cleanup. */
@@ -407,6 +421,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     enginePort: parsed.PITIKA_ENGINE_PORT,
     engineConnectTimeoutMs: parsed.PITIKA_ENGINE_CONNECT_TIMEOUT_SECONDS * 1000,
     remoteMaxSessionsPerUser: parsed.PITIKA_REMOTE_MAX_SESSIONS_PER_USER,
+    pitikaEnginePath:
+      parsed.PITIKA_PITIKAENGINE_PATH === "" ? undefined : parsed.PITIKA_PITIKAENGINE_PATH,
+    pitikaEngineMaxSessions: parsed.PITIKA_PITIKAENGINE_MAX_SESSIONS,
+    pitikaEngineMaxSessionsPerUser: parsed.PITIKA_PITIKAENGINE_MAX_SESSIONS_PER_USER,
+    pitikaEngineConnectTimeoutMs: parsed.PITIKA_PITIKAENGINE_CONNECT_TIMEOUT_SECONDS * 1000,
     engineDriveRoot:
       parsed.PITIKA_ENGINE_DRIVE_ROOT === "" ? null : parsed.PITIKA_ENGINE_DRIVE_ROOT,
     engineDriveLocalDir: parsed.PITIKA_ENGINE_DRIVE_LOCAL_DIR,

@@ -47,6 +47,8 @@ export const TunnelSessionSchema = z.object({
   sftpOpen: z.boolean(),
   /** True when this session is being recorded (the tab shows a REC badge). */
   recording: z.boolean().optional(),
+  /** Set when the session runs on PitikaEngine (absent = the Classic engine or SSH/web). */
+  engine: z.literal("pitika").optional(),
 });
 export type TunnelSession = z.infer<typeof TunnelSessionSchema>;
 

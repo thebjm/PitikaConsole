@@ -6,6 +6,7 @@ export const apiClient = createApiClient({ baseUrl: platform.getServerBaseUrl() 
 
 export const queryKeys = {
   health: ["health"] as const,
+  engineInfo: ["engine-info"] as const,
   branding: ["branding"] as const,
   setupStatus: ["setup-status"] as const,
   me: ["me"] as const,

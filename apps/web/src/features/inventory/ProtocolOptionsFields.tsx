@@ -1,6 +1,10 @@
 import { useContext } from "react";
 import type { ReactNode } from "react";
-import { RDP_KEYBOARD_LAYOUTS, TERMINAL_COLOR_SCHEMES } from "@pitikaconsole/shared";
+import {
+  PITIKA_ENGINE_PROTOCOLS,
+  RDP_KEYBOARD_LAYOUTS,
+  TERMINAL_COLOR_SCHEMES,
+} from "@pitikaconsole/shared";
 import type { Protocol } from "@pitikaconsole/shared";
 import { SelectField, TextField } from "../../components/ui";
 import { SessionContext } from "../../lib/session";
@@ -100,6 +104,23 @@ export function ProtocolOptionsFields({
       <option value="32">32-bit</option>
     </SelectField>
   );
+
+  // Engine choice: shown only for protocols PitikaEngine can carry (or when a connection already
+  // asks for it, so it can be switched back). Unset = Classic, the default.
+  const engineSelect =
+    (PITIKA_ENGINE_PROTOCOLS as readonly string[]).includes(protocol) ||
+    options.engine === "pitika" ? (
+      <SelectField
+        label="Engine"
+        value={str("engine") === "pitika" ? "pitika" : ""}
+        onChange={(e) => {
+          set("engine", e.target.value === "pitika" ? "pitika" : undefined);
+        }}
+      >
+        <option value="">Classic (default)</option>
+        <option value="pitika">PitikaEngine (beta)</option>
+      </SelectField>
+    ) : null;
 
   if (protocol === "ssh") {
     return (
@@ -318,6 +339,7 @@ export function ProtocolOptionsFields({
     const ignoreCert = bool("ignoreCert", false);
     return (
       <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="RDP options">
+        {engineSelect}
         <TextField
           label="Domain"
           value={str("domain")}
@@ -462,6 +484,7 @@ export function ProtocolOptionsFields({
   if (protocol === "vnc") {
     return (
       <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="VNC options">
+        {engineSelect}
         {colorDepth}
         <SelectField
           label="Mouse pointer"
@@ -496,6 +519,7 @@ export function ProtocolOptionsFields({
 
   return (
     <fieldset className="grid gap-3 sm:col-span-3 sm:grid-cols-3" aria-label="Telnet options">
+      {engineSelect}
       <TextField
         label="Terminal type"
         value={str("terminalType")}

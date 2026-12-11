@@ -30,6 +30,10 @@ export const API_ROUTES = {
   sshTunnel: `${API_PREFIX}/tunnels/ssh`,
   remoteTunnel: `${API_PREFIX}/tunnels/remote`,
   remoteInfo: `${API_PREFIX}/remote/info`,
+  /** PitikaEngine: status (admins), the built-in test display and its tunnel. */
+  engineInfo: `${API_PREFIX}/engine`,
+  engineDemo: `${API_PREFIX}/engine/demo`,
+  engineTunnel: `${API_PREFIX}/tunnels/engine`,
   sftp: `${API_PREFIX}/sftp`,
   hostKeys: `${API_PREFIX}/host-keys`,
   services: `${API_PREFIX}/services`,

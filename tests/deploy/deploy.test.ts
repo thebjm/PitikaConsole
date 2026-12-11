@@ -137,7 +137,24 @@ describe("Dockerfile (all-in-one image)", () => {
     expect(dockerfile).toMatch(/^ARG NODE_IMAGE=node:\d+\.\d+\.\d+-alpine$/m);
     expect(dockerfile).toMatch(/^ARG ENGINE_IMAGE=guacamole\/guacd:1\.6\.0$/m);
     expect(dockerfile).not.toMatch(/:latest\b/);
-    expect(dockerfile.match(/^FROM /gm)).toHaveLength(4);
+    expect(dockerfile).toMatch(/^ARG RUST_IMAGE=rust:\d+\.\d+\.\d+-alpine\d+\.\d+$/m);
+    expect(dockerfile.match(/^FROM /gm)).toHaveLength(5);
+  });
+
+  it("compiles PitikaEngine from engine/ with retried downloads and ships it", () => {
+    const engine = stage("pitika-engine");
+    expect(engine).toContain("cargo fetch --locked");
+    expect(engine).toContain("CARGO_NET_RETRY=10");
+    expect(engine).toContain("cargo build --release --locked --offline");
+    // Rust's pinned toolchain must match the build image.
+    const toolchain = read("engine/rust-toolchain.toml");
+    const rust = /^ARG RUST_IMAGE=rust:(\d+\.\d+\.\d+)-/m.exec(dockerfile)?.[1];
+    expect(toolchain).toContain(`channel = "${String(rust)}"`);
+    const runtime = stage("runtime");
+    expect(runtime).toContain("/opt/pitika-engine/pitika-engine");
+    expect(runtime).toContain("PITIKA_PITIKAENGINE_PATH=/opt/pitika-engine/pitika-engine");
+    // The Classic engine is still shipped and still the default.
+    expect(runtime).toContain("PITIKA_ENGINE_PORT=4822");
   });
 
   it("bundles a pinned, checksum-verified Nuclei engine and checks, with their licences", () => {

@@ -1,4 +1,6 @@
 import type { z } from "zod";
+import { EngineDemoResponseSchema, EngineInfoSchema } from "./engine.js";
+import type { EngineDemoResponse, EngineInfo } from "./engine.js";
 import {
   AccessGrantListSchema,
   AccessGrantSchema,
@@ -376,6 +378,10 @@ export interface ApiClient {
 
   sftpLimits(signal?: AbortSignal): Promise<SftpLimits>;
   remoteInfo(signal?: AbortSignal): Promise<RemoteInfo>;
+  /** Admins: PitikaEngine status. */
+  engineInfo(signal?: AbortSignal): Promise<EngineInfo>;
+  /** Admins: start the built-in PitikaEngine test display. */
+  createEngineDemo(size: { width: number; height: number }): Promise<EngineDemoResponse>;
   sftpList(sessionId: string, path?: string, signal?: AbortSignal): Promise<SftpListResponse>;
   sftpMkdir(sessionId: string, path: string): Promise<SftpOkResponse>;
   sftpRename(sessionId: string, from: string, to: string): Promise<SftpOkResponse>;
@@ -765,6 +771,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
     sftpLimits: (signal) => get(`${API_ROUTES.sftp}/limits`, SftpLimitsSchema, signal),
     remoteInfo: (signal) => get(API_ROUTES.remoteInfo, RemoteInfoSchema, signal),
+    engineInfo: (signal) => get(API_ROUTES.engineInfo, EngineInfoSchema, signal),
+    createEngineDemo: (size) => send("POST", API_ROUTES.engineDemo, EngineDemoResponseSchema, size),
     sftpList: (sessionId, path, signal) =>
       get(
         `${API_ROUTES.sftp}/${enc(sessionId)}/list${toQueryString({ path })}`,

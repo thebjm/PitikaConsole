@@ -49,3 +49,6 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# PitikaEngine (Rust) build output. Anchored, so only the engine's own target folder is ignored.
+/engine/target/
