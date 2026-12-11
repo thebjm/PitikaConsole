@@ -589,6 +589,15 @@ export type VncClipboardEncoding = (typeof VNC_CLIPBOARD_ENCODINGS)[number];
 export const WINRM_AUTH_METHODS = ["ntlm", "basic"] as const;
 export type WinrmAuthMethod = (typeof WINRM_AUTH_METHODS)[number];
 
+/**
+ * Which engine carries an RDP/VNC/Telnet connection: "classic" (the bundled remote engine, the
+ * default) or "pitika" (PitikaEngine, beta). Unset means classic. PitikaConsole only routes a
+ * protocol to PitikaEngine once PitikaEngine supports it (PITIKA_ENGINE_PROTOCOLS).
+ */
+export const ENGINE_CHOICES = ["classic", "pitika"] as const;
+export const EngineChoiceSchema = z.enum(ENGINE_CHOICES);
+export type EngineChoice = z.infer<typeof EngineChoiceSchema>;
+
 export const ConnectionOptionsSchemas = {
   ssh: z.strictObject({
     jumpHost: JumpHostSchema.optional(),
@@ -621,6 +630,7 @@ export const ConnectionOptionsSchemas = {
     record: z.boolean().optional(),
   }),
   rdp: z.strictObject({
+    engine: EngineChoiceSchema.optional(),
     domain: z.string().trim().max(128).optional(),
     security: z.enum(["any", "nla", "tls", "rdp"]).default("any"),
     /** Accept the RDP server's TLS certificate without checking it (self-signed Windows certs). */
@@ -672,6 +682,7 @@ export const ConnectionOptionsSchemas = {
     record: z.boolean().optional(),
   }),
   vnc: z.strictObject({
+    engine: EngineChoiceSchema.optional(),
     colorDepth: ColorDepthSchema.default(24),
     clipboard: z.boolean().default(true),
     readOnly: z.boolean().default(false),
@@ -690,6 +701,7 @@ export const ConnectionOptionsSchemas = {
     record: z.boolean().optional(),
   }),
   telnet: z.strictObject({
+    engine: EngineChoiceSchema.optional(),
     terminalType: z
       .string()
       .regex(/^[a-z0-9-]{1,32}$/)

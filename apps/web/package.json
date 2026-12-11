@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@pitikaconsole/display": "workspace:*",
     "@pitikaconsole/remote-client": "workspace:*",
     "@pitikaconsole/shared": "workspace:*",
     "@tanstack/react-query": "5.108.4",

@@ -1,0 +1,5 @@
+[toolchain]
+# Pinned so every machine (and the Docker build stage, rust:1.100.1-alpine) uses the same compiler.
+# CI adds rustfmt and clippy itself; they are not needed to build.
+channel = "1.100.1"
+profile = "minimal"

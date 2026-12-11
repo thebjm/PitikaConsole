@@ -15,3 +15,4 @@ export * from "./vulnscan.js";
 export * from "./mfa-policy.js";
 export * from "./credmodes.js";
 export * from "./alerts.js";
+export * from "./engine.js";

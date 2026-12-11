@@ -11,7 +11,7 @@
     "pnpm": ">=12.23.0"
   },
   "scripts": {
-    "build:shared": "pnpm --filter @pitikaconsole/shared build",
+    "build:shared": "pnpm --filter @pitikaconsole/shared --filter @pitikaconsole/display build",
     "dev": "pnpm build:shared && pnpm --parallel --filter @pitikaconsole/server --filter @pitikaconsole/web dev",
     "build": "pnpm -r build",
     "start": "pnpm --filter @pitikaconsole/server start",

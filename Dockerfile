@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # PitikaConsole all-in-one image: web app + API server + remote engine (RDP/VNC/Telnet) + built-in
-# HTTPS + vulnerability scanning (Nuclei), in one container.
+# HTTPS + vulnerability scanning (Nuclei) + PitikaEngine (our own engine, beta), in one container.
 #
 #   docker build -t <dockerhub-user>/pitikaconsole:1.3.1 .
 #   docker run -d --name pitikaconsole -p 8443:8443 -v pitika-data:/data \
@@ -26,6 +26,9 @@
 
 ARG NODE_IMAGE=node:22.22.2-alpine
 ARG ENGINE_IMAGE=guacamole/guacd:1.6.0
+# PitikaEngine (our own engine, beta) is compiled from engine/ with the official Rust image.
+# Docker Hub trouble? --build-arg RUST_IMAGE=mirror.gcr.io/library/rust:1.100.1-alpine3.22
+ARG RUST_IMAGE=rust:1.100.1-alpine3.22
 
 # Vulnerability scans: the official Nuclei release binary (MIT, ProjectDiscovery) and a pinned
 # nuclei-templates release (MIT), both checked against pinned SHA-256 sums (the build stops on a
@@ -60,11 +63,41 @@ COPY . .
 # The last step makes sure no runtime data that slipped into the build context is shipped.
 RUN pnpm install --frozen-lockfile \
  && pnpm --filter @pitikaconsole/shared build \
+ && pnpm --filter @pitikaconsole/display build \
  && pnpm --filter @pitikaconsole/server build \
  && pnpm --filter @pitikaconsole/web build \
  && pnpm --filter @pitikaconsole/server deploy --prod --legacy /out \
  && cp -r apps/web/dist /out/web \
  && rm -rf /out/data /out/recordings
+
+# ───────────────────── 1b. PitikaEngine (our own engine, Rust) ─────────────────────
+# A static musl binary, so it runs on the Node image without extra libraries. Crate downloads
+# retry on flaky connections (cargo's own retries plus up to 5 whole attempts); the build itself
+# then runs offline from the fetched crates and fails if Cargo.lock is out of date.
+FROM ${RUST_IMAGE} AS pitika-engine
+ENV CARGO_NET_RETRY=10 \
+    CARGO_HTTP_TIMEOUT=120 \
+    CARGO_HTTP_MULTIPLEXING=false \
+    CARGO_TERM_COLOR=never
+RUN set -eu; \
+    for i in 1 2 3 4 5; do \
+      apk add --no-cache musl-dev && break; \
+      echo "apk attempt $i failed; retrying" >&2; \
+      [ "$i" = 5 ] && exit 1; sleep 10; \
+    done
+WORKDIR /engine
+COPY engine/ ./
+RUN set -eu; \
+    for i in 1 2 3 4 5; do \
+      cargo fetch --locked && break; \
+      echo "cargo fetch attempt $i failed; retrying" >&2; \
+      [ "$i" = 5 ] && { echo "crates could not be downloaded" >&2; exit 1; }; sleep 15; \
+    done
+RUN cargo build --release --locked --offline \
+ && ./target/release/pitika-engine --version \
+ && ./target/release/pitika-engine --capabilities | grep -q '"name":"PitikaEngine"' \
+ && mkdir -p /out \
+ && cp target/release/pitika-engine /out/pitika-engine
 
 # ─────────────────── 2. collect the engine and its exact libraries ───────────────────
 FROM ${ENGINE_IMAGE} AS engine
@@ -173,6 +206,10 @@ RUN cp -a /opt/engine/etc/fonts /etc/fonts \
  && "/opt/engine/sys/$(cat /opt/engine/LOADER)" \
       --library-path /opt/guacamole/lib:/opt/engine/sys /opt/guacamole/sbin/guacd -v
 
+# PitikaEngine (beta): one process per session, started by the server. Classic stays the default.
+COPY --from=pitika-engine --chown=root:root /out/pitika-engine /opt/pitika-engine/pitika-engine
+RUN /opt/pitika-engine/pitika-engine --version
+
 WORKDIR /app
 COPY --from=build --chown=node:node /out /app
 COPY --chown=root:root deploy/image/supervisor.mjs deploy/image/healthcheck.mjs /usr/local/lib/pitikaconsole/
@@ -213,7 +250,8 @@ ENV NODE_ENV=production \
     PITIKA_RECORDING_LOCAL_DIR=/data/remote-recordings \
     PITIKA_ENGINE_LOG_LEVEL=info \
     PITIKA_NUCLEI_PATH=/opt/nuclei/bin/nuclei \
-    PITIKA_NUCLEI_TEMPLATES_DIR=/opt/nuclei/templates
+    PITIKA_NUCLEI_TEMPLATES_DIR=/opt/nuclei/templates \
+    PITIKA_PITIKAENGINE_PATH=/opt/pitika-engine/pitika-engine
 
 USER node
 VOLUME ["/data"]

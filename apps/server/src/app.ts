@@ -27,6 +27,8 @@ import { openDatabase } from "./db/index.js";
 import { EventHub, WsTicketStore } from "./events/hub.js";
 import { cleanupDriveFolder } from "./remote/drive.js";
 import { remoteRoutes } from "./remote/routes.js";
+import { engineRoutes } from "./pitikaengine/routes.js";
+import { EngineSessionManager } from "./pitikaengine/session-manager.js";
 import { RemoteSessionManager } from "./remote/session-manager.js";
 import { InventoryRepository } from "./inventory/repository.js";
 import { inventoryRoutes } from "./inventory/routes.js";
@@ -483,6 +485,23 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   hub.link((predicate) => {
     remote.closeWhere(predicate);
   });
+  const engine = new EngineSessionManager({
+    binaryPath: config.pitikaEnginePath,
+    audit: (event) => {
+      audit.record(event);
+    },
+    isAuthSessionActive: (id) => auth.isSessionActive(id),
+    touchAuthSession: (id) => {
+      auth.touchSession(id);
+    },
+    maxSessions: config.pitikaEngineMaxSessions,
+    maxSessionsPerUser: config.pitikaEngineMaxSessionsPerUser,
+    connectTimeoutMs: config.pitikaEngineConnectTimeoutMs,
+    now,
+  });
+  hub.link((predicate) => {
+    engine.closeWhere(predicate);
+  });
   const web = new WebSessionManager({
     inventory,
     readSecret: (credentialId) => inventory.revealSecretForServerUse(credentialId, vault),
@@ -535,6 +554,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     hostKeys,
     ssh,
     remote,
+    engine,
     web,
     services,
     settings,
@@ -573,6 +593,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     monitor.start();
     ssh.start();
     remote.start();
+    engine.start();
     web.start();
     services.start();
     recordings.start();
@@ -592,6 +613,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     monitor.stop();
     ssh.stop();
     remote.stop();
+    engine.stop();
     web.stop();
     services.stop();
     recordings.stop();
@@ -696,6 +718,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(wsRoute, { ctx });
   await app.register(sshRoutes, { ctx });
   await app.register(remoteRoutes, { ctx });
+  await app.register(engineRoutes, { ctx });
   await app.register(webProxyRoutes, { ctx });
   await app.register(serviceRoutes, { ctx });
   await app.register(preferenceRoutes, { ctx, now });

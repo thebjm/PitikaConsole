@@ -1,0 +1,159 @@
+# PitikaEngine display protocol (version 1)
+
+PitikaEngine is PitikaConsole's own remote-display engine (© 2026 Bhaskar J Mudoi, Apache-2.0).
+This document is the wire format between the three parts:
+
+```
+browser (@pitikaconsole/display)  ⇄  WebSocket  ⇄  PitikaConsole server  ⇄  stdin/stdout  ⇄  pitika-engine
+```
+
+The protocol was designed for PitikaConsole from scratch. It is a small binary format, not a
+text format, and is not compatible with any other remote-desktop gateway protocol.
+
+Reference implementations: `engine/crates/pitika-protocol` (Rust) and
+`packages/shared/src/engine.ts` (TypeScript). Both have round-trip tests, and the server test
+`apps/server/src/pitikaengine/engine.integration.test.ts` runs the real binary against the
+TypeScript decoder.
+
+## 1. Sessions and security
+
+- **One engine process per session.** The server starts `pitika-engine session` for each tab. If
+  the process crashes, only that tab closes; the browser is told the exit code or signal.
+- **Secrets stay on the server.** The server resolves the connection, its credential and the
+  vault on its own side and sends them to the engine in `START` over stdin. They are never put on
+  the command line, in the environment, in logs, or sent to the browser.
+- **The browser gets a ticket, not a credential.** Sessions are opened like every other
+  PitikaConsole session: `POST /api/v1/sessions` (operators and admins; from phase E1, for
+  connections whose Engine is PitikaEngine) returns a single-use, short-lived token, and the browser opens
+  `WS /api/v1/tunnels/engine?token=…&width=…&height=…&dpi=…&cols=…&rows=…` with the WebSocket
+  subprotocol `pitika-engine.v1`. The same origin check as the other tunnels applies. The admin-only
+  test display uses `POST /api/v1/engine/demo` instead.
+- **The server filters.** The browser may only send the input messages listed in §5; anything
+  else is dropped. Control messages from the engine (`READY`, `ERROR`, `BYE`, `LOG`) never reach the
+  browser; the server turns them into `STATUS`. Clipboard messages are dropped in both directions
+  when the connection's clipboard sharing is off. Browser messages over 64 KiB close the session.
+- **Back-pressure.** When more than 4 MiB is waiting to go to the browser, the server stops
+  reading the engine's stdout until it drops below 1 MiB. Display engines also wait for
+  `FRAME_ACK` before sending optional updates (see §4).
+
+## 2. Framing
+
+Every message is **one opcode byte followed by its payload**. All integers are **big-endian**;
+`u16`/`u32` are unsigned, `i8` is signed. Text is UTF-8.
+
+- **WebSocket (browser ⇄ server):** each binary WebSocket message carries exactly one protocol
+  message. Text frames are ignored.
+- **stdio (server ⇄ engine):** each message is preceded by a `u32` length (opcode + payload).
+  A length of 0 or more than 16 MiB is a protocol error and ends the session.
+
+## 3. Opcodes
+
+| Range       | Purpose                                                     |
+| ----------- | ----------------------------------------------------------- |
+| `0x01–0x0F` | Control (server ⇄ engine; `STATUS` to browser)              |
+| `0x10–0x1F` | Display output (engine → browser)                           |
+| `0x20–0x2F` | Input and clipboard (browser → engine; clipboard both ways) |
+| `0x30–0x3F` | Terminal streams and keep-alive                             |
+| `0x40–0x4F` | Reserved: file transfer (phase E4)                          |
+| `0x50–0x5F` | Reserved: audio (later)                                     |
+
+### 3.1 Control
+
+| Op     | Name     | Direction        | Payload                                                                                                                                          |
+| ------ | -------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0x01` | `START`  | server → engine  | JSON, see §3.1.1. Always the first message.                                                                                                      |
+| `0x02` | `READY`  | engine → server  | JSON `{"kind":"display"\|"terminal", ...}` once connected.                                                                                       |
+| `0x03` | `ERROR`  | engine → server  | JSON `{"code":"…","message":"…"}`; the engine then exits. `message` is shown to the user and never contains secrets.                             |
+| `0x04` | `BYE`    | engine → server  | JSON `{"reason":"…"}`: ended normally (remote side closed, logout).                                                                              |
+| `0x05` | `LOG`    | engine → server  | JSON `{"level":"info"\|"warn","message":"…"}`: diagnostics, never user data. Not relayed.                                                        |
+| `0x06` | `STOP`   | server → engine  | empty: end the session now. The server then closes stdin, sends SIGTERM after 1 s and SIGKILL 2 s later if needed. End of stdin also means stop. |
+| `0x07` | `STATUS` | server → browser | JSON `{"state":"connecting"\|"ready"\|"closed", "kind"?, "clipboard"?, "recording"?, "code"?, "message"?}`. Generated by the server only.        |
+
+#### 3.1.1 `START`
+
+```json
+{
+  "v": 1,
+  "protocol": "demo",
+  "host": "192.168.1.20",
+  "port": 23,
+  "username": "admin",
+  "password": "…",
+  "width": 1280,
+  "height": 720,
+  "dpi": 96,
+  "cols": 120,
+  "rows": 32,
+  "connectTimeoutMs": 15000,
+  "options": { "terminalType": "xterm" }
+}
+```
+
+`v` must equal the engine's protocol version, otherwise the engine answers `ERROR`
+`bad_start`. Unknown fields are ignored. `options` carries the connection's protocol options
+(already validated by the server). Numbers out of range are clamped by the engine.
+
+### 3.2 Display output (engine → browser)
+
+| Op     | Name        | Payload                                                                                                    |
+| ------ | ----------- | ---------------------------------------------------------------------------------------------------------- |
+| `0x10` | `SIZE`      | `width u16, height u16`: new desktop size; the browser clears its surface.                                 |
+| `0x11` | `RECT_RAW`  | `x u16, y u16, w u16, h u16`, then `w·h·4` bytes of RGBA, row by row. Exact length is checked.             |
+| `0x12` | `RECT_FILL` | `x u16, y u16, w u16, h u16, r u8, g u8, b u8, a u8`.                                                      |
+| `0x13` | `RECT_COPY` | `srcX u16, srcY u16, w u16, h u16, dstX u16, dstY u16`: copy within the surface (scrolling, window moves). |
+| `0x14` | `CURSOR`    | `hotX u16, hotY u16, w u16, h u16`, then `w·h·4` RGBA bytes. `w = h = 0` means the default pointer.        |
+| `0x15` | `FRAME_END` | `frame u32`: everything since the previous `FRAME_END` forms one frame; show it.                           |
+| `0x16` | `BELL`      | empty.                                                                                                     |
+
+Compressed rectangle encodings (e.g. lossless and JPEG/WebP tiles) will get new opcodes in this
+range in later phases; a client that does not know an opcode ignores the message.
+
+### 3.3 Input and clipboard
+
+| Op     | Name        | Direction        | Payload                                                                                                                                                                                                                                             |
+| ------ | ----------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0x20` | `KEY`       | browser → engine | `down u8 (0/1), keysym u32`, then the browser's `KeyboardEvent.code` as UTF-8 (may be empty). Keysyms are X11 keysym numbers; printable characters outside Latin-1 use `0x01000000 + code point`. `code` lets RDP backends send physical scancodes. |
+| `0x21` | `MOUSE`     | browser → engine | `x u16, y u16, buttons u8, wheelY i8, wheelX i8`. Buttons: 1 left, 2 middle, 4 right, 8 back, 16 forward. Wheel values are notches; negative `wheelY` scrolls up.                                                                                   |
+| `0x22` | `RESIZE`    | browser → engine | `width u16, height u16, dpi u16`: the tab's new size. The engine answers with `SIZE` if the remote side follows.                                                                                                                                    |
+| `0x23` | `FRAME_ACK` | browser → engine | `frame u32`: the frame was drawn.                                                                                                                                                                                                                   |
+| `0x24` | `CLIPBOARD` | both             | `kind u8` (0 = UTF-8 text), then the data. Browser text is cut to 60 KiB.                                                                                                                                                                           |
+
+### 3.4 Terminal streams and keep-alive
+
+| Op     | Name          | Direction        | Payload                                                              |
+| ------ | ------------- | ---------------- | -------------------------------------------------------------------- |
+| `0x30` | `TERM_OUTPUT` | engine → browser | raw bytes for the terminal emulator (xterm.js).                      |
+| `0x31` | `TERM_INPUT`  | browser → engine | bytes typed or pasted.                                               |
+| `0x32` | `TERM_RESIZE` | browser → engine | `cols u16, rows u16`.                                                |
+| `0x3E` | `PING`        | browser → server | up to 64 bytes; answered by the server with `PONG`, never forwarded. |
+| `0x3F` | `PONG`        | server → browser | the `PING` bytes.                                                    |
+
+Text protocols (Telnet in E1) use `READY` kind `"terminal"` and the `TERM_*` messages, shown with
+the same xterm.js terminal as SSH. Graphical protocols (VNC in E2, RDP in E3) use kind
+`"display"` and the display/input messages.
+
+## 4. Flow control
+
+The engine numbers frames with `FRAME_END`; the browser answers each with `FRAME_ACK` after
+drawing. An engine must not let more than about 30 frames go unacknowledged for optional updates
+(pointer trails, animations, idle refreshes); it may still send updates the user is waiting for.
+Together with the server's back-pressure this keeps a slow browser or network from building up an
+unbounded queue.
+
+## 5. What the browser may send
+
+`KEY`, `MOUSE`, `RESIZE`, `FRAME_ACK`, `CLIPBOARD`, `TERM_INPUT`, `TERM_RESIZE` (forwarded to the
+engine) and `PING` (answered by the server). Everything else is dropped by the server.
+
+## 6. Protocols carried
+
+| `protocol` | Phase | Kind     | Notes                                                                                                                                                                                                                                              |
+| ---------- | ----- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `demo`     | E0    | display  | Built-in test display (admins: Settings → PitikaEngine (beta) → Open test display). Colour bars, a raw-pixel gradient, dots where the pointer moves, a colour square per key, clipboard echo, redraw on resize/Esc/right-click, a heartbeat strip. |
+| `telnet`   | E1    | terminal | In-house Telnet (RFC 854 + options).                                                                                                                                                                                                               |
+| `vnc`      | E2    | display  | In-house RFB (RFC 6143).                                                                                                                                                                                                                           |
+| `rdp`      | E3/E6 | display  | Through the `RdpBackend` slot: IronRDP first (E3), PitikaRDP later (E6). Until then RDP sessions answer `ERROR rdp_unavailable`.                                                                                                                   |
+
+`pitika-engine --capabilities` prints `{"name":"PitikaEngine","version":…,"protocol":1,"protocols":[…],"rdpBackend":…}`;
+the server reads it for Settings → PitikaEngine (beta) and refuses an engine whose protocol
+version differs from its own.

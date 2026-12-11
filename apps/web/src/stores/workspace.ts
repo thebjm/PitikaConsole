@@ -14,6 +14,7 @@ export type PanelKind =
   | "security"
   | "terminal"
   | "remote"
+  | "display"
   | "web"
   | "sftp"
   | "sessions"

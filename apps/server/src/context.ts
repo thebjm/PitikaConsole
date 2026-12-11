@@ -18,6 +18,7 @@ import type { InventoryRepository } from "./inventory/repository.js";
 import { HttpError, badRequest, forbidden, unauthorized } from "./lib/errors.js";
 import { safeEqual } from "./lib/ids.js";
 import type { RemoteSessionManager } from "./remote/session-manager.js";
+import type { EngineSessionManager } from "./pitikaengine/session-manager.js";
 import type { WebSessionManager } from "./proxy/session-manager.js";
 import type { HostKeyStore } from "./ssh/host-keys.js";
 import type { ServiceManager } from "./services/manager.js";
@@ -59,6 +60,8 @@ export interface AppContext {
   hostKeys: HostKeyStore;
   ssh: SshSessionManager;
   remote: RemoteSessionManager;
+  /** PitikaEngine sessions (our own engine, beta). */
+  engine: EngineSessionManager;
   web: WebSessionManager;
   services: ServiceManager;
   settings: SettingsStore;
