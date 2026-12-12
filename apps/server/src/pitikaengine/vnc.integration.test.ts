@@ -209,14 +209,16 @@ describe.runIf(posix)("VNC via PitikaEngine with a FAKE engine", () => {
     const { tunnel } = await openVnc(h, pitika);
     await tunnel.until(() => tunnel.clipboard().length > 0, "fake START summary");
     expect(tunnel.clipboard()[0]).toContain('"readOnly":true');
+    // The fake's own first frame (E4) arrives on its own; a forwarded key would add another.
+    await tunnel.until(() => tunnel.count("frameEnd") === 1, "first frame");
     tunnel.send({ type: "key", down: true, keysym: 0x61, code: "KeyA" });
     tunnel.send({ type: "clipboard", kind: 0, data: new TextEncoder().encode("echo me") });
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(tunnel.count("frameEnd")).toBe(0);
+    expect(tunnel.count("frameEnd")).toBe(1);
     expect(tunnel.clipboard()).toHaveLength(1);
   });
 
-  it("refuses a VNC connection that should be recorded instead of opening it unrecorded", async () => {
+  it("records a VNC session when Recordings is All sessions (E3 refused it)", async () => {
     const h = await harness(fakeEngineBinary(), {
       PITIKA_RECORDING_DIR: tempDir("pitika-recordings-"),
     });
@@ -224,8 +226,8 @@ describe.runIf(posix)("VNC via PitikaEngine with a FAKE engine", () => {
     expect(settings.statusCode, settings.body).toBe(200);
     const pitika = await vncConnection(h, 5901, { engine: "pitika" });
     const response = await h.admin.post("/api/v1/sessions", { connectionId: pitika });
-    expect(response.statusCode).toBe(400);
-    expect(response.json<{ error: { code: string } }>().error.code).toBe("recording_unsupported");
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json<{ session: { recording: boolean } }>().session.recording).toBe(true);
   });
 
   it("rejects out-of-range JPEG quality", async () => {

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { Recording } from "@pitikaconsole/shared";
+import { CanvasSurface } from "@pitikaconsole/display";
 import { Button, ErrorText, SelectField } from "../../components/ui";
 import { apiClient, queryKeys } from "../../lib/api";
 import { terminalTheme } from "../../lib/terminalThemes";
@@ -13,6 +14,7 @@ import { loadRemoteClient } from "../remote/loadRemoteClient";
 import { bridgeInlineStyles } from "../ssh/cspStyleBridge";
 import { CastPlayback, formatBytes, formatClock } from "./castPlayback";
 import type { PlaybackState } from "./castPlayback";
+import { PitikaPlayback } from "./pitikaPlayback";
 
 export interface RecordingPanelParams {
   recordingId: string;
@@ -195,6 +197,75 @@ function CastPlayer({ recording }: { recording: Recording }) {
   );
 }
 
+/** PitikaEngine screen recordings (VNC/RDP on PitikaEngine, E4), drawn like a live session. */
+function PitikaPlayer({ recording }: { recording: Recording }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const playbackRef = useRef<PitikaPlayback | null>(null);
+  const [state, setState] = useState<PlaybackState | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [cutShort, setCutShort] = useState(false);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    // Created and destroyed in this one effect, so StrictMode's double run is harmless.
+    const controller = new AbortController();
+    let unsubscribe = (): void => undefined;
+    fetchRecording(recording.id, controller.signal)
+      .then((response) => response.arrayBuffer())
+      .then((buffer) => {
+        if (controller.signal.aborted) return;
+        const playback = new PitikaPlayback(new Uint8Array(buffer), new CanvasSurface(canvas));
+        playbackRef.current = playback;
+        setCutShort(playback.file.cutShort);
+        unsubscribe = playback.subscribe(setState);
+        playback.play();
+      })
+      .catch((e: unknown) => {
+        if (!controller.signal.aborted) setError(e);
+      });
+    return () => {
+      controller.abort();
+      unsubscribe();
+      playbackRef.current?.dispose();
+      playbackRef.current = null;
+    };
+  }, [recording.id]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ErrorText error={error} />
+      {cutShort ? (
+        <p className="px-3 py-1 text-xs text-amber-700 dark:text-amber-300">
+          The end of the recording is incomplete (the session may have ended abruptly).
+        </p>
+      ) : null}
+      <div className="relative min-h-0 flex-1 bg-black">
+        <canvas
+          ref={canvasRef}
+          data-testid="pitika-recording-screen"
+          aria-label="Recorded screen"
+          className="h-full w-full object-contain"
+        />
+      </div>
+      {state ? (
+        <PlayerControls
+          playing={state.playing}
+          position={state.position}
+          duration={state.duration}
+          speed={state.speed}
+          onPlay={() => playbackRef.current?.play()}
+          onPause={() => playbackRef.current?.pause()}
+          onSeek={(s) => playbackRef.current?.seek(s)}
+          onSpeed={(s) => {
+            playbackRef.current?.setSpeed(s);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 /** RDP/VNC/Telnet recordings made by engine, played with RemoteClient.SessionRecording. */
 function RemotePlayer({ recording }: { recording: Recording }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -349,7 +420,7 @@ export function RecordingPanel({ params }: IDockviewPanelProps<RecordingPanelPar
         ) : null}
       </div>
       <ErrorText error={recording.error} />
-      {r && r.status === "recording" && r.format === "remote" ? (
+      {r && r.status === "recording" && (r.format === "remote" || r.format === "pitika") ? (
         <p className="p-3 text-slate-500">
           RDP/VNC/Telnet recordings can be played once the session has ended.
         </p>
@@ -361,6 +432,8 @@ export function RecordingPanel({ params }: IDockviewPanelProps<RecordingPanelPar
       ) : r ? (
         r.format === "asciicast" ? (
           <CastPlayer recording={r} />
+        ) : r.format === "pitika" ? (
+          <PitikaPlayer recording={r} />
         ) : (
           <RemotePlayer recording={r} />
         )

@@ -6,6 +6,7 @@
 //! engine (display protocol, input, clipboard, recording) does not change when the backend does.
 //! Without a backend compiled in, RDP sessions fail with a clear message (`rdp_unavailable`).
 
+mod audio;
 mod clipboard;
 mod ironrdp;
 mod keys;

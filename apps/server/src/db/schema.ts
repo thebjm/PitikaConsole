@@ -393,7 +393,7 @@ export const sessionRecordings = sqliteTable(
     id: text("id").primaryKey(),
     sessionId: text("session_id").notNull(),
     protocol: text("protocol", { enum: ["ssh", "rdp", "vnc", "telnet"] }).notNull(),
-    format: text("format", { enum: ["asciicast", "remote"] }).notNull(),
+    format: text("format", { enum: ["asciicast", "remote", "pitika"] }).notNull(),
     userId: text("user_id").notNull(),
     username: text("username").notNull(),
     deviceId: text("device_id"),

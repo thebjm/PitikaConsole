@@ -30,5 +30,10 @@ ironrdp-svc = "0.10.1"
 ironrdp-dvc = "0.10.1"
 ironrdp-cliprdr = "0.9.1"
 ironrdp-displaycontrol = "0.11.0"
+# E4: shared drive (RDPDR, MS-RDPEFS), with the crate's Linux/macOS folder backend, and sound
+# (RDPSND, MS-RDPEA). Same licence (MIT OR Apache-2.0).
+ironrdp-rdpdr = "0.9.1"
+ironrdp-rdpdr-native = "0.9.1"
+ironrdp-rdpsnd = "0.11.1"
 x509-cert = { version = "0.3.1", default-features = false }
 rustls-native-certs = "0.8.5"

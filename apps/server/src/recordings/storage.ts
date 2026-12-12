@@ -1,7 +1,7 @@
 // Recording storage targets: where finished recordings are kept. Sessions always record into
 // the local staging folder first; the RecordingService then moves each finished file to the
 // chosen target through one of these adapters. Every adapter only ever handles file names the
-// server chose ("<uuid>.cast" / "<uuid>.remote"), so no request can steer a path.
+// server chose ("<uuid>.cast" / "<uuid>.remote" / "<uuid>.pitikarec"), so no request can steer a path.
 import { constants as fsConstants, createReadStream } from "node:fs";
 import { copyFile, mkdir, open, readdir, rename, rm, stat, statfs, unlink } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
@@ -52,7 +52,8 @@ export interface StorageAdapter {
   remove(name: string): Promise<void>;
 }
 
-const NAME_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:cast|remote)$/;
+const NAME_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:cast|remote|pitikarec)$/;
 
 /** Only server-chosen recording file names are ever passed to a target. */
 export function assertRecordingName(name: string): void {

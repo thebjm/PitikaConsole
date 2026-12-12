@@ -109,3 +109,13 @@ on a virtual X display, and add the three variables to that step's `env`:
 
 The password is a throw-away value for this local test server only. This was run on Muse's test
 machine (Ubuntu 24.04, FreeRDP 3.33.1), not yet on GitHub Actions.
+
+## E4 Parity (2026-12-12)
+
+Nothing new is needed for the job above. The new Rust crates (`ironrdp-rdpdr`,
+`ironrdp-rdpdr-native`, `ironrdp-rdpsnd`, `nix`, `cfg_aliases`) are pure Rust and need no system
+libraries. The new real Telnet recording test runs inside the existing busybox telnetd block, and
+the real RDP test now accepts compressed pictures (`RECT_ZLIB`), which the engine sends by
+default. Sound and the shared drive's file access from inside the remote computer are not checked
+in CI (they need Windows, or xrdp with FUSE and PulseAudio); they are covered by fake-engine tests
+and the owner's checks on real PCs.

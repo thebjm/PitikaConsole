@@ -35,6 +35,7 @@ const createdSession = {
     readyAt: null,
     jumpHost: null,
     sftpOpen: false,
+    recording: true,
     engine: "pitika",
   },
   token: "t".repeat(43),
@@ -146,7 +147,8 @@ describe("RDP via PitikaEngine", () => {
     await userEvent.selectOptions(screen.getByLabelText("Engine"), "pitika");
     const hint = screen.getByTestId("engine-hint");
     expect(hint).toHaveTextContent("own RDP viewer");
-    expect(hint).toHaveTextContent("File transfer drive");
+    expect(hint).toHaveTextContent("File transfer drive, recording");
+    expect(hint).toHaveTextContent("Not on PitikaEngine yet: the console (admin) session");
     expect(JSON.parse(screen.getByTestId("json").textContent)).toMatchObject({ engine: "pitika" });
   });
 
@@ -182,17 +184,47 @@ describe("RDP via PitikaEngine", () => {
           state: "ready",
           kind: "display",
           clipboard: true,
-          notice: "Not yet on PitikaEngine (phase E4): sound.",
+          notice: "Not yet on PitikaEngine: the console (admin) session.",
+          drive: true,
+          maxUploadBytes: 1_000_000,
         },
       });
       deliver({ type: "size", width: 64, height: 48 });
       deliver({ type: "rectFill", x: 0, y: 0, width: 64, height: 48, rgba: [1, 2, 3, 255] });
       deliver({ type: "frameEnd", frame: 1 });
     });
-    expect(await screen.findByRole("status")).toHaveTextContent("Connected");
+    expect(await screen.findByText("Connected")).toBeVisible();
     expect(screen.getByText("RDP · desk-01")).toBeVisible();
-    expect(screen.getByTestId("engine-notice")).toHaveTextContent("sound");
+    expect(screen.getByTestId("engine-notice")).toHaveTextContent("console");
     await userEvent.click(screen.getByRole("button", { name: "Ctrl+Alt+Del" }));
     expect(socket.sent.filter((bytes) => bytes[0] === 0x20)).toHaveLength(6);
+
+    // E4: recording badge, upload into the shared drive, a picture from the remote clipboard.
+    expect(screen.getByText("REC")).toBeVisible();
+    await userEvent.upload(
+      screen.getByTestId("engine-upload-input"),
+      new File([new Uint8Array([1, 2, 3])], "notes.txt"),
+    );
+    await waitFor(() => {
+      expect(socket.sent.some((bytes) => bytes[0] === 0x42)).toBe(true);
+    });
+    expect(socket.sent.find((bytes) => bytes[0] === 0x40)).toBeDefined();
+    act(() => {
+      socket.onmessage?.({
+        data: encodeEngineMessage({
+          type: "fileStatus",
+          id: 1,
+          code: 0,
+          message: "Saved as notes.txt",
+        }).buffer,
+      });
+      socket.onmessage?.({
+        data: encodeEngineMessage({ type: "clipboard", kind: 1, data: new Uint8Array(2048) })
+          .buffer,
+      });
+    });
+    expect(screen.getByTestId("engine-transfers")).toHaveTextContent("notes.txt");
+    expect(screen.getByTestId("engine-transfers")).toHaveTextContent("done");
+    expect(screen.getByTestId("engine-clipboard-image")).toHaveTextContent("picture (2 KiB)");
   });
 });

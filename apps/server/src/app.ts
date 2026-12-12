@@ -505,7 +505,22 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         signin.release(id);
       },
       recordings,
+      // E4: the RDP shared drive. The engine runs inside this server's container, so the
+      // folder this server sees is the one the engine serves to Windows.
+      ...(config.engineDriveRoot !== null
+        ? {
+            drive: {
+              root: remoteDriveLocalDir ?? config.engineDriveRoot,
+              maxUploadBytes: config.remoteMaxUploadBytes,
+              maxDownloadBytes: config.remoteMaxDownloadBytes,
+            },
+          }
+        : {}),
+      audit: (event) => {
+        audit.record(event);
+      },
     },
+    compress: config.pitikaEngineCompress,
     now,
   });
   hub.link((predicate) => {

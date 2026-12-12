@@ -83,6 +83,7 @@ pub fn run_stdio() -> ExitCode {
         }
     };
     drop(start);
+    out.set_compress(config.compress);
 
     let (tx, rx) = mpsc::channel();
     // Reader: forwards server messages. EOF (the server went away) drops `tx`, which the

@@ -16,10 +16,20 @@ import type { SessionRecordingRow } from "../db/schema.js";
 import { HttpError, conflict, notFound } from "../lib/errors.js";
 import { nowIso, uuidv7 } from "../lib/ids.js";
 import { AsciicastWriter } from "./asciicast-writer.js";
+import { PitikaRecordingWriter } from "./pitika-writer.js";
 import { StagingStorage, StorageError } from "./storage.js";
 import type { StorageAdapter, StoredFile } from "./storage.js";
 
 export type RecordedProtocol = "ssh" | "rdp" | "vnc" | "telnet";
+
+/** How a recording file is written: asciicast (SSH, PitikaEngine terminals), the Classic engine's
+ * own format, or a PitikaEngine screen recording (E4). */
+export type RecordingFileFormat = "asciicast" | "remote" | "pitika";
+
+/** File name extension for a recording format. */
+export function recordingExtension(format: RecordingFileFormat): string {
+  return format === "asciicast" ? "cast" : format === "remote" ? "remote" : "pitikarec";
+}
 
 export interface RecordingServiceOptions {
   db: Db;
@@ -38,7 +48,7 @@ export interface RecordingServiceOptions {
    * Adapter for a storage target (folder, SFTP, SMB). Without it every recording stays in the
    * staging folder, as before.
    */
-  storageFor?: (storage: RecordingStorage, format: "asciicast" | "remote") => StorageAdapter;
+  storageFor?: (storage: RecordingStorage, format: RecordingFileFormat) => StorageAdapter;
   /** How long to wait after a engine session ends before reading the file size. */
   remoteSettleMs?: number;
   cleanupIntervalMs?: number;
@@ -61,6 +71,14 @@ export interface SshRecorder {
   id: string;
   output(chunk: Buffer): void;
   resize(cols: number, rows: number): void;
+  close(): void;
+}
+
+/** Live PitikaEngine screen recorder (E4) handed to an engine session. */
+export interface PitikaRecorder {
+  id: string;
+  /** One engine → browser display message (opcode byte + payload). */
+  message(bytes: Uint8Array): void;
   close(): void;
 }
 
@@ -140,8 +158,9 @@ export class RecordingService {
     return typeof value === "function" ? value() : value;
   }
 
-  private stagingDir(format: "asciicast" | "remote"): string | null {
-    return format === "asciicast" ? this.options.recordingDir : this.options.localDir;
+  private stagingDir(format: RecordingFileFormat): string | null {
+    // PitikaEngine recordings are written by this server, like SSH ones.
+    return format === "remote" ? this.options.localDir : this.options.recordingDir;
   }
 
   private adapterFor(row: Pick<SessionRecordingRow, "storage" | "format">): StorageAdapter {
@@ -179,20 +198,20 @@ export class RecordingService {
   wants(
     protocol: string,
     connectionOptions: Record<string, unknown>,
-    format: "asciicast" | "remote" = protocol === "ssh" ? "asciicast" : "remote",
+    format: RecordingFileFormat = protocol === "ssh" ? "asciicast" : "remote",
   ): boolean {
     if (protocol !== "ssh" && protocol !== "rdp" && protocol !== "vnc" && protocol !== "telnet") {
       return false;
     }
     const { sshAvailable, remoteAvailable } = this.availability();
-    if (format === "asciicast" ? !sshAvailable : !remoteAvailable) return false;
+    if (format === "remote" ? !remoteAvailable : !sshAvailable) return false;
     const mode = this.options.settings().recordings.mode;
     if (mode === "off") return false;
     if (mode === "all") return true;
     return connectionOptions.record === true;
   }
 
-  private insert(input: RecordingStartInput, format: "asciicast" | "remote"): SessionRecordingRow {
+  private insert(input: RecordingStartInput, format: RecordingFileFormat): SessionRecordingRow {
     const id = uuidv7(this.now());
     const target = this.options.settings().recordings.storage;
     const useTarget = target.type !== "staging" && this.options.storageFor !== undefined;
@@ -216,7 +235,7 @@ export class RecordingService {
       deviceName: input.deviceName,
       connectionId: input.connectionId,
       host: input.host,
-      fileName: `${id}.${format === "asciicast" ? "cast" : "remote"}`,
+      fileName: `${id}.${recordingExtension(format)}`,
       startedAt: nowIso(this.now()),
       endedAt: null,
       sizeBytes: 0,
@@ -441,6 +460,49 @@ export class RecordingService {
       },
       resize: (cols, rows) => {
         writer.resize(cols, rows);
+      },
+      close: () => {
+        if (closed) return;
+        closed = true;
+        const result = writer.close();
+        this.finish(row.id, result.sizeBytes, result.truncated ? "truncated" : "complete");
+      },
+    };
+  }
+
+  /**
+   * Start a PitikaEngine screen recording (VNC/RDP on PitikaEngine, E4); written by this server
+   * into the recordings folder like SSH recordings. Null when unavailable or not creatable.
+   */
+  startPitika(
+    input: RecordingStartInput,
+    screen: { width: number; height: number },
+  ): PitikaRecorder | null {
+    const dir = this.options.recordingDir;
+    if (dir === null) return null;
+    let writer: PitikaRecordingWriter;
+    let row: SessionRecordingRow;
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      row = this.insert(input, "pitika");
+      writer = new PitikaRecordingWriter(
+        join(dir, row.fileName),
+        {
+          protocol: input.protocol,
+          width: screen.width,
+          height: screen.height,
+          title: `${input.username}@${input.deviceName} (${input.host})`,
+        },
+        { maxBytes: this.maxBytes(), now: this.now },
+      );
+    } catch {
+      return null;
+    }
+    let closed = false;
+    return {
+      id: row.id,
+      message: (bytes) => {
+        writer.message(bytes);
       },
       close: () => {
         if (closed) return;

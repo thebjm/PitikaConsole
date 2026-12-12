@@ -314,7 +314,8 @@ export const AppSettingsResponseSchema = z.object({
 });
 export type AppSettingsResponse = z.infer<typeof AppSettingsResponseSchema>;
 
-export const RecordingFormatSchema = z.enum(["asciicast", "remote"]);
+/** "pitika": a PitikaEngine screen recording (E4, docs/ENGINE_RECORDING.md). */
+export const RecordingFormatSchema = z.enum(["asciicast", "remote", "pitika"]);
 export type RecordingFormat = z.infer<typeof RecordingFormatSchema>;
 
 export const RecordingStatusSchema = z.enum([

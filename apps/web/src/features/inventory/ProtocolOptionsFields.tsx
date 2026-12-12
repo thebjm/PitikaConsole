@@ -126,16 +126,16 @@ export function ProtocolOptionsFields({
             {protocol === "rdp" ? (
               <>
                 PitikaEngine is PitikaConsole&apos;s own engine (beta). This connection opens in
-                PitikaConsole&apos;s own RDP viewer (TLS/NLA, keyboard, mouse, text clipboard,
-                resize). Not on PitikaEngine yet: recording and the File transfer drive (such
-                connections are refused), sound and printing. Security mode &ldquo;RDP&rdquo; is not
-                available.
+                PitikaConsole&apos;s own RDP viewer (TLS/NLA, keyboard, mouse, text and picture
+                clipboard, resize, sound, File transfer drive, recording). Not on PitikaEngine yet:
+                the console (admin) session, several monitors and printing. Security mode
+                &ldquo;RDP&rdquo; is not available.
               </>
             ) : protocol === "vnc" ? (
               <>
                 PitikaEngine is PitikaConsole&apos;s own engine (beta). This connection opens in
-                PitikaConsole&apos;s own VNC viewer. Sessions on PitikaEngine cannot be recorded
-                yet: use Classic for connections that must be recorded.
+                PitikaConsole&apos;s own VNC viewer, recorded like other sessions when Recordings
+                say so. The clipboard carries text only.
               </>
             ) : (
               <>

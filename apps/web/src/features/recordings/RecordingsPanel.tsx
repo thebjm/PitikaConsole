@@ -341,7 +341,8 @@ function RecordingsList() {
                   <Button
                     variant="ghost"
                     disabled={
-                      r.status === "missing" || (r.status === "recording" && r.format === "remote")
+                      r.status === "missing" ||
+                      (r.status === "recording" && r.format !== "asciicast")
                     }
                     onClick={() => {
                       openPanel(recordingPanelRequest(r));
