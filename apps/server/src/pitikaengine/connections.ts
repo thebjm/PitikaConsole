@@ -199,7 +199,7 @@ function vncSessionSpec(
   const now = deps.now ?? Date.now;
   if (deps.recordings?.wants("vnc", connection.options, "asciicast") === true) {
     throw badRequest(
-      "This VNC connection should be recorded, and PitikaEngine cannot record VNC yet (phase E4). Set the connection's Engine to Classic, or turn recording off for it.",
+      "This VNC session should be recorded, and PitikaEngine cannot record VNC yet (phase E4). Set the connection's Engine to Classic, or stop recording it: untick “Record sessions” on the connection, or, if Recordings → Record sessions is “All sessions”, change it to “Per connection”.",
       "recording_unsupported",
     );
   }
