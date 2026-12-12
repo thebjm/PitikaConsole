@@ -28,7 +28,7 @@ A self-hosted, local-first remote access hub. One browser tab holds an inventory
 ## Features
 
 - **SSH** terminal tabs with SFTP file browser, jump host, host-key trust on first use
-- **RDP, VNC and Telnet** in the browser, with clipboard, RDP file transfer, special-keys bar and touch keyboard
+- **RDP, VNC and Telnet** in the browser through **PitikaEngine**, PitikaConsole's own remote-display engine: clipboard (text and pictures on RDP), RDP file transfer drive, RDP sound, admin console session, session recording, compressed screen updates, special-keys bar and touch keyboard. The older Classic engine stays available per connection
 - **Web tabs** for router/NAS/printer UIs through a built-in reverse proxy (only saved addresses)
 - **Services**: Linux systemd, Windows services (SSH or WinRM) and Docker containers, with live logs
 - **Encrypted vault** (Argon2id + XChaCha20-Poly1305), a master password per user
@@ -39,7 +39,7 @@ A self-hosted, local-first remote access hub. One browser tab holds an inventory
 - **Status and alerts**: a green/red dot for every service (SSH, RDP, HTTPS, WinRM, Docker…), a Notifications bell when something goes down or comes back, optional alert e-mails, and Ignore/Resume for noisy services
 - Built-in **HTTPS** (self-signed or your own certificate), organisation logo/branding, installable PWA, phone layout, resizable device list with a Devices / Web UI / RDP / VNC / SSH / Telnet strip and a pin for auto-hide
 
-Everything runs in **one container**: the web app, the remote desktop engine and HTTPS.
+Everything runs in **one container**: the web app, PitikaEngine, the Classic engine and HTTPS.
 
 ## Quick start
 
@@ -69,6 +69,7 @@ Docker Compose file, backup/restore scripts and full guides: **https://github.co
 
 ## Tags
 
+- `1.4.0`: PitikaEngine, our own engine for RDP, VNC and Telnet, now the default for new connections (recording, RDP file drive, picture clipboard, sound, admin console session, much lighter bandwidth); existing connections keep the Classic engine
 - `1.3.1`: device-list icon strip (Devices, Web UI, RDP, VNC, SSH, Telnet; one click opens a connection), pin button with auto-hide, collapsed groups kept after a reload
 - `1.3.0`: up/down dots for every service, Notifications bell, e-mail alerts with Ignore/Resume (admin Alerts page), resizable devices sidebar, empty-tabs watermark with Alt+Shift+H to reopen Welcome
 - `1.2.1`: redesigned Welcome page (feature overview, Getting started, PitikaConsole watermark)
@@ -84,7 +85,7 @@ Platform: `linux/amd64`.
 
 PitikaConsole is © 2026 Bhaskar J Mudoi and licensed under the **Apache License 2.0**. The PitikaConsole name and logo are not covered by the licence.
 
-The image also contains third-party open-source software under its own licences (Apache-2.0, MIT, GPL and others), including the remote desktop engine and the Nuclei scanner. Licence texts and the written source offer for the GPL parts are inside the image under `/licenses` and in `THIRD_PARTY_NOTICES.md` on GitHub.
+The image also contains third-party open-source software under its own licences (Apache-2.0, MIT, GPL and others), including the Classic remote desktop engine, the IronRDP library used by PitikaEngine and the Nuclei scanner. Licence texts and the written source offer for the GPL parts are inside the image under `/licenses` and in `THIRD_PARTY_NOTICES.md` on GitHub.
 
 ## Contact
 

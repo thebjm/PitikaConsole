@@ -1,6 +1,6 @@
 {
   "name": "@pitikaconsole/shared",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Shared types, zod schemas and the typed API client for PitikaConsole.",

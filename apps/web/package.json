@@ -1,6 +1,6 @@
 {
   "name": "@pitikaconsole/web",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "PitikaConsole web app (React SPA / PWA).",
