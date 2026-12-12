@@ -5,7 +5,7 @@ import {
   PITIKA_ENGINE_PROTOCOLS,
   usesPitikaEngine,
 } from "@pitikaconsole/shared";
-import type { Connection, ConnectionOptions, TunnelSession } from "@pitikaconsole/shared";
+import type { Connection, TunnelSession } from "@pitikaconsole/shared";
 import { HttpError, badRequest } from "../lib/errors.js";
 import { nowIso, uuidv7 } from "../lib/ids.js";
 import type { AuditEvent } from "../audit/audit-log.js";
@@ -357,9 +357,10 @@ function vncSessionSpec(
  * What an RDP connection asks for that PitikaEngine leaves out for now (the session still opens);
  * shown to the user as a notice on the tab. Exported for tests.
  */
-export function rdpNotice(options: ConnectionOptions<"rdp">): string | undefined {
+export function rdpNotice(): string | undefined {
+  // Nothing an RDP connection can ask for is left out any more: the console (admin) session came
+  // last (2026-12-12). Kept so a future option PitikaEngine can't do yet shows up here again.
   const missing: string[] = [];
-  if (options.console) missing.push("the console (admin) session");
   if (missing.length === 0) return undefined;
   return `Not yet on PitikaEngine: ${missing.join(", ")}. Set the connection's Engine to Classic if you need it.`;
 }
@@ -451,7 +452,7 @@ function rdpSessionSpec(
     if (credentialId?.startsWith(EPHEMERAL_PREFIX) === true) deps.releaseCredential?.(credentialId);
   };
   const domain = plan.domain ?? options.domain?.trim();
-  const notice = rdpNotice(options);
+  const notice = rdpNotice();
   return {
     protocol: plan.protocol,
     info,
@@ -508,6 +509,8 @@ function rdpSessionSpec(
           enableDesktopComposition: options.enableDesktopComposition === true,
           enableMenuAnimations: options.enableMenuAnimations === true,
           audio: options.audio,
+          // Administrative console session, like mstsc /admin (Client Cluster Data, session 0).
+          console: options.console,
           ...(drive !== null ? { drive: { path: drive.dir, name: "PitikaConsole" } } : {}),
         },
       };

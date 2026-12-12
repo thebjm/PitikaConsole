@@ -213,6 +213,7 @@ describe.runIf(posix)("RDP via PitikaEngine with a FAKE engine", () => {
     expect(summary).toContain('"colorDepth":16');
     expect(summary).toContain('"resize":true');
     expect(summary).toContain('"enableWallpaper":true');
+    expect(summary).toContain('"console":false');
     expect(summary).toContain("user=CORP\\bob");
     const ready = tunnel.statuses().find((s) => s.state === "ready");
     expect(ready).toMatchObject({ kind: "display", clipboard: true });
@@ -223,7 +224,7 @@ describe.runIf(posix)("RDP via PitikaEngine with a FAKE engine", () => {
     neverLeaksPassword(tunnel);
   });
 
-  it("passes a separate domain and a fixed size, and shows what PitikaEngine leaves out", async () => {
+  it("passes a separate domain, a fixed size and the console session, with no notice", async () => {
     const h = await harness(fakeEngineBinary());
     const pitika = await rdpConnection(
       h,
@@ -240,10 +241,9 @@ describe.runIf(posix)("RDP via PitikaEngine with a FAKE engine", () => {
     expect(summary).toContain('"resize":false');
     expect(summary).toContain("user=bob");
     const ready = tunnel.statuses().find((s) => s.state === "ready");
-    expect(ready?.notice).toContain("console");
-    // E4: sound works now, and the notice no longer talks about a phase.
-    expect(ready?.notice).not.toContain("sound");
-    expect(ready?.notice).not.toContain("E4");
+    // The console (admin) session goes to the engine now, so nothing is left out: no notice.
+    expect(summary).toContain('"console":true');
+    expect(ready?.notice).toBeUndefined();
     expect(summary).toContain('"audio":true');
     expect(summary).toContain("compress=on");
   });
@@ -408,6 +408,23 @@ describe.runIf(posix && realEngine !== null && rdpPort > 0 && rdpUser !== "" && 
       }
       // E4: pictures come compressed (RECT_ZLIB) when that is smaller, raw otherwise.
       expect(tunnel.count("rectRaw") + tunnel.count("rectZlib")).toBeGreaterThan(0);
+      neverLeaksPassword(tunnel, rdpPassword);
+    }, 60_000);
+
+    it("still signs in with the admin console session ticked (mstsc /admin)", async () => {
+      const h = await harness(realEngine ?? "");
+      const connection = await rdpConnection(
+        h,
+        rdpPort,
+        { engine: "pitika", ignoreCert: true, audio: false, console: true },
+        rdpUser,
+        rdpPassword,
+      );
+      const { tunnel } = await openRdp(h, connection, 1024, 768);
+      await tunnel.until(() => tunnel.statuses().some((s) => s.state === "ready"), "ready", 30_000);
+      await tunnel.until(() => tunnel.count("frameEnd") > 0, "first frame", 30_000);
+      const ready = tunnel.statuses().find((s) => s.state === "ready");
+      expect(ready?.notice).toBeUndefined();
       neverLeaksPassword(tunnel, rdpPassword);
     }, 60_000);
 

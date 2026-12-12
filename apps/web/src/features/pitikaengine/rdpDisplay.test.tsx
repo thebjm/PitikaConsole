@@ -148,7 +148,9 @@ describe("RDP via PitikaEngine", () => {
     const hint = screen.getByTestId("engine-hint");
     expect(hint).toHaveTextContent("own RDP viewer");
     expect(hint).toHaveTextContent("File transfer drive, recording");
-    expect(hint).toHaveTextContent("Not on PitikaEngine yet: the console (admin) session");
+    expect(hint).toHaveTextContent("admin console session");
+    expect(hint).toHaveTextContent("Not on PitikaEngine yet: several monitors and printing");
+    expect(hint).not.toHaveTextContent("the console (admin) session");
     expect(JSON.parse(screen.getByTestId("json").textContent)).toMatchObject({ engine: "pitika" });
   });
 
@@ -184,7 +186,7 @@ describe("RDP via PitikaEngine", () => {
           state: "ready",
           kind: "display",
           clipboard: true,
-          notice: "Not yet on PitikaEngine: the console (admin) session.",
+          notice: "Not yet on PitikaEngine: an example option.",
           drive: true,
           maxUploadBytes: 1_000_000,
         },
@@ -195,7 +197,7 @@ describe("RDP via PitikaEngine", () => {
     });
     expect(await screen.findByText("Connected")).toBeVisible();
     expect(screen.getByText("RDP · desk-01")).toBeVisible();
-    expect(screen.getByTestId("engine-notice")).toHaveTextContent("console");
+    expect(screen.getByTestId("engine-notice")).toHaveTextContent("an example option");
     await userEvent.click(screen.getByRole("button", { name: "Ctrl+Alt+Del" }));
     expect(socket.sent.filter((bytes) => bytes[0] === 0x20)).toHaveLength(6);
 

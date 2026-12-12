@@ -199,3 +199,33 @@ transfer drive, picture clipboard and sound). One branch, one pull request; the 
   Recorded in the audit log as `engine.switch_existing` with the counts. Any connection can be set
   back to Classic in Edit device.
 - No Dockerfile change, no new dependencies, engine (Rust) untouched.
+
+## Admin console session on PitikaEngine, 2026-12-12
+
+The owner chose “Add console session to PitikaEngine first” on 2026-12-12, before merging the
+default-engine change, after seeing the amber notice on a Windows Server connection that has
+_Admin console session (mstsc /admin)_ ticked. Stacked on the default-engine branch; the version
+stays 1.3.1 and nothing is released.
+
+- **How it is asked for.** As `mstsc /admin` does it ([MS-RDPBCGR] 2.2.1.3.5, Client Cluster
+  Data): `REDIRECTED_SESSIONID_FIELD_VALID` with `RedirectedSessionID` 0, plus
+  `REDIRECTION_SUPPORTED` and redirection version 4, the form Windows clients send. Written from
+  Microsoft's specification and documentation; no code taken from FreeRDP or the Classic engine.
+- **Through IronRDP's public API.** `ClientConnector::with_cluster_data` (ironrdp-connector 0.12)
+  sends the block, so no patched or forked dependency and no new crate. The block is only sent
+  when the option is ticked; without it the connection sequence is byte-for-byte as before.
+- **What Windows does with it.** On Windows Server 2003 it is the physical console (session 0). On
+  Windows Server 2008 and later, with the Remote Desktop Session Host role, it is an
+  administrative session (no RDS licence used, no Connection Broker redirection); without that
+  role (plain Remote Desktop for Administration) Windows ignores it, as with `mstsc /admin`. The
+  client-side extras of `mstsc /admin` (Easy Print, time-zone redirection) do not apply here:
+  PitikaEngine has no printing and sends no time zone.
+- **Redirects.** `REDIRECTION_SUPPORTED` is set because Windows clients send it; a redirect the
+  server still sends ends with the existing clear `redirect_unsupported` error.
+- **Sound.** Unchanged: sound still plays in the browser when the connection's Sound option is on.
+  The Classic engine's separate “console audio” switch was never offered in PitikaConsole, so
+  there is nothing to match.
+- **Notice.** With this, nothing an RDP connection can ask for is left out, so the amber “Not yet
+  on PitikaEngine” notice no longer appears for RDP (the code stays for future items). The Engine
+  field's hint still names several monitors and printing.
+- No database migration, no Dockerfile change, no new dependencies.

@@ -107,6 +107,9 @@ pub struct RdpOptions {
     pub drive: Option<(String, String)>,
     /// E4: play the remote computer's sound in the browser.
     pub audio: bool,
+    /// Ask for the administrative console session, like `mstsc /admin` (see
+    /// [`console_cluster_data`]).
+    pub console: bool,
 }
 
 fn flag(config: &StartConfig, key: &str) -> Option<bool> {
@@ -208,6 +211,7 @@ impl RdpOptions {
                         .then(|| (path.to_owned(), name.chars().take(64).collect()))
                 }),
             audio: flag(config, "audio").unwrap_or(false),
+            console: flag(config, "console").unwrap_or(false),
         })
     }
 }
@@ -460,6 +464,23 @@ fn connector_config(
     }
 }
 
+/// The Client Cluster Data block ([MS-RDPBCGR] 2.2.1.3.5) that asks for the administrative
+/// console session, the way `mstsc /admin` does: `REDIRECTED_SESSIONID_FIELD_VALID` set with
+/// `RedirectedSessionID` 0, alongside `REDIRECTION_SUPPORTED` and redirection version 4, which is
+/// what Windows clients send. On Windows Server 2003 this is the physical console (session 0); on
+/// 2008 and later Windows treats it as an administrative session (no RDS licence used, no
+/// Connection Broker redirection). Without the console option no cluster block is sent at all,
+/// exactly as before. A redirect the server still sends ends with `redirect_unsupported`.
+pub fn console_cluster_data() -> ironrdp_pdu::gcc::ClientClusterData {
+    use ironrdp_pdu::gcc::{ClientClusterData, RedirectionFlags, RedirectionVersion};
+    ClientClusterData {
+        flags: RedirectionFlags::REDIRECTION_SUPPORTED
+            | RedirectionFlags::REDIRECTED_SESSION_FIELD_VALID,
+        redirection_version: RedirectionVersion::V4,
+        redirected_session_id: 0,
+    }
+}
+
 /// RDP's desktop scale factor (percent) from the browser's DPI; 100 below 120 dpi.
 fn scale_for(dpi: u16) -> u32 {
     match dpi {
@@ -499,6 +520,9 @@ fn connect(config: &StartConfig, opts: RdpOptions, out: &Output) -> Result<Sessi
         connector_config(config, &opts, (width, height)),
         client_addr,
     );
+    if opts.console {
+        connector = connector.with_cluster_data(console_cluster_data());
+    }
     if let Some(queue) = &clip_queue {
         connector = connector.with_static_channel(CliprdrClient::new(Box::new(QueueBackend::new(
             Arc::clone(queue),
@@ -1486,6 +1510,82 @@ mod tests {
             Message::RectRaw { width, height, .. } => assert_eq!((*width, *height), (10, 10)),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_console_option() {
+        assert!(!RdpOptions::parse(&start("{}")).unwrap().console);
+        assert!(
+            RdpOptions::parse(&start(r#"{"console":true}"#))
+                .unwrap()
+                .console
+        );
+        assert!(
+            !RdpOptions::parse(&start(r#"{"console":false}"#))
+                .unwrap()
+                .console
+        );
+    }
+
+    /// The 12-byte Client Cluster Data block (header type CS_CLUSTER 0xC004, length 12, flags,
+    /// RedirectedSessionID), little-endian as in [MS-RDPBCGR] 2.2.1.3.5.
+    const CONSOLE_CLUSTER_BLOCK: [u8; 12] = [
+        0x04, 0xC0, 0x0C, 0x00, // header: CS_CLUSTER, 12 bytes
+        0x0F, 0x00, 0x00, 0x00, // REDIRECTION_SUPPORTED | SESSIONID_FIELD_VALID | version 4
+        0x00, 0x00, 0x00, 0x00, // RedirectedSessionID 0 = console
+    ];
+
+    #[test]
+    fn console_cluster_data_encodes_like_mstsc_admin() {
+        let bytes = ironrdp_core::encode_vec(&console_cluster_data()).unwrap();
+        assert_eq!(bytes, CONSOLE_CLUSTER_BLOCK[4..]);
+    }
+
+    /// Runs the connector up to its MCS Connect Initial (the GCC settings blocks) with a fake
+    /// server that picks TLS, and returns the bytes it would send.
+    fn connect_initial_bytes(options: &str) -> Vec<u8> {
+        use ironrdp_pdu::nego::{ConnectionConfirm, ResponseFlags, SecurityProtocol};
+        use ironrdp_pdu::x224::X224;
+        let mut start = start(options);
+        start.password = Some("p".into());
+        let opts = RdpOptions::parse(&start).unwrap();
+        let addr = "127.0.0.1:50000".parse().unwrap();
+        let mut connector =
+            ClientConnector::new(connector_config(&start, &opts, (1024, 768)), addr);
+        if opts.console {
+            connector = connector.with_cluster_data(console_cluster_data());
+        }
+        let mut buf = WriteBuf::new();
+        connector.step_no_input(&mut buf).unwrap(); // X.224 Connection Request
+        let confirm = ironrdp_core::encode_vec(&X224(ConnectionConfirm::Response {
+            flags: ResponseFlags::empty(),
+            protocol: SecurityProtocol::SSL,
+        }))
+        .unwrap();
+        buf.clear();
+        connector.step(&confirm, None, &mut buf).unwrap();
+        assert!(connector.should_perform_security_upgrade());
+        connector.mark_security_upgrade_as_done();
+        buf.clear();
+        connector.step_no_input(&mut buf).unwrap(); // MCS Connect Initial
+        buf.filled().to_vec()
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    #[test]
+    fn console_option_puts_the_cluster_block_on_the_wire() {
+        let with = connect_initial_bytes(r#"{"console":true}"#);
+        assert!(contains(&with, &CONSOLE_CLUSTER_BLOCK), "{with:02x?}");
+        let without = connect_initial_bytes("{}");
+        // No CS_CLUSTER block at all without the option (unchanged from E3/E4).
+        assert!(
+            !contains(&without, &[0x04, 0xC0, 0x0C, 0x00]),
+            "{without:02x?}"
+        );
+        assert_eq!(with.len(), without.len() + 12);
     }
 
     #[test]
