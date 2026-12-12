@@ -15,13 +15,14 @@ mod output;
 mod rdp;
 mod session;
 mod telnet;
+mod vnc;
 
 use std::process::ExitCode;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Session protocols this build can serve. `demo` is the built-in test display.
-pub const PROTOCOLS: &[&str] = &["demo", "telnet"];
+pub const PROTOCOLS: &[&str] = &["demo", "telnet", "vnc"];
 
 fn usage() -> ExitCode {
     eprintln!("usage: pitika-engine session | --version | --capabilities");

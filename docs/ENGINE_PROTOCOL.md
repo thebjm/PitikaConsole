@@ -157,3 +157,28 @@ engine) and `PING` (answered by the server). Everything else is dropped by the s
 `pitika-engine --capabilities` prints `{"name":"PitikaEngine","version":…,"protocol":1,"protocols":[…],"rdpBackend":…}`;
 the server reads it for Settings → PitikaEngine (beta) and refuses an engine whose protocol
 version differs from its own.
+
+### 6.1 `vnc` (E2)
+
+`START` for VNC carries `host`, `port`, `password` (from the vault, VNC Authentication or VeNCrypt
+Plain), `username` (VeNCrypt Plain only), `width`, `height`, `dpi` and these `options`:
+
+| Option              | Values                    | Meaning                                                                                          |
+| ------------------- | ------------------------- | ------------------------------------------------------------------------------------------------ |
+| `colorDepth`        | 8, 16, 24, 32             | Pixel format asked of the server (default 24/32 bits).                                           |
+| `readOnly`          | bool                      | View only: the engine sends no key, pointer or clipboard messages (the server drops them too).   |
+| `cursor`            | `"local"` / `"remote"`    | `local` asks for the Cursor pseudo-encoding and sends `CURSOR`.                                  |
+| `clipboardEncoding` | `ISO8859-1`, `UTF-8`, …   | Encoding for classic cut text (RFB says Latin-1). Extended clipboard is always UTF-8.            |
+| `jpegQuality`       | 0–9 (absent = off)        | Lets Tight use JPEG at that quality. Off by default: lossless.                                   |
+| `remoteResize`      | bool (default false)      | Ask the server to change its desktop size to the tab (SetDesktopSize, ExtendedDesktopSize only). |
+| `encodings`         | e.g. `"zrle,hextile"`     | Hidden test option: restrict encodings (Raw is always added).                                    |
+| `rfbVersion`        | `"3.3"`, `"3.7"`, `"3.8"` | Hidden test option: force an older protocol version.                                             |
+| `extendedClipboard` | bool (default true)       | Hidden test option: turn off the extended (UTF-8) clipboard.                                     |
+
+The engine speaks RFB 3.3/3.7/3.8; security None, VNC Authentication and VeNCrypt (X509/TLS
+subtypes with None, VNC or Plain inside; Plain without TLS is refused; anonymous-TLS subtypes are
+unsupported); encodings Raw, CopyRect, RRE, Hextile, ZRLE, Tight (+ JPEG) and pseudo-encodings
+DesktopSize, ExtendedDesktopSize, Cursor and LastRect. Decoded pictures go to the browser as
+`RECT_RAW`/`RECT_FILL`/`RECT_COPY`; at most 3 frames are left unacknowledged before the engine
+stops asking the server for updates. Errors: `connect_failed`, `password_required`, `auth_failed`
+(with the server's reason), `unsupported_security`, `protocol_error`.

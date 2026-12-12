@@ -56,3 +56,30 @@ project owner, Bhaskar J Mudoi. Newest at the bottom.
   prompt (or the connection's own prompt patterns), each once, during the first minute.
 - The Engine option is shown for Telnet only. Classic stays the default; switching a connection
   back to Classic needs no other change.
+
+## Implementation notes (E2 VNC, 2026-12-11)
+
+- The owner said “Start E2 VNC” on 2026-12-11 (about 23:21 IST). Adding the engine job to
+  `ci.yml` is left for later at the owner's word (“We will do that later”).
+- RFB is written in-house from RFC 6143 and the community RFB notes
+  (`engine/crates/pitika-engine/src/vnc/`), including DES for VNC Authentication (`vnc/des.rs`,
+  checked against the NIST test vectors). No code was taken from other VNC projects.
+- Permissive crates added: `flate2` (pure-Rust `miniz_oxide` backend) for ZRLE/Tight zlib,
+  `jpeg-decoder` for Tight JPEG, `rustls` with the `ring` provider for VeNCrypt TLS. The `ring`
+  provider is used instead of `aws-lc-rs` because aws-lc-rs needs CMake and a C toolchain in the
+  Alpine image; rustls marks the ring provider deprecated only because it lacks post-quantum key
+  exchange, which VNC servers do not offer.
+- VNC servers almost always use self-signed certificates, so the engine accepts any certificate
+  for VeNCrypt X509 but still checks the handshake signatures (protects against passive sniffing,
+  not against an active man in the middle). Anonymous-TLS subtypes (TLSNone/TLSVnc/TLSPlain) are
+  not supported by rustls and give a clear `unsupported_security` error. VeNCrypt Plain is refused
+  without TLS so a password never crosses the network in clear.
+- Recording is not available for VNC on PitikaEngine yet: when recording applies to a VNC
+  connection on PitikaEngine, the server refuses the session (`recording_unsupported`) instead of
+  silently not recording. Deferred to E4.
+- The engine sends the browser uncompressed RGBA (only solid areas become `RECT_FILL`), so
+  bandwidth between server and browser is higher than Classic's; compressed tiles are an E4 item.
+- New per-connection options only shown for PitikaEngine: _Picture quality_ (`jpegQuality`, off =
+  lossless by default) and _Resize the remote screen to fit the tab_ (`remoteResize`, off by
+  default). Existing VNC options (password from the vault, view only, colour depth, cursor,
+  clipboard encoding, clipboard on/off) carry across. No database migration.

@@ -74,6 +74,9 @@ export function connectionSessionSpec(
     throw new HttpError(423, "vault_locked", VAULT_LOCKED_MESSAGE);
   }
   const device = deps.inventory.getDevice(connection.deviceId);
+  if (plan.protocol === "vnc") {
+    return vncSessionSpec(deps, actor, connection, saved.signIn, plan, device, credentialId);
+  }
   const options = ConnectionOptionsSchemas.telnet.parse(plan.options);
   const info: TunnelSession = {
     id: uuidv7(now()),
@@ -174,5 +177,102 @@ export function connectionSessionSpec(
       recorder = null;
       release();
     },
+  };
+}
+
+type InventoryDevice = ReturnType<SshInventoryView["getDevice"]>;
+
+/**
+ * VNC (E2): a display session. START carries the browser's viewport and the VNC options; the
+ * password stays server-side like Telnet's. Recording is not built for PitikaEngine VNC yet
+ * (phase E4), so a connection that should be recorded is refused rather than opened unrecorded.
+ */
+function vncSessionSpec(
+  deps: EngineConnectionDeps,
+  actor: SessionActor,
+  connection: Connection,
+  signIn: Connection["signIn"],
+  plan: RemotePlanRef,
+  device: InventoryDevice,
+  credentialId: string | null,
+): EngineSessionSpec {
+  const now = deps.now ?? Date.now;
+  if (deps.recordings?.wants("vnc", connection.options, "asciicast") === true) {
+    throw badRequest(
+      "This VNC connection should be recorded, and PitikaEngine cannot record VNC yet (phase E4). Set the connection's Engine to Classic, or turn recording off for it.",
+      "recording_unsupported",
+    );
+  }
+  const options = ConnectionOptionsSchemas.vnc.parse(plan.options);
+  const info: TunnelSession = {
+    id: uuidv7(now()),
+    protocol: plan.protocol,
+    connectionId: connection.id,
+    deviceId: device.id,
+    deviceName: device.name,
+    host: device.host,
+    port: connection.port,
+    userId: actor.userId,
+    username: actor.username,
+    state: "pending",
+    createdAt: nowIso(now()),
+    readyAt: null,
+    jumpHost: null,
+    sftpOpen: false,
+    recording: false,
+    engine: "pitika",
+  };
+  const detail: Record<string, unknown> = {
+    host: plan.host,
+    port: plan.port,
+    remoteUser: plan.username,
+    signIn,
+    ...(options.readOnly ? { viewOnly: true } : {}),
+  };
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    if (credentialId?.startsWith(EPHEMERAL_PREFIX) === true) deps.releaseCredential?.(credentialId);
+  };
+  return {
+    protocol: plan.protocol,
+    info,
+    clipboard: plan.clipboard && options.clipboard,
+    viewOnly: options.readOnly,
+    audit: { deviceId: device.id, target: `connection:${connection.id}`, detail },
+    buildStart: (client: EngineClientInfo) => {
+      let password: string | null;
+      try {
+        password = runInVaultSession(actor.authSessionId, () => passwordFor(plan, deps.readSecret));
+      } catch (error) {
+        if (error instanceof VaultLockedError) {
+          throw new HttpError(423, "vault_locked", VAULT_LOCKED_MESSAGE);
+        }
+        throw error;
+      }
+      return {
+        protocol: plan.protocol,
+        host: plan.host,
+        port: plan.port,
+        username: plan.username,
+        password,
+        width: client.width,
+        height: client.height,
+        dpi: client.dpi,
+        connectTimeoutMs: deps.connectTimeoutMs,
+        options: {
+          colorDepth: options.colorDepth,
+          readOnly: options.readOnly,
+          cursor: options.cursor,
+          ...(options.clipboardEncoding !== undefined
+            ? { clipboardEncoding: options.clipboardEncoding }
+            : {}),
+          ...(options.jpegQuality !== undefined ? { jpegQuality: options.jpegQuality } : {}),
+          ...(options.remoteResize === true ? { remoteResize: true } : {}),
+        },
+      };
+    },
+    onClose: release,
   };
 }

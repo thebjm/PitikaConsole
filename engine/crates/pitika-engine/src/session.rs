@@ -2,7 +2,7 @@
 
 use crate::config::StartConfig;
 use crate::output::Output;
-use crate::{demo, rdp, telnet};
+use crate::{demo, rdp, telnet, vnc};
 use pitika_protocol::{read_frame, Message};
 use std::io;
 use std::process::ExitCode;
@@ -38,6 +38,7 @@ pub fn serve(config: StartConfig, out: Output, inbox: Inbox) -> Outcome {
         "demo" => demo::run(&config, &out, &inbox),
         "rdp" => rdp::run(&config, &out, &inbox),
         "telnet" => telnet::run(&config, &out, &inbox),
+        "vnc" => vnc::run(&config, &out, &inbox),
         other => Err(SessionError::new(
             "unsupported_protocol",
             format!("PitikaEngine cannot open {other} sessions yet."),

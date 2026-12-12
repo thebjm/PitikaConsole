@@ -58,15 +58,17 @@ engine:
         node-version-file: .nvmrc
         cache: pnpm
 
-    - name: Real Telnet server for the Telnet tests (busybox telnetd)
+    - name: Real Telnet and VNC servers for the engine tests
       run: |
         sudo apt-get update
-        sudo apt-get install -y busybox-static
+        sudo apt-get install -y busybox-static tigervnc-standalone-server x11vnc xvfb
 
     - name: Server ⇄ real engine tests
       env:
         PITIKA_TEST_ENGINE_BIN: ${{ github.workspace }}/engine/target/release/pitika-engine
         PITIKA_TEST_BUSYBOX: /usr/bin/busybox
+        PITIKA_TEST_XVNC: /usr/bin/Xvnc
+        PITIKA_TEST_X11VNC: /usr/bin/x11vnc
       run: |
         pnpm install --frozen-lockfile
         pnpm build:shared
@@ -75,3 +77,9 @@ engine:
 
 The last step runs the server's engine tests against the binary built in the same job, so the
 "REAL pitika-engine binary" tests run on every PR instead of being skipped.
+
+From E2 the same job also installs TigerVNC (`Xvnc`) and `x11vnc` with `Xvfb`, so the real VNC
+tests in `apps/server/src/pitikaengine/vnc.integration.test.ts` run too (they are skipped when `Xvnc`/`x11vnc`
+are neither on `PATH` nor given by `PITIKA_TEST_XVNC`/`PITIKA_TEST_X11VNC`). The pixel-by-pixel checker
+`engine/scripts/vnc_check.py` is a manual tool (needs `python3-pil` and `python3-tk`) and is not
+part of CI.

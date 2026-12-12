@@ -694,6 +694,16 @@ export const ConnectionOptionsSchemas = {
      */
     clipboardEncoding: z.enum(VNC_CLIPBOARD_ENCODINGS).optional(),
     /**
+     * PitikaEngine only: JPEG quality 0–9 for photo-like areas (Tight encoding). Unset = lossless
+     * only, which looks exact but needs more bandwidth.
+     */
+    jpegQuality: z.number().int().min(0).max(9).optional(),
+    /**
+     * PitikaEngine only: ask the VNC server to change its screen size to fit the tab (when the
+     * server allows it). Off = keep the server's size and scale the picture in the browser.
+     */
+    remoteResize: z.boolean().optional(),
+    /**
      * Record this connection's sessions (Phase 6). Only admins may change it, and it only takes
      * effect when the global recording mode is "per-connection" (or "all", which records every
      * session anyway). SSH records terminal output only, never keystrokes.
