@@ -238,6 +238,7 @@ for RDP carries `host`, `port`, `username` (may be `DOMAIN\user` or a UPN), `pas
 | `clipboard`                                                                                                                           | bool (default true)           | Clipboard both ways (CLIPRDR): text (CF_UNICODETEXT, then CF_TEXT; at most 1 MiB) and, since E4, pictures (CF_DIB/CF_DIBV5 ⇄ PNG; at most 8 MiB / 16 megapixels). |
 | `drive`                                                                                                                               | `{path, name}` (E4)           | Share the server folder `path` with the computer as a drive called `name` (RDPDR, MS-RDPEFS). Set by the server, never by the browser.                            |
 | `audio`                                                                                                                               | bool (E4)                     | Play the computer's sound in the browser (RDPSND, PCM 44.1/22.05 kHz stereo 16-bit) as `AUDIO` messages.                                                          |
+| `console`                                                                                                                             | bool (default false)          | Administrative console session, like `mstsc /admin`: sends Client Cluster Data with session 0.                                                                    |
 | `readOnly`                                                                                                                            | bool                          | No input is sent (RDP connections have no view-only option today; honoured if sent).                                                                              |
 | `enableWallpaper`, `enableTheming`, `enableFontSmoothing`, `enableFullWindowDrag`, `enableDesktopComposition`, `enableMenuAnimations` | bool (default false)          | RDP performance flags, as in the Classic options.                                                                                                                 |
 
@@ -254,7 +255,7 @@ Errors: `auth_failed` (NLA refused the user name, password or domain), `security
 `redirect_unsupported` (server redirection / RD Connection Broker), `connection_lost`, `protocol`,
 `bad_start`. A session the computer ends (log off, disconnect by an administrator) closes with
 `BYE`. The server refuses before starting the engine (HTTP 400): `security_unsupported`
-(Security mode RDP). The console (admin) session opens with a `notice`. `drive_failed`: the drive
+(Security mode RDP). `drive_failed`: the drive
 folder could not be created or is missing.
 
 Shared drive (E4, same behaviour as the Classic engine): the server creates
