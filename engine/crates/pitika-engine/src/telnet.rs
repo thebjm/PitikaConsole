@@ -445,7 +445,7 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn connect(config: &StartConfig) -> Result<TcpStream, SessionError> {
+pub(crate) fn connect(config: &StartConfig) -> Result<TcpStream, SessionError> {
     let target = format!("{}:{}", config.host, config.port);
     if config.host.is_empty() || config.port == 0 {
         return Err(SessionError::new(

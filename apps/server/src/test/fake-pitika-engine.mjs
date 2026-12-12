@@ -42,6 +42,22 @@ function onMessage(message) {
       );
       return;
     }
+    if (start.protocol === "vnc") {
+      // Display session: say what START carried (as clipboard text), never the password itself.
+      send(0x02, JSON.stringify({ kind: "display" }));
+      const has = typeof start.password === "string" && start.password !== "" ? "received" : "none";
+      send(
+        0x24,
+        Buffer.concat([
+          Buffer.of(0),
+          Buffer.from(
+            `FAKE vnc ${start.host}:${start.port} password=${has} size=${start.width}x${start.height} ` +
+              `options=${JSON.stringify(start.options)}`,
+          ),
+        ]),
+      );
+      return;
+    }
     send(0x05, JSON.stringify({ level: "info", message: "fake log line" }));
     send(0x02, JSON.stringify({ kind: "display" }));
     send(0x10, Buffer.from([0x01, 0x00, 0x00, 0xc8])); // SIZE 256x200

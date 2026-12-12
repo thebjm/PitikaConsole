@@ -104,6 +104,28 @@ export function pitikaTerminalPanelRequest(
   };
 }
 
+/**
+ * Panel request for a graphical session carried by PitikaEngine (VNC connections whose Engine is
+ * "PitikaEngine (beta)"): drawn by @pitikaconsole/display in a display sub-tab.
+ */
+export function pitikaDisplayPanelRequest(
+  device: Device,
+  connection: Connection,
+): OpenPanelRequest {
+  return {
+    id: `display:${connection.id}:${String(Date.now())}`,
+    component: "display",
+    title: `${PROTOCOL_LABELS[connection.protocol]}: ${device.name}`,
+    params: {
+      connectionId: connection.id,
+      label: connectionLabel(device, connection),
+      engine: "pitika",
+      protocol: connection.protocol,
+      viewOnly: connection.options.readOnly === true,
+    },
+  };
+}
+
 /** Panel request for a new web sub-tab (device web UI through the reverse proxy). */
 export function webPanelRequest(device: Device, connection: Connection): OpenPanelRequest {
   return {
@@ -122,7 +144,9 @@ export function connectPanelRequest(
   if (!isProtocolAvailable(connection.protocol)) return null;
   if (connection.protocol === "ssh") return sshPanelRequest(device, connection);
   if (usesPitikaEngine(connection.protocol, connection.options)) {
-    return pitikaTerminalPanelRequest(device, connection);
+    return connection.protocol === "telnet"
+      ? pitikaTerminalPanelRequest(device, connection)
+      : pitikaDisplayPanelRequest(device, connection);
   }
   if (isRemoteProtocol(connection.protocol)) return remotePanelRequest(device, connection);
   if (connection.protocol === "web") return webPanelRequest(device, connection);

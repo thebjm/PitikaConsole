@@ -38,6 +38,8 @@ export interface EngineSessionSpec {
   /** Connection sessions appear in GET /sessions; the demo does not. */
   info: TunnelSession | null;
   clipboard: boolean;
+  /** View-only: keyboard, mouse and clipboard from the browser are dropped here too. */
+  viewOnly?: boolean;
   /**
    * START fields (host, port, username, password, options ...). Called once the browser is
    * attached; may throw HttpError (e.g. vault locked). The object is written to the engine's
@@ -554,6 +556,12 @@ export class EngineSessionManager {
     }
     if (!ENGINE_BROWSER_MAY_SEND.has(opcode)) return;
     if (opcode === ENGINE_OP.clipboard && !record.spec.clipboard) return;
+    if (
+      record.spec.viewOnly === true &&
+      (opcode === ENGINE_OP.key || opcode === ENGINE_OP.mouse || opcode === ENGINE_OP.clipboard)
+    ) {
+      return;
+    }
     if (record.state !== "ready") return;
     const now = this.now();
     if (now - record.lastTouch > TOUCH_EVERY_MS) {

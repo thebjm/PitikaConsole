@@ -123,9 +123,19 @@ export function ProtocolOptionsFields({
         </SelectField>
         {str("engine") === "pitika" ? (
           <p className="self-end text-xs text-slate-500 sm:col-span-2" data-testid="engine-hint">
-            PitikaEngine is PitikaConsole&apos;s own engine (beta). This connection opens in the
-            same terminal as SSH, using the font and colours from Settings; font size, colour scheme
-            and scrollback below apply to Classic only.
+            {protocol === "vnc" ? (
+              <>
+                PitikaEngine is PitikaConsole&apos;s own engine (beta). This connection opens in
+                PitikaConsole&apos;s own VNC viewer. Sessions on PitikaEngine cannot be recorded
+                yet: use Classic for connections that must be recorded.
+              </>
+            ) : (
+              <>
+                PitikaEngine is PitikaConsole&apos;s own engine (beta). This connection opens in the
+                same terminal as SSH, using the font and colours from Settings; font size, colour
+                scheme and scrollback below apply to Classic only.
+              </>
+            )}
           </p>
         ) : null}
       </>
@@ -517,9 +527,31 @@ export function ProtocolOptionsFields({
           <option value="UTF-16">UTF-16</option>
           <option value="CP1252">Windows-1252</option>
         </SelectField>
+        {str("engine") === "pitika" ? (
+          <SelectField
+            label="Picture quality"
+            value={num("jpegQuality")}
+            onChange={(e) => {
+              set("jpegQuality", e.target.value === "" ? undefined : Number(e.target.value));
+            }}
+          >
+            <option value="">Exact (lossless, default)</option>
+            <option value="8">High (JPEG for photos)</option>
+            <option value="5">Medium (less bandwidth)</option>
+            <option value="2">Low (slow networks)</option>
+          </SelectField>
+        ) : null}
         <div className="space-y-2 sm:col-span-3">
           {check("clipboard", "Clipboard sharing", true)}
           {check("readOnly", "View only (no keyboard or mouse)", false)}
+          {str("engine") === "pitika"
+            ? check(
+                "remoteResize",
+                "Resize the remote screen to fit the tab",
+                false,
+                "PitikaEngine only, when the VNC server allows it. Off: the picture is scaled to fit.",
+              )
+            : null}
           {record}
         </div>
       </fieldset>

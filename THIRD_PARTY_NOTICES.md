@@ -178,20 +178,85 @@ statically linked with these crates from crates.io, at the versions pinned in `e
 Where a crate offers a choice of licences, PitikaConsole uses it under the MIT licence; the MIT
 text below applies, with each crate's own copyright line.
 
-| Crate          | Version | Licence (offered) | Copyright                                   | Source                                     |
-| -------------- | ------- | ----------------- | ------------------------------------------- | ------------------------------------------ |
-| serde_json     | 1.0.157 | MIT OR Apache-2.0 | Erick Tryzelaar, David Tolnay               | https://github.com/serde-rs/json           |
-| serde_core     | 1.0.230 | MIT OR Apache-2.0 | Erick Tryzelaar, David Tolnay               | https://github.com/serde-rs/serde          |
-| itoa           | 1.0.19  | MIT OR Apache-2.0 | David Tolnay                                | https://github.com/dtolnay/itoa            |
-| zmij           | 1.0.23  | MIT               | David Tolnay                                | https://github.com/dtolnay/zmij            |
-| memchr         | 2.8.4   | MIT OR Unlicense  | Copyright (c) 2015 Andrew Gallant           | https://github.com/BurntSushi/memchr       |
-| regex          | 1.13.2  | MIT OR Apache-2.0 | The Rust Project Developers, Andrew Gallant | https://github.com/rust-lang/regex         |
-| regex-automata | 0.4.19  | MIT OR Apache-2.0 | The Rust Project Developers, Andrew Gallant | https://github.com/rust-lang/regex         |
-| regex-syntax   | 0.8.12  | MIT OR Apache-2.0 | The Rust Project Developers, Andrew Gallant | https://github.com/rust-lang/regex         |
-| aho-corasick   | 1.1.5   | MIT OR Unlicense  | Andrew Gallant                              | https://github.com/BurntSushi/aho-corasick |
+| Crate            | Version | Licence (offered)         | Copyright                                                   | Source                                      |
+| ---------------- | ------- | ------------------------- | ----------------------------------------------------------- | ------------------------------------------- |
+| serde_json       | 1.0.157 | MIT OR Apache-2.0         | Erick Tryzelaar, David Tolnay                               | https://github.com/serde-rs/json            |
+| serde_core       | 1.0.230 | MIT OR Apache-2.0         | Erick Tryzelaar, David Tolnay                               | https://github.com/serde-rs/serde           |
+| itoa             | 1.0.19  | MIT OR Apache-2.0         | David Tolnay                                                | https://github.com/dtolnay/itoa             |
+| zmij             | 1.0.23  | MIT                       | David Tolnay                                                | https://github.com/dtolnay/zmij             |
+| memchr           | 2.8.4   | MIT OR Unlicense          | Copyright (c) 2015 Andrew Gallant                           | https://github.com/BurntSushi/memchr        |
+| regex            | 1.13.2  | MIT OR Apache-2.0         | The Rust Project Developers, Andrew Gallant                 | https://github.com/rust-lang/regex          |
+| regex-automata   | 0.4.19  | MIT OR Apache-2.0         | The Rust Project Developers, Andrew Gallant                 | https://github.com/rust-lang/regex          |
+| regex-syntax     | 0.8.12  | MIT OR Apache-2.0         | The Rust Project Developers, Andrew Gallant                 | https://github.com/rust-lang/regex          |
+| aho-corasick     | 1.1.5   | MIT OR Unlicense          | Andrew Gallant                                              | https://github.com/BurntSushi/aho-corasick  |
+| flate2           | 1.1.11  | MIT OR Apache-2.0         | Copyright (c) 2014-2026 Alex Crichton                       | https://github.com/rust-lang/flate2-rs      |
+| miniz_oxide      | 0.9.1   | MIT OR Zlib OR Apache-2.0 | Copyright (c) 2017 Frommi; 2017-2024 oyvindln               | https://github.com/Frommi/miniz_oxide       |
+| adler2           | 2.0.1   | 0BSD OR MIT OR Apache-2.0 | Copyright (C) Jonas Schievink                               | https://github.com/oyvindln/adler2          |
+| simd-adler32     | 0.3.10  | MIT                       | Copyright (c) 2021 Marvin Countryman                        | https://github.com/mcountryman/simd-adler32 |
+| crc32fast        | 1.5.6   | MIT OR Apache-2.0         | Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors | https://github.com/srijs/rust-crc32fast     |
+| jpeg-decoder     | 0.3.2   | MIT OR Apache-2.0         | Copyright (c) 2016 The jpeg-decoder Developers              | https://github.com/image-rs/jpeg-decoder    |
+| rustls           | 0.23.49 | Apache-2.0 OR ISC OR MIT  | Copyright (c) 2016 Joseph Birr-Pixton                       | https://github.com/rustls/rustls            |
+| rustls-pki-types | 1.16.0  | MIT OR Apache-2.0         | Copyright (c) 2023 Dirkjan Ochtman                          | https://github.com/rustls/pki-types         |
+| zeroize          | 1.9.2   | Apache-2.0 OR MIT         | Copyright (c) 2018-2026 The RustCrypto Project Developers   | https://github.com/RustCrypto/utils         |
+| cfg-if           | 1.0.5   | MIT OR Apache-2.0         | Copyright (c) 2014 Alex Crichton                            | https://github.com/rust-lang/cfg-if         |
+| once_cell        | 1.21.4  | MIT OR Apache-2.0         | Aleksey Kladov                                              | https://github.com/matklad/once_cell        |
+| getrandom        | 0.2.17  | MIT OR Apache-2.0         | Copyright (c) 2018-2024 The rust-random Project Developers  | https://github.com/rust-random/getrandom    |
+| libc             | 0.2.191 | MIT OR Apache-2.0         | Copyright (c) The Rust Project Developers                   | https://github.com/rust-lang/libc           |
 
 The Rust standard library is compiled into the program as well (MIT OR Apache-2.0,
 https://github.com/rust-lang/rust).
+
+Added in E2 (VNC): the crates above from `flate2` down. Four more crates are used under the licence
+they offer, which is not MIT:
+
+| Crate         | Version  | Licence            | Copyright                                                                                               | Source                                       |
+| ------------- | -------- | ------------------ | ------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| ring          | 0.17.14  | ISC AND Apache-2.0 | Copyright 2015-2025 Brian Smith; parts from BoringSSL (Apache-2.0 / ISC, noted at the top of each file) | https://github.com/briansmith/ring           |
+| rustls-webpki | 0.103.17 | ISC                | Copyright 2015 Brian Smith                                                                              | https://github.com/rustls/webpki             |
+| untrusted     | 0.9.0    | ISC                | Copyright 2015-2016 Brian Smith                                                                         | https://github.com/briansmith/untrusted      |
+| subtle        | 2.6.1    | BSD-3-Clause       | Copyright (c) 2016-2024 Isis Agora Lovecruft; 2016-2017 Henry de Valence                                | https://github.com/dalek-cryptography/subtle |
+
+The Apache License 2.0 is at https://www.apache.org/licenses/LICENSE-2.0 (see section 1). The ISC and BSD-3-Clause texts follow.
+
+```text
+ISC License
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without
+fee is hereby granted, provided that the above copyright notice and this permission notice appear
+in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHORS DISCLAIM ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHORS BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE
+OF THIS SOFTWARE.
+```
+
+```text
+BSD 3-Clause License (subtle)
+
+Redistribution and use in source and binary forms, with or without modification, are permitted
+provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions
+   and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of
+   conditions and the following disclaimer in the documentation and/or other materials provided
+   with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors may be used to
+   endorse or promote products derived from this software without specific prior written
+   permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
+IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
+OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ```text
 MIT License
