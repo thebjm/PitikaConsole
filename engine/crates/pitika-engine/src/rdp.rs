@@ -4,8 +4,12 @@
 //! (the Microsoft RDP protocol as a library, MIT/Apache-2.0); phase E6 adds PitikaRDP, written in
 //! house from Microsoft's published specifications. Both implement this trait, so the rest of the
 //! engine (display protocol, input, clipboard, recording) does not change when the backend does.
-//! Until a backend is compiled in, RDP sessions fail with a clear message and PitikaConsole keeps
-//! using the Classic engine for RDP.
+//! Without a backend compiled in, RDP sessions fail with a clear message (`rdp_unavailable`).
+
+mod clipboard;
+mod ironrdp;
+mod keys;
+mod tls;
 
 use crate::config::StartConfig;
 use crate::output::Output;
@@ -14,7 +18,6 @@ use pitika_protocol::Message;
 
 /// What an RDP backend must provide. Screen updates go out as display messages
 /// (`SIZE`, `RECT_*`, `CURSOR`, `FRAME_END`); input arrives as `KEY`/`MOUSE`/`RESIZE`/`CLIPBOARD`.
-#[allow(dead_code)] // Implemented by the E3/E6 backends.
 pub trait RdpBackend: Send {
     /// Short name shown in `--capabilities`, e.g. "ironrdp" or "pitikardp".
     fn name(&self) -> &'static str;
@@ -30,13 +33,18 @@ pub trait RdpBackend: Send {
     /// the server ended the session.
     fn poll(&mut self, out: &Output, budget: usize) -> Result<bool, SessionError>;
 
+    /// Why the session ended, once `poll` returned false (shown to the user).
+    fn end_message(&self) -> Option<String> {
+        None
+    }
+
     /// Clean disconnect.
     fn disconnect(&mut self);
 }
 
 /// The backend compiled into this build, if any.
 pub fn backend() -> Option<Box<dyn RdpBackend>> {
-    None
+    Some(Box::new(ironrdp::IronRdp::new()))
 }
 
 pub fn backend_name() -> Option<&'static str> {
@@ -52,16 +60,35 @@ pub fn run(config: &StartConfig, out: &Output, inbox: &Inbox) -> Outcome {
     };
     backend.connect(config, out)?;
     loop {
-        match inbox.recv_timeout(std::time::Duration::from_millis(5)) {
-            Ok(Message::Stop) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                backend.disconnect();
-                return Ok("closed".into());
+        // Handle everything the browser sent, then read the server (poll waits briefly).
+        loop {
+            match inbox.try_recv() {
+                Ok(Message::Stop) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    backend.disconnect();
+                    return Ok("Session ended.".into());
+                }
+                Ok(message) => {
+                    if let Err(e) = backend.input(&message, out) {
+                        backend.disconnect();
+                        return Err(e);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
             }
-            Ok(message) => backend.input(&message, out)?,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
         }
-        if !backend.poll(out, 64)? {
-            return Ok("The computer ended the session.".into());
+        match backend.poll(out, 64) {
+            Ok(true) => {}
+            Ok(false) => {
+                let message = backend
+                    .end_message()
+                    .unwrap_or_else(|| "The computer ended the session.".into());
+                backend.disconnect();
+                return Ok(message);
+            }
+            Err(e) => {
+                backend.disconnect();
+                return Err(e);
+            }
         }
     }
 }

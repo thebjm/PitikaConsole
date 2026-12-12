@@ -40,6 +40,8 @@ export interface EngineSessionSpec {
   clipboard: boolean;
   /** View-only: keyboard, mouse and clipboard from the browser are dropped here too. */
   viewOnly?: boolean;
+  /** Shown on the tab once the session is ready (e.g. options PitikaEngine leaves out for now). */
+  notice?: string;
   /**
    * START fields (host, port, username, password, options ...). Called once the browser is
    * attached; may throw HttpError (e.g. vault locked). The object is written to the engine's
@@ -497,6 +499,7 @@ export class EngineSessionManager {
           kind,
           clipboard: record.spec.clipboard,
           recording: record.spec.info?.recording ?? false,
+          ...(record.spec.notice !== undefined ? { notice: record.spec.notice } : {}),
         });
         return;
       }

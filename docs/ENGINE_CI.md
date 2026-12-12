@@ -83,3 +83,29 @@ tests in `apps/server/src/pitikaengine/vnc.integration.test.ts` run too (they ar
 are neither on `PATH` nor given by `PITIKA_TEST_XVNC`/`PITIKA_TEST_X11VNC`). The pixel-by-pixel checker
 `engine/scripts/vnc_check.py` is a manual tool (needs `python3-pil` and `python3-tk`) and is not
 part of CI.
+
+From E3 the real RDP tests in `apps/server/src/pitikaengine/rdp.integration.test.ts` are opt-in:
+they run only when `PITIKA_TEST_RDP_PORT`, `PITIKA_TEST_RDP_USER` and `PITIKA_TEST_RDP_PASSWORD`
+point at a running RDP server. To run them in the same job, add a step before "Server ⇄ real
+engine tests" that starts FreeRDP's shadow server (Apache-2.0, test-only, not shipped) with NLA
+on a virtual X display, and add the three variables to that step's `env`:
+
+```yaml
+- name: Real RDP server (FreeRDP shadow, NLA) for the engine tests
+  run: |
+    sudo apt-get install -y freerdp3-shadow-x11 winpr3-utils xterm
+    winpr-hash3 -u rdptest -p Pitika-E3-test1 -f sam > "$RUNNER_TEMP/sam"
+    Xvfb :20 -screen 0 1024x768x24 &
+    sleep 1
+    DISPLAY=:20 xterm -e sleep 3600 &
+    DISPLAY=:20 freerdp-shadow-cli3 /port:3390 /sec:nla /sam-file:"$RUNNER_TEMP/sam" &
+    sleep 3
+
+# and in "Server ⇄ real engine tests" → env:
+#   PITIKA_TEST_RDP_PORT: "3390"
+#   PITIKA_TEST_RDP_USER: rdptest
+#   PITIKA_TEST_RDP_PASSWORD: Pitika-E3-test1
+```
+
+The password is a throw-away value for this local test server only. This was run on Muse's test
+machine (Ubuntu 24.04, FreeRDP 3.33.1), not yet on GitHub Actions.

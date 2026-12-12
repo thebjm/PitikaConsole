@@ -42,7 +42,7 @@ function onMessage(message) {
       );
       return;
     }
-    if (start.protocol === "vnc") {
+    if (start.protocol === "vnc" || start.protocol === "rdp") {
       // Display session: say what START carried (as clipboard text), never the password itself.
       send(0x02, JSON.stringify({ kind: "display" }));
       const has = typeof start.password === "string" && start.password !== "" ? "received" : "none";
@@ -51,8 +51,8 @@ function onMessage(message) {
         Buffer.concat([
           Buffer.of(0),
           Buffer.from(
-            `FAKE vnc ${start.host}:${start.port} password=${has} size=${start.width}x${start.height} ` +
-              `options=${JSON.stringify(start.options)}`,
+            `FAKE ${start.protocol} ${start.host}:${start.port} password=${has} size=${start.width}x${start.height} ` +
+              `options=${JSON.stringify(start.options)} user=${start.username}`,
           ),
         ]),
       );

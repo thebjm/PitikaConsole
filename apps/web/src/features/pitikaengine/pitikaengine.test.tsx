@@ -97,7 +97,7 @@ describe("Settings → PitikaEngine (beta)", () => {
   });
 });
 
-function OptionsHarness({ initial, protocol }: { initial: string; protocol: "telnet" | "rdp" }) {
+function OptionsHarness({ initial, protocol }: { initial: string; protocol: "telnet" | "ssh" }) {
   const [json, setJson] = useState(initial);
   return (
     <>
@@ -123,7 +123,7 @@ describe("Engine option", () => {
   });
 
   it("is hidden for protocols PitikaEngine cannot carry yet", () => {
-    render(<OptionsHarness protocol="rdp" initial="{}" />);
+    render(<OptionsHarness protocol="ssh" initial="{}" />);
     expect(screen.queryByLabelText("Engine")).toBeNull();
   });
 });

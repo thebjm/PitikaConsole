@@ -17,7 +17,7 @@ mod clipboard;
 mod decode;
 mod des;
 mod pixel;
-mod tls;
+pub(crate) mod tls;
 
 use crate::config::StartConfig;
 use crate::output::Output;

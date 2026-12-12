@@ -22,7 +22,7 @@ use std::process::ExitCode;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Session protocols this build can serve. `demo` is the built-in test display.
-pub const PROTOCOLS: &[&str] = &["demo", "telnet", "vnc"];
+pub const PROTOCOLS: &[&str] = &["demo", "telnet", "vnc", "rdp"];
 
 fn usage() -> ExitCode {
     eprintln!("usage: pitika-engine session | --version | --capabilities");

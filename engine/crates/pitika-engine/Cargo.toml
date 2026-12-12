@@ -19,3 +19,16 @@ regex.workspace = true
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 jpeg-decoder = { version = "0.3.2", default-features = false }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+# RDP (E3): the IronRDP crates (MIT OR Apache-2.0), used as a library behind `RdpBackend`.
+ironrdp-blocking = "0.12.0"
+ironrdp-connector = "0.12.0"
+ironrdp-session = "0.14.0"
+ironrdp-pdu = "0.11.1"
+ironrdp-graphics = "0.11.1"
+ironrdp-core = { version = "0.3.1", features = ["alloc"] }
+ironrdp-svc = "0.10.1"
+ironrdp-dvc = "0.10.1"
+ironrdp-cliprdr = "0.9.1"
+ironrdp-displaycontrol = "0.11.0"
+x509-cert = { version = "0.3.1", default-features = false }
+rustls-native-certs = "0.8.5"

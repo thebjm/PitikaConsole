@@ -113,6 +113,8 @@ export const EngineStatusSchema = z.object({
   /** Set when state is "closed": a stable code and a message for the user. */
   code: z.string().max(64).optional(),
   message: z.string().max(500).optional(),
+  /** Set with state "ready" when the session opened without something the connection asks for. */
+  notice: z.string().max(500).optional(),
 });
 export type EngineStatus = z.infer<typeof EngineStatusSchema>;
 
@@ -360,7 +362,7 @@ export function decodeEngineMessage(input: Uint8Array): EngineMessage {
  * Protocols PitikaEngine can carry today. A connection of one of these types uses PitikaEngine
  * when its options say `engine: "pitika"`; everything else keeps the Classic engine.
  */
-export const PITIKA_ENGINE_PROTOCOLS: readonly RemoteProtocol[] = ["telnet", "vnc"];
+export const PITIKA_ENGINE_PROTOCOLS: readonly RemoteProtocol[] = ["telnet", "vnc", "rdp"];
 
 /** True when a session on this connection should go through PitikaEngine. */
 export function usesPitikaEngine(protocol: string, options: Record<string, unknown>): boolean {

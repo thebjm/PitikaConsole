@@ -13,7 +13,7 @@ use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureSch
 use std::sync::Arc;
 
 #[derive(Debug)]
-struct AcceptSelfSigned(Arc<CryptoProvider>);
+pub(crate) struct AcceptSelfSigned(pub(crate) Arc<CryptoProvider>);
 
 impl ServerCertVerifier for AcceptSelfSigned {
     fn verify_server_cert(

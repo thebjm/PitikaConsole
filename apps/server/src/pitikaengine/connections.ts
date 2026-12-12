@@ -4,7 +4,7 @@ import {
   PITIKA_ENGINE_PROTOCOLS,
   usesPitikaEngine,
 } from "@pitikaconsole/shared";
-import type { Connection, TunnelSession } from "@pitikaconsole/shared";
+import type { Connection, ConnectionOptions, TunnelSession } from "@pitikaconsole/shared";
 import { HttpError, badRequest } from "../lib/errors.js";
 import { nowIso, uuidv7 } from "../lib/ids.js";
 import type { RecordingService, SshRecorder } from "../recordings/service.js";
@@ -58,6 +58,12 @@ export function connectionSessionSpec(
       "engine_unsupported",
     );
   }
+  if (connection.protocol === "rdp" && connection.options.driveRedirection === true) {
+    throw badRequest(
+      "This RDP connection has “File transfer drive” ticked, and PitikaEngine cannot share a drive yet (phase E4). Untick “File transfer drive” on the connection, or set its Engine to Classic.",
+      "drive_unsupported",
+    );
+  }
   let plan: RemotePlanRef;
   try {
     plan = resolveRemotePlan(deps.inventory, connection, false);
@@ -76,6 +82,9 @@ export function connectionSessionSpec(
   const device = deps.inventory.getDevice(connection.deviceId);
   if (plan.protocol === "vnc") {
     return vncSessionSpec(deps, actor, connection, saved.signIn, plan, device, credentialId);
+  }
+  if (plan.protocol === "rdp") {
+    return rdpSessionSpec(deps, actor, connection, saved.signIn, plan, device, credentialId);
   }
   const options = ConnectionOptionsSchemas.telnet.parse(plan.options);
   const info: TunnelSession = {
@@ -270,6 +279,130 @@ function vncSessionSpec(
             : {}),
           ...(options.jpegQuality !== undefined ? { jpegQuality: options.jpegQuality } : {}),
           ...(options.remoteResize === true ? { remoteResize: true } : {}),
+        },
+      };
+    },
+    onClose: release,
+  };
+}
+
+/**
+ * What an RDP connection asks for that PitikaEngine leaves out for now (the session still opens);
+ * shown to the user as a notice on the tab. Exported for tests.
+ */
+export function rdpNotice(options: ConnectionOptions<"rdp">): string | undefined {
+  const missing: string[] = [];
+  if (options.audio) missing.push("sound");
+  if (options.console) missing.push("the console (admin) session");
+  if (missing.length === 0) return undefined;
+  return `Not yet on PitikaEngine (phase E4): ${missing.join(", ")}. Set the connection's Engine to Classic if you need it.`;
+}
+
+/**
+ * RDP (E3): a display session through the IronRDP backend. Sign-in modes are resolved before this
+ * (Shared, AD pass-through, My credentials, typed), so the credential here is the one the Classic
+ * engine would get; it goes to the engine over stdin and never to the browser. Recording and the
+ * File transfer drive are not built for PitikaEngine RDP yet (phase E4): such connections are
+ * refused rather than opened without them.
+ */
+function rdpSessionSpec(
+  deps: EngineConnectionDeps,
+  actor: SessionActor,
+  connection: Connection,
+  signIn: Connection["signIn"],
+  plan: RemotePlanRef,
+  device: InventoryDevice,
+  credentialId: string | null,
+): EngineSessionSpec {
+  const now = deps.now ?? Date.now;
+  if (deps.recordings?.wants("rdp", connection.options, "asciicast") === true) {
+    throw badRequest(
+      "This RDP session should be recorded, and PitikaEngine cannot record RDP yet (phase E4). Set the connection's Engine to Classic, or stop recording it: untick “Record sessions” on the connection, or, if Recordings → Record sessions is “All sessions”, change it to “Per connection”.",
+      "recording_unsupported",
+    );
+  }
+  const options = ConnectionOptionsSchemas.rdp.parse(plan.options);
+  if (options.security === "rdp") {
+    throw badRequest(
+      "Security mode “RDP” (old Standard RDP Security) is not available on PitikaEngine. Choose Any, NLA or TLS on the connection, or set its Engine to Classic.",
+      "security_unsupported",
+    );
+  }
+  const fixed = options.width !== undefined && options.height !== undefined;
+  const resize = !fixed && (options.resizeMethod ?? "display-update") !== "none";
+  const info: TunnelSession = {
+    id: uuidv7(now()),
+    protocol: plan.protocol,
+    connectionId: connection.id,
+    deviceId: device.id,
+    deviceName: device.name,
+    host: device.host,
+    port: connection.port,
+    userId: actor.userId,
+    username: actor.username,
+    state: "pending",
+    createdAt: nowIso(now()),
+    readyAt: null,
+    jumpHost: null,
+    sftpOpen: false,
+    recording: false,
+    engine: "pitika",
+  };
+  const detail: Record<string, unknown> = {
+    host: plan.host,
+    port: plan.port,
+    remoteUser: plan.username,
+    signIn,
+  };
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    if (credentialId?.startsWith(EPHEMERAL_PREFIX) === true) deps.releaseCredential?.(credentialId);
+  };
+  const domain = plan.domain ?? options.domain?.trim();
+  const notice = rdpNotice(options);
+  return {
+    protocol: plan.protocol,
+    info,
+    clipboard: plan.clipboard && options.clipboard,
+    ...(notice !== undefined ? { notice } : {}),
+    audit: { deviceId: device.id, target: `connection:${connection.id}`, detail },
+    buildStart: (client: EngineClientInfo) => {
+      let password: string | null;
+      try {
+        password = runInVaultSession(actor.authSessionId, () => passwordFor(plan, deps.readSecret));
+      } catch (error) {
+        if (error instanceof VaultLockedError) {
+          throw new HttpError(423, "vault_locked", VAULT_LOCKED_MESSAGE);
+        }
+        throw error;
+      }
+      return {
+        protocol: plan.protocol,
+        host: plan.host,
+        port: plan.port,
+        username: plan.username,
+        password,
+        width: client.width,
+        height: client.height,
+        dpi: client.dpi,
+        connectTimeoutMs: deps.connectTimeoutMs,
+        options: {
+          security: options.security,
+          ignoreCert: options.ignoreCert,
+          certTofu: options.certTofu === true,
+          ...(domain !== undefined && domain !== "" ? { domain } : {}),
+          ...(fixed ? { width: options.width, height: options.height } : {}),
+          resize,
+          colorDepth: options.colorDepth,
+          clipboard: plan.clipboard && options.clipboard,
+          enableWallpaper: options.enableWallpaper === true,
+          enableTheming: options.enableTheming === true,
+          enableFontSmoothing: options.enableFontSmoothing === true,
+          enableFullWindowDrag: options.enableFullWindowDrag === true,
+          enableDesktopComposition: options.enableDesktopComposition === true,
+          enableMenuAnimations: options.enableMenuAnimations === true,
         },
       };
     },
