@@ -12,7 +12,7 @@ edition = "2021"
 license = "Apache-2.0"
 authors = ["Bhaskar J Mudoi <bhaskarmudoi.bjm@gmail.com>"]
 repository = "https://github.com/thebjm/PitikaConsole"
-rust-version = "1.85"
+rust-version = "1.94"
 
 [workspace.dependencies]
 pitika-protocol = { path = "crates/pitika-protocol" }

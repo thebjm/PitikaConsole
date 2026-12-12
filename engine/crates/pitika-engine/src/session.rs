@@ -122,13 +122,14 @@ mod tests {
     }
 
     #[test]
-    fn rdp_reports_missing_backend() {
-        let config =
-            StartConfig::parse(r#"{"v":1,"protocol":"rdp","host":"h","port":3389}"#).unwrap();
+    fn rdp_runs_the_compiled_in_backend() {
+        // The IronRDP backend is compiled in: a bad target fails in the backend, not as
+        // "rdp_unavailable".
+        let config = StartConfig::parse(r#"{"v":1,"protocol":"rdp","host":"h","port":0}"#).unwrap();
         let (_tx, rx) = mpsc::channel();
         let capture = Capture::default();
         let outcome = serve(config, capture.output(), rx);
-        assert_eq!(outcome.unwrap_err().code, "rdp_unavailable");
+        assert_eq!(outcome.unwrap_err().code, "bad_start");
     }
 
     #[test]

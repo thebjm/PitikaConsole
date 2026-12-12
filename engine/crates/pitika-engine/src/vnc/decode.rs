@@ -79,7 +79,7 @@ pub fn image(x: u16, y: u16, w: u16, h: u16, rgba: Vec<u8>, out: &mut Vec<Decode
         return;
     }
     let first = [rgba[0], rgba[1], rgba[2], rgba[3]];
-    if rgba.chunks_exact(4).all(|p| p == first) {
+    if rgba.as_chunks::<4>().0.iter().all(|p| *p == first) {
         out.push(Decoded::Draw(Message::RectFill {
             x,
             y,
@@ -118,7 +118,7 @@ pub fn image(x: u16, y: u16, w: u16, h: u16, rgba: Vec<u8>, out: &mut Vec<Decode
 fn fill(buf: &mut [u8], stride: usize, x: usize, y: usize, w: usize, h: usize, c: [u8; 4]) {
     for row in y..y + h {
         let start = (row * stride + x) * 4;
-        for px in buf[start..start + w * 4].chunks_exact_mut(4) {
+        for px in buf[start..start + w * 4].as_chunks_mut::<4>().0 {
             px.copy_from_slice(&c);
         }
     }
@@ -470,7 +470,12 @@ impl Decoder {
         let mut buf = vec![0u8; w * h * 4];
         match filter {
             0 => {
-                for (px, src) in buf.chunks_exact_mut(4).zip(data.chunks_exact(tbytes)) {
+                for (px, src) in buf
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(data.chunks_exact(tbytes))
+                {
                     px.copy_from_slice(&self.pf.tpixel(src));
                 }
             }
@@ -486,7 +491,7 @@ impl Decoder {
                         }
                     }
                 } else {
-                    for (px, &index) in buf.chunks_exact_mut(4).zip(data.iter()) {
+                    for (px, &index) in buf.as_chunks_mut::<4>().0.iter_mut().zip(data.iter()) {
                         px.copy_from_slice(&colour(usize::from(index)));
                     }
                 }
@@ -600,7 +605,7 @@ fn decode_jpeg(jpeg: &[u8], w: usize, h: usize) -> io::Result<Vec<u8>> {
     let mut rgba = Vec::with_capacity(w * h * 4);
     match info.pixel_format {
         jpeg_decoder::PixelFormat::RGB24 => {
-            for px in pixels.chunks_exact(3) {
+            for px in pixels.as_chunks::<3>().0 {
                 rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
             }
         }

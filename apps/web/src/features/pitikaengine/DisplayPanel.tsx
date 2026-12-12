@@ -80,9 +80,9 @@ async function createSession(
 
 /**
  * A PitikaEngine display sub-tab drawn by @pitikaconsole/display: the built-in test display
- * (Settings → PitikaEngine (beta) → Open test display) or a saved VNC connection whose Engine is
- * PitikaEngine. The picture is scaled to fit the tab; special keys, clipboard, Focus and Full
- * screen work like the Classic remote tab. Credentials never reach the browser.
+ * (Settings → PitikaEngine (beta) → Open test display) or a saved VNC or RDP connection whose
+ * Engine is PitikaEngine. The picture is scaled to fit the tab; special keys, clipboard, Focus
+ * and Full screen work like the Classic remote tab. Credentials never reach the browser.
  */
 export function DisplayPanel({ api, params }: IDockviewPanelProps<DisplayPanelParams>) {
   const demo = params.demo === true;
@@ -96,6 +96,7 @@ export function DisplayPanel({ api, params }: IDockviewPanelProps<DisplayPanelPa
   const clientRef = useRef<DisplayClient | null>(null);
   const [phase, setPhase] = useState<Phase>("starting");
   const [message, setMessage] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [remoteClipboard, setRemoteClipboard] = useState<string | null>(null);
   const [clipText, setClipText] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -118,6 +119,7 @@ export function DisplayPanel({ api, params }: IDockviewPanelProps<DisplayPanelPa
     const surface = new CanvasSurface(canvas);
     setPhase("starting");
     setMessage(null);
+    setNotice(null);
     setCursor("default");
     const size = viewportSize(viewport);
     const onShortcut = (event: KeyboardEvent) => {
@@ -142,7 +144,10 @@ export function DisplayPanel({ api, params }: IDockviewPanelProps<DisplayPanelPa
           surface,
           onStatus: (status: EngineStatus) => {
             if (status.state === "connecting") setPhase("connecting");
-            if (status.state === "ready") setPhase("ready");
+            if (status.state === "ready") {
+              setPhase("ready");
+              setNotice(status.notice ?? null);
+            }
             if (status.state === "closed") {
               setPhase("closed");
               setMessage(status.message ?? "Disconnected.");
@@ -269,6 +274,14 @@ export function DisplayPanel({ api, params }: IDockviewPanelProps<DisplayPanelPa
               data-testid="view-only-badge"
             >
               View only
+            </span>
+          ) : null}
+          {notice !== null ? (
+            <span
+              className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+              data-testid="engine-notice"
+            >
+              {notice}
             </span>
           ) : null}
           {demo ? (

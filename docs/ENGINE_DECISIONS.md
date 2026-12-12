@@ -83,3 +83,36 @@ project owner, Bhaskar J Mudoi. Newest at the bottom.
   lossless by default) and _Resize the remote screen to fit the tab_ (`remoteResize`, off by
   default). Existing VNC options (password from the vault, view only, colour depth, cursor,
   clipboard encoding, clipboard on/off) carry across. No database migration.
+
+## Implementation notes (E3 RDP, 2026-12-12)
+
+- The owner said “Start E3 RDP” on 2026-12-12 (about 12:58 IST), right after E2 VNC (PR #41) was
+  merged. One branch and one pull request; the version stays 1.3.1.
+- RDP goes through the IronRDP library (Devolutions, MIT OR Apache-2.0), approved by the owner as
+  a library, behind PitikaEngine's own `RdpBackend` interface (`engine/crates/pitika-engine/src/rdp/`)
+  so the in-house PitikaRDP (E6) can replace it piece by piece. PitikaConsole's own code here is
+  the session loop, option mapping, key/mouse/clipboard translation, certificate handling, error
+  messages and the display-protocol output. No code was taken from guacd, FreeRDP or
+  guacamole-common-js; IronRDP's examples were read only to learn its API.
+- Security: TLS and NLA (CredSSP with NTLM) are offered; Kerberos is not used (no KDC lookup), so
+  domain accounts sign in through NTLM. Standard RDP Security
+  (Security mode “RDP”) is refused: it is the old, weak encryption, and IronRDP does not offer it.
+- Certificates: “Ignore the server certificate” off means a real check (trusted root + host
+  name), which — like Classic — fails on the self-signed certificates most Windows PCs use; the
+  error says to tick the option. Remembering a certificate on first use (`certTofu`) is E4.
+- File transfer drive: **refused** (`drive_unsupported`) rather than opened with a notice. A user
+  who ticked it expects to move files; a session that silently lacks the drive is more confusing
+  than a clear message saying to untick it or use Classic. Same reasoning as recording.
+- Recording: refused as in E2 when recording applies (Recordings → “All sessions”, or the
+  connection's “Record sessions” with “Per connection”), naming both places.
+- Sound and the console (admin) session are not available yet; such connections still open, with
+  a visible notice in the tab (`notice` in the ready status). Printing, multi-monitor, image
+  clipboard, RD Gateway and the RDP graphics pipeline (GFX/H.264) are not offered by PitikaEngine
+  yet (E4/E6); keyboard layout, clipboard normalisation and the `disable*` cache options are
+  ignored.
+- Live resize uses the Display Control channel. xrdp 0.9 applies a resize without the
+  Deactivation-Reactivation sequence, so the engine also accepts a server that simply starts
+  drawing at the new size; if a resize is not confirmed within 4 seconds it asks for the old size
+  back and scales for the rest of the session.
+- The engine's minimum Rust version moved from 1.85 to 1.94 (IronRDP needs it); the pinned
+  toolchain (1.100.1) and the Docker build stage are unchanged. No database migration.

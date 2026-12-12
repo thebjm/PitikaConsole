@@ -123,7 +123,15 @@ export function ProtocolOptionsFields({
         </SelectField>
         {str("engine") === "pitika" ? (
           <p className="self-end text-xs text-slate-500 sm:col-span-2" data-testid="engine-hint">
-            {protocol === "vnc" ? (
+            {protocol === "rdp" ? (
+              <>
+                PitikaEngine is PitikaConsole&apos;s own engine (beta). This connection opens in
+                PitikaConsole&apos;s own RDP viewer (TLS/NLA, keyboard, mouse, text clipboard,
+                resize). Not on PitikaEngine yet: recording and the File transfer drive (such
+                connections are refused), sound and printing. Security mode &ldquo;RDP&rdquo; is not
+                available.
+              </>
+            ) : protocol === "vnc" ? (
               <>
                 PitikaEngine is PitikaConsole&apos;s own engine (beta). This connection opens in
                 PitikaConsole&apos;s own VNC viewer. Sessions on PitikaEngine cannot be recorded
