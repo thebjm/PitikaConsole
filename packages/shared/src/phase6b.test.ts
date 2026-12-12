@@ -220,6 +220,7 @@ describe("app settings", () => {
         loginPasswordPolicy: "moderate",
         masterPasswordPolicy: "moderate",
       },
+      engine: { defaultEngine: "pitika" },
     });
     // Vault auto-lock: whole minutes 0 (never) … 10080, anything else = server default.
     expect(normalizeAppSettings({ security: { vaultIdleMinutes: 0 } }).security).toEqual({

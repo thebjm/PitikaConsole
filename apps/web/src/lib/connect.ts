@@ -85,7 +85,7 @@ export function remotePanelRequest(device: Device, connection: Connection): Open
 
 /**
  * Panel request for a terminal carried by PitikaEngine (Telnet connections whose Engine is set to
- * "PitikaEngine (beta)"): the same xterm.js terminal as SSH.
+ * "PitikaEngine"): the same xterm.js terminal as SSH.
  */
 export function pitikaTerminalPanelRequest(
   device: Device,
@@ -106,7 +106,7 @@ export function pitikaTerminalPanelRequest(
 
 /**
  * Panel request for a graphical session carried by PitikaEngine (VNC connections whose Engine is
- * "PitikaEngine (beta)"): drawn by @pitikaconsole/display in a display sub-tab.
+ * "PitikaEngine"): drawn by @pitikaconsole/display in a display sub-tab.
  */
 export function pitikaDisplayPanelRequest(
   device: Device,

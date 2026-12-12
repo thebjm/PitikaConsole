@@ -122,7 +122,9 @@ async function vncConnection(
     name: "vnc-box",
     host: "127.0.0.1",
     osType: "linux",
-    connections: [{ protocol: "vnc", port, credentialId, options }],
+    connections: [
+      { protocol: "vnc", port, credentialId, options: { engine: "classic", ...options } },
+    ],
   });
   expect(response.statusCode, response.body).toBe(201);
   return response.json<{ connections: { id: string }[] }>().connections[0]?.id ?? "";

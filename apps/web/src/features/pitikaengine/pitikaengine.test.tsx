@@ -26,6 +26,44 @@ const info: EngineInfo = {
   running: 0,
 };
 
+function settingsWith(defaultEngine: "pitika" | "classic") {
+  return {
+    settings: {
+      recordings: {
+        mode: "per-connection",
+        retentionDays: 30,
+        storage: { type: "staging" },
+        maxRecordingMb: null,
+        maxTotalMb: null,
+      },
+      discovery: { allowPublicRanges: false },
+      security: {
+        vaultIdleMinutes: null,
+        loginPasswordPolicy: "moderate",
+        masterPasswordPolicy: "moderate",
+      },
+      engine: { defaultEngine },
+    },
+    recording: {
+      sshAvailable: true,
+      remoteAvailable: false,
+      hint: "",
+      maxRecordingMb: 100,
+      maxTotalMb: 10240,
+      defaultMaxRecordingMb: 100,
+      defaultMaxTotalMb: 10240,
+      stagingDir: "/srv/pitika/data/recordings",
+      remoteStagingDir: null,
+      smbAvailable: false,
+      smbHint: "",
+      pendingTransfers: 0,
+      failedTransfers: 0,
+    },
+    discovery: { maxHosts: 1024, defaultPorts: [22, 80, 3389] },
+    security: { vaultIdleMinutes: 15, defaultVaultIdleMinutes: 15 },
+  };
+}
+
 function wrap(node: ReactNode) {
   return render(
     <QueryClientProvider
@@ -68,7 +106,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Settings → PitikaEngine (beta)", () => {
+describe("Settings → PitikaEngine", () => {
   it("shows the engine status and enables the test display", async () => {
     mockApi({ "GET /api/v1/engine": info });
     wrap(<EngineSection />);
@@ -95,31 +133,121 @@ describe("Settings → PitikaEngine (beta)", () => {
     expect(await screen.findByText("PitikaEngine is not installed on this server.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Open test display" })).toBeDisabled();
   });
+
+  it("shows the default engine for new connections and saves a change to Classic", async () => {
+    const saved: unknown[] = [];
+    mockApi({
+      "GET /api/v1/engine": info,
+      "GET /api/v1/settings": settingsWith("pitika"),
+      "PUT /api/v1/settings": (body: unknown) => {
+        saved.push(body);
+        return { body: settingsWith("classic") };
+      },
+    });
+    wrap(<EngineSection />);
+    expect(screen.getByRole("heading", { name: "PitikaEngine" })).toBeVisible();
+    expect(screen.queryByText(/beta/)).toBeNull();
+    const select = await screen.findByLabelText("Default engine for new connections");
+    await waitFor(() => {
+      expect(select).toHaveValue("pitika");
+    });
+    await userEvent.selectOptions(select, "classic");
+    await waitFor(() => {
+      expect(select).toHaveValue("classic");
+    });
+    expect(saved).toEqual([{ engine: { defaultEngine: "classic" } }]);
+  });
+
+  it("switches existing connections only after the count is confirmed", async () => {
+    const calls: unknown[] = [];
+    mockApi({
+      "GET /api/v1/engine": info,
+      "GET /api/v1/settings": settingsWith("pitika"),
+      "POST /api/v1/engine/switch-existing": (body: unknown) => {
+        calls.push(body);
+        const apply = (body as { apply: boolean }).apply;
+        return { body: { switched: 3, skipped: 1, applied: apply } };
+      },
+    });
+    const confirm = vi
+      .spyOn(window, "confirm")
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    wrap(<EngineSection />);
+    const button = screen.getByRole("button", {
+      name: "Switch existing connections to PitikaEngine…",
+    });
+    // Cancelled: only the count was asked for, nothing changed.
+    await userEvent.click(button);
+    await waitFor(() => {
+      expect(confirm).toHaveBeenCalledTimes(1);
+    });
+    expect(confirm.mock.calls[0]?.[0]).toContain("Switch 3 existing");
+    expect(confirm.mock.calls[0]?.[0]).toContain("1 with Security mode “RDP” stay on Classic");
+    expect(calls).toEqual([{ apply: false }]);
+    // Confirmed: applied.
+    await userEvent.click(button);
+    expect(await screen.findByTestId("engine-switch-result")).toHaveTextContent(
+      "Switched 3 connection(s) to PitikaEngine.",
+    );
+    expect(calls).toEqual([{ apply: false }, { apply: false }, { apply: true }]);
+  });
 });
 
-function OptionsHarness({ initial, protocol }: { initial: string; protocol: "telnet" | "ssh" }) {
+function OptionsHarness({
+  initial,
+  protocol,
+  isNew = false,
+  defaultEngine,
+}: {
+  initial: string;
+  protocol: "telnet" | "ssh" | "vnc" | "rdp";
+  isNew?: boolean;
+  defaultEngine?: "pitika" | "classic";
+}) {
   const [json, setJson] = useState(initial);
   return (
     <>
-      <ProtocolOptionsFields protocol={protocol} optionsJson={json} onChange={setJson} />
+      <ProtocolOptionsFields
+        protocol={protocol}
+        optionsJson={json}
+        onChange={setJson}
+        isNew={isNew}
+        {...(defaultEngine ? { defaultEngine } : {})}
+      />
       <output data-testid="json">{json}</output>
     </>
   );
 }
 
 describe("Engine option", () => {
-  it("is offered for Telnet, Classic by default, and stored in the options", async () => {
+  it("keeps a saved Telnet connection without the option on Classic, and stores a change", async () => {
     render(<OptionsHarness protocol="telnet" initial="{}" />);
     const select = screen.getByLabelText("Engine");
-    expect(select).toHaveValue("");
-    expect(screen.getByRole("option", { name: "Classic (default)" })).toBeInTheDocument();
-    expect(screen.queryByTestId("engine-hint")).toBeNull();
+    expect(select).toHaveValue("classic");
+    expect(screen.getByRole("option", { name: "PitikaEngine" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /beta/ })).toBeNull();
+    expect(screen.getByTestId("engine-hint")).toHaveTextContent("fallback");
     await userEvent.selectOptions(select, "pitika");
     expect(JSON.parse(screen.getByTestId("json").textContent)).toMatchObject({ engine: "pitika" });
     expect(screen.getByTestId("engine-hint")).toHaveTextContent("same terminal as SSH");
-    await userEvent.selectOptions(select, "");
-    // Classic is the default, so the key is removed rather than stored.
-    expect(screen.getByTestId("json").textContent).not.toContain("engine");
+    await userEvent.selectOptions(select, "classic");
+    expect(JSON.parse(screen.getByTestId("json").textContent)).toMatchObject({ engine: "classic" });
+  });
+
+  it("shows PitikaEngine for a new connection by default, or Classic when that is the default", () => {
+    const { unmount } = render(<OptionsHarness protocol="vnc" initial="{}" isNew />);
+    expect(screen.getByLabelText("Engine")).toHaveValue("pitika");
+    expect(screen.getByTestId("engine-hint")).toHaveTextContent("own VNC viewer");
+    unmount();
+    render(<OptionsHarness protocol="rdp" initial="{}" isNew defaultEngine="classic" />);
+    expect(screen.getByLabelText("Engine")).toHaveValue("classic");
+  });
+
+  it("lets a new connection choose Classic explicitly, so the default cannot override it", async () => {
+    render(<OptionsHarness protocol="rdp" initial="{}" isNew />);
+    await userEvent.selectOptions(screen.getByLabelText("Engine"), "classic");
+    expect(JSON.parse(screen.getByTestId("json").textContent)).toMatchObject({ engine: "classic" });
   });
 
   it("is hidden for protocols PitikaEngine cannot carry yet", () => {

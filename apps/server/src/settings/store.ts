@@ -29,9 +29,10 @@ export class SettingsStore {
       recordings: { ...current.recordings, ...patch.recordings },
       discovery: { ...current.discovery, ...patch.discovery },
       security: { ...current.security, ...patch.security },
+      engine: { ...current.engine, ...patch.engine },
     });
     const changed: string[] = [];
-    for (const section of ["recordings", "discovery", "security"] as const) {
+    for (const section of ["recordings", "discovery", "security", "engine"] as const) {
       for (const [key, value] of Object.entries(next[section])) {
         const before = (current[section] as Record<string, unknown>)[key];
         if (JSON.stringify(before) !== JSON.stringify(value)) {

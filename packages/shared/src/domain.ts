@@ -590,9 +590,12 @@ export const WINRM_AUTH_METHODS = ["ntlm", "basic"] as const;
 export type WinrmAuthMethod = (typeof WINRM_AUTH_METHODS)[number];
 
 /**
- * Which engine carries an RDP/VNC/Telnet connection: "classic" (the bundled remote engine, the
- * default) or "pitika" (PitikaEngine, beta). Unset means classic. PitikaConsole only routes a
- * protocol to PitikaEngine once PitikaEngine supports it (PITIKA_ENGINE_PROTOCOLS).
+ * Which engine carries an RDP/VNC/Telnet connection: "classic" (the bundled remote engine) or
+ * "pitika" (PitikaEngine). Unset means classic, so connections saved before PitikaEngine became
+ * the default keep working as they did. New connections get the engine from Settings →
+ * PitikaEngine → Default engine for new connections (PitikaEngine unless changed), stored
+ * explicitly (withDefaultEngine). PitikaConsole only routes a protocol to PitikaEngine once
+ * PitikaEngine supports it (PITIKA_ENGINE_PROTOCOLS).
  */
 export const ENGINE_CHOICES = ["classic", "pitika"] as const;
 export const EngineChoiceSchema = z.enum(ENGINE_CHOICES);

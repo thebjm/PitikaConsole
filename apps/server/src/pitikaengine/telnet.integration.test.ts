@@ -121,7 +121,9 @@ async function telnetConnection(
     name: "telnet-box",
     host: "127.0.0.1",
     osType: "linux",
-    connections: [{ protocol: "telnet", port, credentialId, options }],
+    connections: [
+      { protocol: "telnet", port, credentialId, options: { engine: "classic", ...options } },
+    ],
   });
   expect(response.statusCode, response.body).toBe(201);
   return response.json<{ connections: { id: string }[] }>().connections[0]?.id ?? "";
@@ -167,7 +169,7 @@ async function openTelnet(h: Harness, connectionId: string, cols = 100, rows = 3
 describe.runIf(posix)("Telnet via PitikaEngine with a FAKE engine", () => {
   it("routes only connections set to PitikaEngine, and START carries the vault credential", async () => {
     const h = await harness(fakeEngineBinary());
-    // Classic (no engine option) still goes to the Classic engine path.
+    // Classic still goes to the Classic engine path.
     const classic = await telnetConnection(h, 2323, {});
     const classicSession = await h.admin.post("/api/v1/sessions", { connectionId: classic });
     expect(classicSession.statusCode, classicSession.body).toBe(201);

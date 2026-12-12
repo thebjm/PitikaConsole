@@ -1,9 +1,13 @@
 import type { FastifyPluginCallback } from "fastify";
-import { API_ROUTES, PITIKA_ENGINE_PROTOCOLS } from "@pitikaconsole/shared";
-import type { EngineDemoResponse, EngineInfo } from "@pitikaconsole/shared";
+import {
+  API_ROUTES,
+  PITIKA_ENGINE_PROTOCOLS,
+  SwitchToPitikaRequestSchema,
+} from "@pitikaconsole/shared";
+import type { EngineDemoResponse, EngineInfo, SwitchToPitikaResponse } from "@pitikaconsole/shared";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { isOriginAllowed, parse, requireRole } from "../context.js";
+import { auditFor, isOriginAllowed, parse, requireRole } from "../context.js";
 import { nowIso } from "../lib/ids.js";
 import { actorOf } from "../ssh/routes.js";
 import type { EngineClientInfo } from "./session-manager.js";
@@ -105,6 +109,28 @@ export const engineRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, { 
     });
     void reply.code(201);
     return { sessionId: opened.id, token: opened.token, expiresAt: nowIso(opened.expiresAt) };
+  });
+
+  // Opt-in bulk action: move existing Classic Telnet/VNC/RDP connections to PitikaEngine. The UI
+  // first calls it with apply=false (count for the confirm dialog), then apply=true. Never runs
+  // on its own; new connections already follow Settings → Default engine for new connections.
+  app.post(API_ROUTES.engineSwitchExisting, admin, (request): SwitchToPitikaResponse => {
+    const { apply } = parse(SwitchToPitikaRequestSchema, request.body);
+    const result = ctx.inventory.switchConnectionsToPitika(apply);
+    if (apply) {
+      auditFor(
+        ctx,
+        request,
+      )({
+        action: "engine.switch_existing",
+        result: "success",
+        target: "connections",
+        detail: { switched: result.switched, skipped: result.skipped },
+      });
+      if (result.switched > 0)
+        ctx.hub.broadcast({ type: "inventory.changed", entity: "connection" });
+    }
+    return { switched: result.switched, skipped: result.skipped, applied: apply };
   });
 
   app.get(

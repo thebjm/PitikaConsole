@@ -33,6 +33,7 @@ export const API_ROUTES = {
   /** PitikaEngine: status (admins), the built-in test display and its tunnel. */
   engineInfo: `${API_PREFIX}/engine`,
   engineDemo: `${API_PREFIX}/engine/demo`,
+  engineSwitchExisting: `${API_PREFIX}/engine/switch-existing`,
   engineTunnel: `${API_PREFIX}/tunnels/engine`,
   sftp: `${API_PREFIX}/sftp`,
   hostKeys: `${API_PREFIX}/host-keys`,

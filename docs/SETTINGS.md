@@ -11,6 +11,7 @@ change is written to the audit log.
 | Password complexity    | Sign-in and master password policies            | next password change / sign-in   | `settings.update`                                                       |
 | Two-factor auth ²      | Who must use 2FA (everyone / optional / custom) | next sign-in                     | `settings.mfa_policy.update`                                            |
 | Vault auto-lock        | Idle time before a session's vault locks        | at once                          | `settings.update`                                                       |
+| PitikaEngine           | Default engine for new connections; bulk switch | next new connection / at once    | `settings.update`, `engine.switch_existing`                             |
 | E-mail (SMTP)          | Optional mail for authenticator reset           | at once                          | `settings.mail.update`, `settings.mail.test`                            |
 | AD / LDAP sign-in ¹    | Directory login, group → role mapping           | next sign-in                     | `settings.ldap.update`, `settings.ldap.test`, `settings.ldap.test_user` |
 | HTTPS certificate ¹    | Certificate the built-in HTTPS server uses      | new connections, without restart | `settings.tls.upload`, `settings.tls.self_signed`                       |
@@ -28,6 +29,18 @@ number of minutes up to 10080 = 7 days; 0 = never). **Server default** uses
 The timeout applies to each browser session separately: every person unlocks with their own
 master password (see [USERS_AND_ACCESS.md](USERS_AND_ACCESS.md)). While a session is locked it
 cannot open SSH/RDP/VNC/Telnet sessions that need a saved credential. Sign-in (local and AD/LDAP) and HTTPS keep working.
+
+## PitikaEngine
+
+**Default engine for new connections**: _PitikaEngine_ (default) or _Classic_. New Telnet, VNC
+and RDP connections get it — from Add connection (preselected in the Engine field, can be
+changed), the API, imports and Network discovery. Existing connections keep their engine; one
+saved before 2026-12-12 without an Engine option is Classic. Stored in the `app_settings` row.
+
+**Switch existing connections to PitikaEngine…** shows how many connections would change, asks
+for confirmation, then sets their Engine to PitikaEngine. RDP connections with Security mode
+“RDP” are left on Classic. Never runs on its own. Also on this card: the engine's status and the
+built-in test display.
 
 ## AD / LDAP sign-in
 
