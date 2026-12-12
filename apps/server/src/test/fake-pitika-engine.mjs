@@ -52,10 +52,27 @@ function onMessage(message) {
           Buffer.of(0),
           Buffer.from(
             `FAKE ${start.protocol} ${start.host}:${start.port} password=${has} size=${start.width}x${start.height} ` +
-              `options=${JSON.stringify(start.options)} user=${start.username}`,
+              `options=${JSON.stringify(start.options)} user=${start.username}` +
+              (start.compress === true ? " compress=on" : ""),
           ),
         ]),
       );
+      // A tiny screen (E4: something for a recording to hold): SIZE, one red RECT_FILL, FRAME_END.
+      const size = Buffer.alloc(4);
+      size.writeUInt16BE(64, 0);
+      size.writeUInt16BE(48, 2);
+      send(0x10, size);
+      send(0x12, Buffer.from([0, 0, 0, 0, 0, 64, 0, 48, 255, 0, 0, 255]));
+      send(0x15, Buffer.from([0, 0, 0, 1]));
+      // E4 shared drive: put a file in its Download folder, as Windows would.
+      if (start.options?.drive?.path) {
+        import("node:fs").then((fs) => {
+          fs.writeFileSync(
+            `${start.options.drive.path}/Download/from-windows.txt`,
+            "hello from the fake RDP server\n",
+          );
+        });
+      }
       return;
     }
     send(0x05, JSON.stringify({ level: "info", message: "fake log line" }));

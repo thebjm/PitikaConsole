@@ -116,3 +116,45 @@ project owner, Bhaskar J Mudoi. Newest at the bottom.
   back and scales for the rest of the session.
 - The engine's minimum Rust version moved from 1.85 to 1.94 (IronRDP needs it); the pinned
   toolchain (1.100.1) and the Docker build stage are unchanged. No database migration.
+
+## Implementation notes (E4 Parity, 2026-12-12)
+
+- The owner said “Start E4 Parity” on 2026-12-12 (about 14:54 IST), right after E3 RDP (PR #42)
+  was merged. One branch and one pull request; the version stays 1.3.1; Classic stays the default
+  engine until the owner has confirmed parity on real PCs.
+- **Recording.** The server (not the engine) records PitikaEngine sessions, under the existing
+  Recordings modes, storage targets and retention. Telnet keeps asciicast (`.cast`, the SSH
+  player). VNC and RDP use a new own format, the _PitikaEngine recording_ (`.pitikarec`, format
+  `pitika`, [ENGINE_RECORDING.md](ENGINE_RECORDING.md)): the display messages exactly as sent to
+  the browser, with timestamps. Reason: the server already sees every message, so recording needs
+  no engine changes, works the same for every display protocol and replays with the same drawing
+  code as a live session. Keyboard, mouse, clipboard, sound and files are never recorded, so typed
+  passwords stay out (same principle as Classic's keystroke rule). The `recording_unsupported`
+  refusal is gone. No database migration: the recordings `format` column is plain text, only the
+  TypeScript enum gained `"pitika"`.
+- **File transfer drive.** RDPDR drive redirection through IronRDP (`ironrdp-rdpdr` +
+  `ironrdp-rdpdr-native`, MIT OR Apache-2.0): Windows sees a drive named “PitikaConsole” backed by a
+  fresh per-session folder under `PITIKA_ENGINE_DRIVE_ROOT` (same folder rules as Classic).
+  Upload/download go over the existing engine WebSocket as new `FILE_*` messages that the server
+  handles itself (the engine never sees browser files); uploads land in the top folder, files put
+  in `Download` come back to the browser and are deleted, like Classic. Limits, audit entries and
+  folder clean-up are the Classic ones. The `drive_unsupported` refusal is gone.
+- **Image clipboard.** RDP pictures both ways (CF_DIB/CF_DIBV5 on Windows ⇄ PNG in the browser),
+  converted by PitikaEngine's own PNG/DIB code (no image crate), at most 8 MiB / 16 megapixels; the
+  connection's clipboard-off setting and view-only still block it. VNC stays text-only: the RFB
+  extended clipboard can carry DIB in theory, but TigerVNC (and most servers) only send text.
+- **Sound.** IronRDP's RDPSND client (`ironrdp-rdpsnd`) handles the channel well enough for PCM, so
+  sound is on (the connection's _Sound_ option): PCM 44.1/22.05 kHz stereo, sent to the browser as
+  `AUDIO` and played with Web Audio after the first click or key in the tab (browser rule). No
+  compressed audio codecs yet (more bandwidth than Classic's, about 1.4 Mbit/s while sound plays).
+  Sound is no longer listed in the notice.
+- **Bandwidth.** New lossless `RECT_ZLIB` message (RGB rows with a left-pixel subtraction, then
+  zlib) used by the engine whenever it is smaller than raw pixels, for VNC and RDP alike; text stays
+  pixel-exact. The browser decodes it with PitikaConsole's own inflate (no npm package). On by
+  default; `PITIKA_PITIKAENGINE_COMPRESS=false` turns it off for comparisons. Lossy (JPEG) tiles
+  were not added: the owner asked for lossless text by default, and lossless already gives the big
+  win on desktop content (numbers in the pull request).
+- **Notice.** The amber “Not yet on PitikaEngine” notice now lists only the console (admin)
+  session. Multi-monitor and printing stay out (later), mentioned in the connection form's hint.
+- New dependencies: five Rust crates (above, plus `nix` and `cfg_aliases`, MIT), listed in
+  THIRD_PARTY_NOTICES.md. No npm packages. No Dockerfile change. No database migration.

@@ -11,6 +11,7 @@
 
 mod config;
 mod demo;
+mod image;
 mod output;
 mod rdp;
 mod session;
@@ -23,6 +24,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Session protocols this build can serve. `demo` is the built-in test display.
 pub const PROTOCOLS: &[&str] = &["demo", "telnet", "vnc", "rdp"];
+/// Optional abilities (E4) the server may use: compressed screen updates, the RDP shared drive,
+/// image clipboard and RDP sound.
+pub const FEATURES: &[&str] = &["rectZlib", "rdpDrive", "imageClipboard", "rdpAudio"];
 
 fn usage() -> ExitCode {
     eprintln!("usage: pitika-engine session | --version | --capabilities");
@@ -46,6 +50,7 @@ fn main() -> ExitCode {
                 "protocol": pitika_protocol::PROTOCOL_VERSION,
                 "protocols": PROTOCOLS,
                 "rdpBackend": rdp::backend_name(),
+                "features": FEATURES,
             });
             println!("{caps}");
             ExitCode::SUCCESS

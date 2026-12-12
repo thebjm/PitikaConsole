@@ -427,6 +427,21 @@ crates are used as libraries, behind PitikaEngine's `RdpBackend` interface.
 | zerovec                 | 0.11.9       | Unicode-3.0                       | Copyright © 2020-2024 Unicode, Inc.                                                        | https://github.com/unicode-org/icu4x                                              |
 | zerovec-derive          | 0.11.7       | Unicode-3.0                       | Copyright © 2020-2024 Unicode, Inc.                                                        | https://github.com/unicode-org/icu4x                                              |
 
+Added in E4 (Parity, 2026-12-12): five crates for the RDP shared drive (RDPDR) and sound (RDPSND),
+all used under the MIT licence (the MIT text below applies). No npm packages were added: the
+browser's zlib decoder for compressed screen updates (`packages/display/src/inflate.ts`) and the
+engine's PNG/DIB conversion (`engine/crates/pitika-engine/src/image.rs`) are PitikaConsole's own
+code, written from RFC 1950/1951, the PNG specification and Microsoft's BITMAPINFOHEADER
+documentation.
+
+| Crate                | Version | Licence (offered) | Copyright                                         | Source                                      |
+| -------------------- | ------- | ----------------- | ------------------------------------------------- | ------------------------------------------- |
+| ironrdp-rdpdr        | 0.9.1   | MIT OR Apache-2.0 | Devolutions Inc., Teleport                        | https://github.com/Devolutions/IronRDP      |
+| ironrdp-rdpdr-native | 0.9.1   | MIT OR Apache-2.0 | Devolutions Inc., Teleport                        | https://github.com/Devolutions/IronRDP      |
+| ironrdp-rdpsnd       | 0.11.1  | MIT OR Apache-2.0 | Devolutions Inc., Teleport                        | https://github.com/Devolutions/IronRDP      |
+| nix                  | 0.31.4  | MIT               | Copyright (c) 2015 Carl Lerche + nix-rust Authors | https://github.com/nix-rust/nix             |
+| cfg_aliases          | 0.2.2   | MIT               | Copyright (c) 2020 Katharos Technology            | https://github.com/katharostech/cfg_aliases |
+
 The Apache License 2.0 is at https://www.apache.org/licenses/LICENSE-2.0 (see section 1). The ISC, BSD-3-Clause, Unicode-3.0 and zlib texts follow.
 
 ```text

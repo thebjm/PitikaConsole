@@ -265,7 +265,8 @@ describe.runIf(realBinary !== null)("REAL pitika-engine binary: built-in test di
     const t = await openDemo(h, 320, 240);
     await t.until(() => t.messages.some((m) => m.type === "frameEnd"), "first frame");
     expect(t.messages.find((m) => m.type === "size")).toMatchObject({ width: 320, height: 240 });
-    expect(t.messages.some((m) => m.type === "rectRaw")).toBe(true);
+    // E4: pictures come compressed (RECT_ZLIB) when that is smaller, raw otherwise.
+    expect(t.messages.some((m) => m.type === "rectRaw" || m.type === "rectZlib")).toBe(true);
     expect(t.messages.some((m) => m.type === "rectFill")).toBe(true);
 
     t.send({ type: "clipboard", kind: 0, data: new TextEncoder().encode("ping") });

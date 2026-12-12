@@ -19,7 +19,8 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const MAX_FRAME_LEN: usize = 16 * 1024 * 1024;
 
 /// Opcodes. Grouped by range: 0x0_ control, 0x1_ display output, 0x2_ input and shared,
-/// 0x3_ terminal and keep-alive. 0x40-0x4F (files) and 0x50-0x5F (audio) are reserved.
+/// 0x3_ terminal and keep-alive, 0x5_ audio. 0x40-0x4F (files) are used only between the server
+/// and the browser (the engine never sees them).
 pub mod op {
     pub const START: u8 = 0x01;
     pub const READY: u8 = 0x02;
@@ -36,6 +37,8 @@ pub mod op {
     pub const CURSOR: u8 = 0x14;
     pub const FRAME_END: u8 = 0x15;
     pub const BELL: u8 = 0x16;
+    /// E4: a rectangle of pixels, compressed (codec `RECT_ZLIB_RGB_SUB`).
+    pub const RECT_ZLIB: u8 = 0x17;
 
     pub const KEY: u8 = 0x20;
     pub const MOUSE: u8 = 0x21;
@@ -48,10 +51,22 @@ pub mod op {
     pub const TERM_RESIZE: u8 = 0x32;
     pub const PING: u8 = 0x3e;
     pub const PONG: u8 = 0x3f;
+
+    /// E4: a block of sound (signed 16-bit little-endian PCM).
+    pub const AUDIO: u8 = 0x50;
 }
 
 /// Clipboard content kinds (`CLIPBOARD` first payload byte).
 pub const CLIPBOARD_TEXT: u8 = 0;
+/// A whole PNG image (E4). Between server and engine always complete; the browser sends large
+/// images to the server in parts (kind 2), which the server joins before the engine sees them.
+pub const CLIPBOARD_PNG: u8 = 1;
+/// Browser → server only: part of a PNG image, more parts follow (the last part is kind 1).
+pub const CLIPBOARD_PNG_PART: u8 = 2;
+
+/// `RECT_ZLIB` codec: opaque pixels as RGB rows, each byte stored as the difference to the same
+/// colour byte of the pixel on its left (the first pixel of a row as is), then zlib (RFC 1950).
+pub const RECT_ZLIB_RGB_SUB: u8 = 1;
 
 /// Mouse button bits (`MOUSE` buttons byte).
 pub mod buttons {
@@ -118,6 +133,15 @@ pub enum Message {
         frame: u32,
     },
     Bell,
+    /// `data` is a zlib stream; decoded it is `width * height * 3` bytes for codec 1.
+    RectZlib {
+        x: u16,
+        y: u16,
+        width: u16,
+        height: u16,
+        codec: u8,
+        data: Vec<u8>,
+    },
 
     /// `keysym` is an X11 keysym; `code` is the browser's `KeyboardEvent.code` (may be empty).
     Key {
@@ -153,6 +177,13 @@ pub enum Message {
     },
     Ping(Vec<u8>),
     Pong(Vec<u8>),
+
+    /// Signed 16-bit little-endian PCM, channels interleaved.
+    Audio {
+        rate: u32,
+        channels: u8,
+        pcm: Vec<u8>,
+    },
 }
 
 /// Why a message could not be decoded.
@@ -264,6 +295,7 @@ impl Message {
             Message::Cursor { .. } => op::CURSOR,
             Message::FrameEnd { .. } => op::FRAME_END,
             Message::Bell => op::BELL,
+            Message::RectZlib { .. } => op::RECT_ZLIB,
             Message::Key { .. } => op::KEY,
             Message::Mouse { .. } => op::MOUSE,
             Message::Resize { .. } => op::RESIZE,
@@ -274,6 +306,7 @@ impl Message {
             Message::TermResize { .. } => op::TERM_RESIZE,
             Message::Ping(_) => op::PING,
             Message::Pong(_) => op::PONG,
+            Message::Audio { .. } => op::AUDIO,
         }
     }
 
@@ -343,6 +376,29 @@ impl Message {
             }
             Message::FrameEnd { frame } | Message::FrameAck { frame } => {
                 out.extend_from_slice(&frame.to_be_bytes())
+            }
+            Message::RectZlib {
+                x,
+                y,
+                width,
+                height,
+                codec,
+                data,
+            } => {
+                for v in [*x, *y, *width, *height] {
+                    put16(&mut out, v);
+                }
+                out.push(*codec);
+                out.extend_from_slice(data);
+            }
+            Message::Audio {
+                rate,
+                channels,
+                pcm,
+            } => {
+                out.extend_from_slice(&rate.to_be_bytes());
+                out.push(*channels);
+                out.extend_from_slice(pcm);
             }
             Message::Key { down, keysym, code } => {
                 out.push(u8::from(*down));
@@ -442,6 +498,19 @@ impl Message {
                 }
             }
             op::FRAME_END => Message::FrameEnd { frame: r.u32()? },
+            op::RECT_ZLIB => Message::RectZlib {
+                x: r.u16()?,
+                y: r.u16()?,
+                width: r.u16()?,
+                height: r.u16()?,
+                codec: r.u8()?,
+                data: r.rest().to_vec(),
+            },
+            op::AUDIO => Message::Audio {
+                rate: r.u32()?,
+                channels: r.u8()?,
+                pcm: r.rest().to_vec(),
+            },
             op::FRAME_ACK => Message::FrameAck { frame: r.u32()? },
             op::KEY => {
                 let down = r.u8()? != 0;
@@ -550,8 +619,10 @@ pub fn browser_may_receive(opcode: u8) -> bool {
             | op::CURSOR
             | op::FRAME_END
             | op::BELL
+            | op::RECT_ZLIB
             | op::CLIPBOARD
             | op::TERM_OUTPUT
+            | op::AUDIO
     )
 }
 
@@ -637,6 +708,23 @@ mod tests {
             Message::TermResize { cols: 80, rows: 24 },
             Message::Ping(b"1".to_vec()),
             Message::Pong(vec![]),
+            Message::RectZlib {
+                x: 3,
+                y: 4,
+                width: 5,
+                height: 6,
+                codec: RECT_ZLIB_RGB_SUB,
+                data: vec![0x78, 0x9c, 1, 2],
+            },
+            Message::Audio {
+                rate: 44_100,
+                channels: 2,
+                pcm: vec![0, 1, 2, 3],
+            },
+            Message::Clipboard {
+                kind: CLIPBOARD_PNG,
+                data: vec![0x89, b'P', b'N', b'G'],
+            },
         ]
     }
 

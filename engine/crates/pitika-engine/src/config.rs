@@ -20,6 +20,8 @@ pub struct StartConfig {
     pub cols: u16,
     pub rows: u16,
     pub connect_timeout: Duration,
+    /// E4: send screen pixels compressed (RECT_ZLIB); the browser must understand it.
+    pub compress: bool,
     /// Protocol-specific options (already validated by the server).
     pub options: Map<String, Value>,
 }
@@ -82,6 +84,7 @@ impl StartConfig {
             cols: clamp_u16(obj.get("cols"), 80, 1, 1000),
             rows: clamp_u16(obj.get("rows"), 24, 1, 500),
             connect_timeout: Duration::from_millis(timeout_ms.clamp(1_000, 300_000)),
+            compress: obj.get("compress").and_then(Value::as_bool) == Some(true),
             options: obj
                 .get("options")
                 .and_then(Value::as_object)

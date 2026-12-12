@@ -10,6 +10,7 @@
 //! behind, changes keep accumulating and go out together once it catches up (slow links get
 //! fewer, larger updates instead of an ever-growing queue).
 
+use super::audio::AudioOut;
 use super::clipboard::{self, ClipEvent, ClipQueue, QueueBackend};
 use super::keys::{self, RdpKey};
 use super::tls::{self, TlsSetupError};
@@ -40,9 +41,14 @@ use ironrdp_pdu::input::mouse_x::PointerXFlags;
 use ironrdp_pdu::input::{MousePdu, MouseXPdu};
 use ironrdp_pdu::rdp::capability_sets::{MajorPlatformType, RailSupportLevel};
 use ironrdp_pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
+use ironrdp_rdpdr::backend::noop::NoopRdpdrBackend;
+use ironrdp_rdpdr::Rdpdr;
+use ironrdp_rdpdr_native::backend::NixRdpdrBackend;
+use ironrdp_rdpsnd::client::Rdpsnd;
 use ironrdp_session::image::DecodedImage;
 use ironrdp_session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput};
-use pitika_protocol::{Message, CLIPBOARD_TEXT};
+use ironrdp_svc::SvcProcessorMessages;
+use pitika_protocol::{Message, CLIPBOARD_PNG, CLIPBOARD_TEXT};
 use serde_json::Value;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -97,6 +103,10 @@ pub struct RdpOptions {
     pub clipboard: bool,
     pub read_only: bool,
     pub performance: PerformanceFlags,
+    /// E4: the shared drive: (folder on this machine, name shown in Windows).
+    pub drive: Option<(String, String)>,
+    /// E4: play the remote computer's sound in the browser.
+    pub audio: bool,
 }
 
 fn flag(config: &StartConfig, key: &str) -> Option<bool> {
@@ -184,6 +194,20 @@ impl RdpOptions {
             clipboard: flag(config, "clipboard").unwrap_or(true),
             read_only: flag(config, "readOnly").unwrap_or(false),
             performance,
+            drive: config
+                .options
+                .get("drive")
+                .and_then(Value::as_object)
+                .and_then(|d| {
+                    let path = d.get("path").and_then(Value::as_str)?;
+                    let name = d
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("PitikaConsole");
+                    (path.starts_with('/') && !name.is_empty() && !name.contains('\0'))
+                        .then(|| (path.to_owned(), name.chars().take(64).collect()))
+                }),
+            audio: flag(config, "audio").unwrap_or(false),
         })
     }
 }
@@ -339,7 +363,9 @@ struct Session {
     acked: u32,
     buttons: u8,
     clip: Option<ClipQueue>,
-    local_text: Option<String>,
+    local: Option<LocalClip>,
+    /// The shared drive channel is open (deferred file replies are polled).
+    drive: bool,
     opts: RdpOptions,
     ended: Option<String>,
     /// A resize was requested at this time, from this desktop size, to this size, and not
@@ -347,6 +373,13 @@ struct Session {
     resize_pending: Option<PendingResize>,
     /// The server does not confirm resizes: stop asking, the browser scales instead.
     resize_off: bool,
+}
+
+/// What the browser last put on the clipboard.
+enum LocalClip {
+    Text(String),
+    /// Ready to hand over as CF_DIB.
+    Image(Vec<u8>),
 }
 
 #[derive(Default)]
@@ -414,7 +447,7 @@ fn connector_config(
         hardware_id: None,
         request_data: None,
         autologon,
-        enable_audio_playback: false,
+        enable_audio_playback: opts.audio,
         enable_audio_capture: false,
         performance_flags: opts.performance,
         license_cache: None,
@@ -470,6 +503,32 @@ fn connect(config: &StartConfig, opts: RdpOptions, out: &Output) -> Result<Sessi
         connector = connector.with_static_channel(CliprdrClient::new(Box::new(QueueBackend::new(
             Arc::clone(queue),
         ))));
+    }
+    // The shared drive. Windows also expects this device channel before it plays sound over
+    // RDPSND, so with sound on and no drive an empty one is opened.
+    if let Some((path, name)) = &opts.drive {
+        if !std::path::Path::new(path).is_dir() {
+            return Err(SessionError::new(
+                "drive_failed",
+                "The folder for the shared drive is missing on the server.",
+            ));
+        }
+        connector = connector.with_static_channel(
+            Rdpdr::new(
+                Box::new(NixRdpdrBackend::new(path.clone())),
+                "PITIKAENGINE".to_owned(),
+            )
+            .with_drives(Some(vec![(1, name.clone())])),
+        );
+    } else if opts.audio {
+        connector = connector.with_static_channel(Rdpdr::new(
+            Box::new(NoopRdpdrBackend),
+            "PITIKAENGINE".to_owned(),
+        ));
+    }
+    if opts.audio {
+        connector =
+            connector.with_static_channel(Rdpsnd::new(Box::new(AudioOut::new(out.clone()))));
     }
     if opts.resize {
         connector = connector.with_static_channel(
@@ -591,7 +650,8 @@ fn connect(config: &StartConfig, opts: RdpOptions, out: &Output) -> Result<Sessi
         acked: 0,
         buttons: 0,
         clip: clip_queue,
-        local_text: None,
+        local: None,
+        drive: opts.drive.is_some(),
         opts,
         ended: None,
         resize_pending: None,
@@ -606,7 +666,7 @@ fn tls_error(error: &io::Error, opts: &RdpOptions) -> SessionError {
         .is_some_and(|e| matches!(e, rustls::Error::InvalidCertificate(_)));
     if cert_problem {
         let tofu = if opts.cert_tofu {
-            " PitikaEngine cannot remember a certificate on first use yet (phase E4)."
+            " PitikaEngine cannot remember a certificate on first use yet; turn on Ignore certificate or set the connection's Engine to Classic."
         } else {
             ""
         };
@@ -1039,11 +1099,32 @@ impl Session {
         self.write(&bytes)
     }
 
+    /// Filesystem replies the drive backend finished outside a request (e.g. after a lock).
+    fn drive_replies(&mut self) -> Result<(), SessionError> {
+        if !self.drive {
+            return Ok(());
+        }
+        let Some(rdpdr) = self.stage.get_svc_processor_mut::<Rdpdr>() else {
+            return Ok(());
+        };
+        let messages = rdpdr.poll_deferred_messages().map_err(session_error)?;
+        if messages.is_empty() {
+            return Ok(());
+        }
+        let bytes = self
+            .stage
+            .process_svc_processor_messages(SvcProcessorMessages::<Rdpdr>::new(messages))
+            .map_err(session_error)?;
+        self.write(&bytes)
+    }
+
     fn announce_local(&mut self) -> Result<(), SessionError> {
-        let formats: Vec<ClipboardFormat> = if self.local_text.is_some() {
-            vec![ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)]
-        } else {
-            Vec::new()
+        let formats: Vec<ClipboardFormat> = match &self.local {
+            Some(LocalClip::Text(_)) => {
+                vec![ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)]
+            }
+            Some(LocalClip::Image(_)) => vec![ClipboardFormat::new(ClipboardFormatId::CF_DIB)],
+            None => Vec::new(),
         };
         self.cliprdr_send(|c| c.initiate_copy(&formats))
     }
@@ -1061,7 +1142,7 @@ impl Session {
             match event {
                 ClipEvent::AnnounceLocal => self.announce_local()?,
                 ClipEvent::RemoteCopy(formats) => {
-                    if let Some(format) = clipboard::pick_text(&formats) {
+                    if let Some(format) = clipboard::pick_format(&formats) {
                         if let Some(c) = self.stage.get_svc_processor_mut::<CliprdrClient>() {
                             if let Some(b) = c.downcast_backend_mut::<QueueBackend>() {
                                 b.requested = Some(format);
@@ -1071,11 +1152,14 @@ impl Session {
                     }
                 }
                 ClipEvent::DataRequest(format) => {
-                    let response = match (&self.local_text, format) {
-                        (Some(text), ClipboardFormatId::CF_UNICODETEXT) => {
+                    let response = match (&self.local, format) {
+                        (Some(LocalClip::Text(text)), ClipboardFormatId::CF_UNICODETEXT) => {
                             FormatDataResponse::new_unicode_string(text)
                         }
-                        (Some(text), ClipboardFormatId::CF_TEXT) => {
+                        (Some(LocalClip::Image(dib)), ClipboardFormatId::CF_DIB) => {
+                            FormatDataResponse::new_data(dib.clone())
+                        }
+                        (Some(LocalClip::Text(text)), ClipboardFormatId::CF_TEXT) => {
                             let latin: String = text
                                 .chars()
                                 .map(|c| if u32::from(c) < 256 { c } else { '?' })
@@ -1100,6 +1184,14 @@ impl Session {
                     .map_err(output_closed)?;
                 }
                 ClipEvent::RemoteText(_) => {}
+                ClipEvent::RemoteImage(Some(png)) if !self.opts.read_only => {
+                    out.send(&Message::Clipboard {
+                        kind: CLIPBOARD_PNG,
+                        data: png,
+                    })
+                    .map_err(output_closed)?;
+                }
+                ClipEvent::RemoteImage(_) => {}
             }
         }
     }
@@ -1208,7 +1300,20 @@ impl RdpBackend for IronRdp {
                     }
                     text.truncate(cut);
                 }
-                s.local_text = Some(text);
+                s.local = Some(LocalClip::Text(text));
+                s.announce_local()
+            }
+            Message::Clipboard {
+                kind: CLIPBOARD_PNG,
+                data,
+            } if s.clip.is_some() => {
+                // Unreadable or oversized images are ignored (the browser checks the size first).
+                let Some(dib) = crate::image::decode_png(data)
+                    .and_then(|(w, h, rgba)| crate::image::rgba_to_dib(w, h, &rgba))
+                else {
+                    return Ok(());
+                };
+                s.local = Some(LocalClip::Image(dib));
                 s.announce_local()
             }
             _ => Ok(()),
@@ -1241,6 +1346,7 @@ impl RdpBackend for IronRdp {
             }
         }
         s.clipboard_events(out)?;
+        s.drive_replies()?;
         s.check_resize(out)?;
         s.flush_frame(out)?;
         Ok(true)

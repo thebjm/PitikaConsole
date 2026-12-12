@@ -2,8 +2,9 @@
 //!
 //! IronRDP's `Cliprdr` channel calls a backend when the remote computer copies something, asks
 //! for our clipboard, or delivers the text we asked for. This backend only queues those events;
-//! the session loop answers them (it owns the connection). Only text is carried (UTF-16 "Unicode
-//! text", or plain "Text" from very old servers); images and files are not (phase E4).
+//! the session loop answers them (it owns the connection). Text (UTF-16 "Unicode text", or plain
+//! "Text" from very old servers) and, since E4, images (Windows DIB, carried to the browser as
+//! PNG) are supported; files are not.
 
 use ironrdp_cliprdr::backend::CliprdrBackend;
 use ironrdp_cliprdr::pdu::{
@@ -26,6 +27,8 @@ pub enum ClipEvent {
     DataRequest(ClipboardFormatId),
     /// The text we asked for (already decoded); `None` when the remote could not provide it.
     RemoteText(Option<String>),
+    /// The image we asked for, as PNG; `None` when it could not be read or is too large.
+    RemoteImage(Option<Vec<u8>>),
 }
 
 /// Events shared between the backend (inside IronRDP) and the session loop.
@@ -86,6 +89,26 @@ pub fn decode_text(format: ClipboardFormatId, data: &[u8]) -> String {
     text
 }
 
+/// Pick what to fetch when the remote copies: text when offered, otherwise an image.
+pub fn pick_format(formats: &[ClipboardFormatId]) -> Option<ClipboardFormatId> {
+    pick_text(formats).or_else(|| {
+        [ClipboardFormatId::CF_DIB, ClipboardFormatId::CF_DIBV5]
+            .into_iter()
+            .find(|f| formats.contains(f))
+    })
+}
+
+/// True for the image formats [`pick_format`] may choose.
+pub fn is_image(format: ClipboardFormatId) -> bool {
+    format == ClipboardFormatId::CF_DIB || format == ClipboardFormatId::CF_DIBV5
+}
+
+/// A Windows DIB from the clipboard as PNG (None when unreadable or over the size limits).
+pub fn dib_to_png(dib: &[u8]) -> Option<Vec<u8>> {
+    let (w, h, rgba) = crate::image::dib_to_rgba(dib)?;
+    crate::image::encode_png(w, h, &rgba).filter(|png| png.len() <= crate::image::MAX_PNG_BYTES)
+}
+
 /// Pick the best text format the remote offers.
 pub fn pick_text(formats: &[ClipboardFormatId]) -> Option<ClipboardFormatId> {
     if formats.contains(&ClipboardFormatId::CF_UNICODETEXT) {
@@ -130,11 +153,18 @@ impl CliprdrBackend for QueueBackend {
 
     fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
         let format = self.requested.take();
-        let text = match format {
-            Some(format) if !response.is_error() => Some(decode_text(format, response.data())),
-            _ => None,
+        let event = match format {
+            Some(format) if is_image(format) => ClipEvent::RemoteImage(
+                (!response.is_error())
+                    .then(|| dib_to_png(response.data()))
+                    .flatten(),
+            ),
+            Some(format) if !response.is_error() => {
+                ClipEvent::RemoteText(Some(decode_text(format, response.data())))
+            }
+            _ => ClipEvent::RemoteText(None),
         };
-        self.push(ClipEvent::RemoteText(text));
+        self.push(event);
     }
 
     fn on_file_contents_request(&mut self, _request: FileContentsRequest) {}
@@ -178,6 +208,34 @@ mod tests {
             Some(ClipboardFormatId::CF_TEXT)
         );
         assert_eq!(pick_text(&[ClipboardFormatId::new(49_000)]), None);
+    }
+
+    #[test]
+    fn picks_images_when_there_is_no_text() {
+        let dib = ClipboardFormatId::CF_DIB;
+        assert_eq!(
+            pick_format(&[dib, ClipboardFormatId::CF_UNICODETEXT]),
+            Some(ClipboardFormatId::CF_UNICODETEXT)
+        );
+        assert_eq!(pick_format(&[ClipboardFormatId::CF_DIBV5, dib]), Some(dib));
+        assert_eq!(pick_format(&[ClipboardFormatId::new(49_000)]), None);
+    }
+
+    #[test]
+    fn image_answers_become_png() {
+        let queue = ClipQueue::default();
+        let mut backend = QueueBackend::new(Arc::clone(&queue));
+        backend.requested = Some(ClipboardFormatId::CF_DIB);
+        let dib = crate::image::rgba_to_dib(2, 1, &[1, 2, 3, 255, 4, 5, 6, 255]).unwrap();
+        backend.on_format_data_response(FormatDataResponse::new_data(dib));
+        let event = queue.lock().unwrap().pop_front().unwrap();
+        let ClipEvent::RemoteImage(Some(png)) = event else {
+            panic!("expected an image");
+        };
+        assert_eq!(
+            crate::image::decode_png(&png),
+            Some((2, 1, vec![1, 2, 3, 255, 4, 5, 6, 255]))
+        );
     }
 
     #[test]

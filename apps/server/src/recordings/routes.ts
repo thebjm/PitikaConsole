@@ -2,6 +2,7 @@ import type { FastifyPluginCallback, FastifyRequest } from "fastify";
 import { API_ROUTES, IdSchema, RecordingListQuerySchema } from "@pitikaconsole/shared";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
+import { recordingExtension } from "./service.js";
 import { auditFor, authOf, parse, requireRole } from "../context.js";
 import { notFound } from "../lib/errors.js";
 import { StorageError } from "./storage.js";
@@ -87,7 +88,7 @@ export const recordingRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app,
         storage: row.storageLabel,
       },
     });
-    const extension = row.format === "asciicast" ? "cast" : "remote";
+    const extension = recordingExtension(row.format);
     return reply
       .header("cache-control", "no-store")
       .header("x-content-type-options", "nosniff")

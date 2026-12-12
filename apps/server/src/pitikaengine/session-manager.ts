@@ -1,12 +1,19 @@
 import type { WebSocket } from "ws";
 import {
+  ENGINE_BROWSER_FILE_OPS,
   ENGINE_BROWSER_MAY_RECEIVE,
   ENGINE_BROWSER_MAY_SEND,
+  ENGINE_CLIPBOARD_PNG,
+  ENGINE_CLIPBOARD_PNG_PART,
+  ENGINE_MAX_CLIPBOARD_IMAGE_BYTES,
   ENGINE_OP,
   ENGINE_PROTOCOL_VERSION,
+  EngineDecodeError,
+  decodeEngineMessage,
   encodeEngineMessage,
 } from "@pitikaconsole/shared";
-import type { EngineStatus, TunnelSession } from "@pitikaconsole/shared";
+import type { EngineMessage, EngineStatus, TunnelSession } from "@pitikaconsole/shared";
+import type { EngineBrowserIo } from "./drive.js";
 import type { AuditEvent } from "../audit/audit-log.js";
 import { HttpError, notFound } from "../lib/errors.js";
 import { nowIso, uuidv7 } from "../lib/ids.js";
@@ -56,6 +63,15 @@ export interface EngineSessionSpec {
   onReady?: (client: EngineClientInfo) => void;
   /** Called exactly once when the session ends, however it ends. */
   onClose?: () => void;
+  /** E4: the browser tab is attached; `io` sends to it outside the relay (drive downloads). */
+  onAttach?: (io: EngineBrowserIo) => void;
+  /**
+   * E4: a FILE_* message from the browser (RDP shared drive). Without this hook they are dropped.
+   * Never called for view-only sessions.
+   */
+  onBrowserFile?: (message: EngineMessage) => void;
+  /** E4: extra fields for the "ready" STATUS (e.g. drive on, upload limit). */
+  readyStatus?: Pick<EngineStatus, "drive" | "maxUploadBytes">;
   /** Audit target and detail for session.open / session.close (connection sessions). */
   audit?: { deviceId: string | null; target: string; detail: Record<string, unknown> };
 }
@@ -74,6 +90,8 @@ export interface EngineSessionManagerOptions {
   now?: () => number;
   /** Tests: start something other than the real engine. */
   spawnEngine?: (binary: string) => EngineProcess;
+  /** E4: ask the engine for compressed screen updates (default true). */
+  compress?: boolean;
   /** Inventory and vault access for saved connections (Telnet from E1). */
   connections?: Omit<EngineConnectionDeps, "connectTimeoutMs" | "now">;
 }
@@ -102,6 +120,9 @@ interface EngineRecord {
   /** The engine sent BYE or ERROR itself (vs. dying). */
   engineFinished: boolean;
   outputPaused: boolean;
+  /** E4: parts of a clipboard image the browser is still sending. */
+  clipParts: Buffer[];
+  clipPartBytes: number;
 }
 
 /** Thrown for problems the browser should see as the closing STATUS. */
@@ -250,6 +271,8 @@ export class EngineSessionManager {
       lastTouch: 0,
       engineFinished: false,
       outputPaused: false,
+      clipParts: [],
+      clipPartBytes: 0,
     };
     const issued = this.tokens.issue(id);
     record.pendingTimer = setTimeout(
@@ -384,6 +407,13 @@ export class EngineSessionManager {
     socket.on("error", () => {
       this.close(record, { state: "closed", code: "socket_error", message: "socket error" });
     });
+    record.spec.onAttach?.({
+      send: (bytes) => {
+        this.sendToBrowser(record, bytes);
+      },
+      buffered: () => record.socket?.bufferedAmount ?? 0,
+      open: () => record.state !== "closed" && record.socket !== null,
+    });
     this.launch(record);
   }
 
@@ -452,6 +482,7 @@ export class EngineSessionManager {
       ...record.client,
       ...start,
       connectTimeoutMs: this.options.connectTimeoutMs,
+      compress: this.options.compress ?? true,
     };
     engine.send(Uint8Array.of(ENGINE_OP.start, ...Buffer.from(JSON.stringify(payload), "utf8")));
     record.readyTimer = setTimeout(() => {
@@ -500,6 +531,7 @@ export class EngineSessionManager {
           clipboard: record.spec.clipboard,
           recording: record.spec.info?.recording ?? false,
           ...(record.spec.notice !== undefined ? { notice: record.spec.notice } : {}),
+          ...(record.spec.readyStatus ?? {}),
         });
         return;
       }
@@ -557,6 +589,10 @@ export class EngineSessionManager {
       this.sendToBrowser(record, Uint8Array.of(ENGINE_OP.pong, ...bytes.subarray(1, 65)));
       return;
     }
+    if (ENGINE_BROWSER_FILE_OPS.has(opcode)) {
+      this.onBrowserFile(record, bytes);
+      return;
+    }
     if (!ENGINE_BROWSER_MAY_SEND.has(opcode)) return;
     if (opcode === ENGINE_OP.clipboard && !record.spec.clipboard) return;
     if (
@@ -566,13 +602,71 @@ export class EngineSessionManager {
       return;
     }
     if (record.state !== "ready") return;
+    let forward: Buffer = bytes;
+    if (opcode === ENGINE_OP.clipboard) {
+      const joined = this.joinClipboard(record, bytes);
+      if (joined === null) return;
+      forward = joined;
+    }
     const now = this.now();
     if (now - record.lastTouch > TOUCH_EVERY_MS) {
       record.lastTouch = now;
       this.options.touchAuthSession(record.actor.authSessionId);
     }
-    record.spec.onInput?.(bytes);
-    record.engine?.send(bytes);
+    record.spec.onInput?.(forward);
+    record.engine?.send(forward);
+  }
+
+  /**
+   * Clipboard images arrive in parts (each browser message is at most 64 KiB): keep the parts
+   * (kind 2) and hand the engine one whole PNG (kind 1). Returns what to forward, or null.
+   */
+  private joinClipboard(record: EngineRecord, bytes: Buffer): Buffer | null {
+    const kind = bytes[1];
+    if (kind === ENGINE_CLIPBOARD_PNG_PART || kind === ENGINE_CLIPBOARD_PNG) {
+      const part = bytes.subarray(2);
+      record.clipPartBytes += part.length;
+      if (record.clipPartBytes > ENGINE_MAX_CLIPBOARD_IMAGE_BYTES) {
+        // Too large: drop the whole image (the browser checks the size before sending too).
+        record.clipParts = [];
+        record.clipPartBytes = kind === ENGINE_CLIPBOARD_PNG ? 0 : Number.POSITIVE_INFINITY;
+        return null;
+      }
+      if (kind === ENGINE_CLIPBOARD_PNG_PART) {
+        record.clipParts.push(Buffer.from(part));
+        return null;
+      }
+      const whole = Buffer.concat([
+        Buffer.from([ENGINE_OP.clipboard, ENGINE_CLIPBOARD_PNG]),
+        ...record.clipParts,
+        part,
+      ]);
+      record.clipParts = [];
+      record.clipPartBytes = 0;
+      return whole;
+    }
+    // Anything else (text) also ends an unfinished image.
+    record.clipParts = [];
+    record.clipPartBytes = 0;
+    return bytes;
+  }
+
+  private onBrowserFile(record: EngineRecord, bytes: Buffer): void {
+    const handler = record.spec.onBrowserFile;
+    if (handler === undefined || record.spec.viewOnly === true || record.state !== "ready") return;
+    let message: EngineMessage;
+    try {
+      message = decodeEngineMessage(bytes);
+    } catch (error) {
+      if (error instanceof EngineDecodeError) return;
+      throw error;
+    }
+    const now = this.now();
+    if (now - record.lastTouch > TOUCH_EVERY_MS) {
+      record.lastTouch = now;
+      this.options.touchAuthSession(record.actor.authSessionId);
+    }
+    handler(message);
   }
 
   private auditOpen(record: EngineRecord): void {

@@ -1,11 +1,19 @@
 // PitikaEngine RDP (E3) through the whole server: POST /sessions → WebSocket → engine process.
 // - "FAKE engine" cases use src/test/fake-pitika-engine.mjs (a Node script, not the real engine):
-//   routing, what START carries, the notice, and the refusals (recording, File transfer drive,
-//   Security mode "RDP").
+//   routing, what START carries, the notice, the refusal of Security mode "RDP", and (E4) the
+//   screen recording, the shared drive's browser side and image clipboard relaying.
 // - The "REAL" case runs the real pitika-engine binary against a REAL RDP server (xrdp on the
 //   test machine). It runs only when PITIKA_TEST_RDP_PORT, PITIKA_TEST_RDP_USER and
 //   PITIKA_TEST_RDP_PASSWORD are set (and the engine is built); otherwise it is skipped.
-import { chmodSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +22,8 @@ import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  ENGINE_CLIPBOARD_PNG,
+  ENGINE_CLIPBOARD_PNG_PART,
   ENGINE_SUBPROTOCOL,
   decodeEngineMessage,
   encodeEngineMessage,
@@ -228,37 +238,142 @@ describe.runIf(posix)("RDP via PitikaEngine with a FAKE engine", () => {
     expect(summary).toContain('"resize":false');
     expect(summary).toContain("user=bob");
     const ready = tunnel.statuses().find((s) => s.state === "ready");
-    expect(ready?.notice).toContain("sound");
     expect(ready?.notice).toContain("console");
-    expect(ready?.notice).toContain("E4");
+    // E4: sound works now, and the notice no longer talks about a phase.
+    expect(ready?.notice).not.toContain("sound");
+    expect(ready?.notice).not.toContain("E4");
+    expect(summary).toContain('"audio":true');
+    expect(summary).toContain("compress=on");
   });
 
-  it("refuses connections that should be recorded, naming both places to change", async () => {
-    const h = await harness(fakeEngineBinary(), {
-      PITIKA_RECORDING_DIR: tempDir("pitika-recordings-"),
-    });
-    const ticked = await rdpConnection(h, 3390, { engine: "pitika", record: true });
+  it("records the screen (Per connection and All sessions) into a PitikaEngine recording", async () => {
+    const dir = tempDir("pitika-recordings-");
+    const h = await harness(fakeEngineBinary(), { PITIKA_RECORDING_DIR: dir });
     const perConnection = await h.admin.put("/api/v1/settings", {
       recordings: { mode: "per-connection" },
     });
     expect(perConnection.statusCode, perConnection.body).toBe(200);
-    const one = await refusal(h, ticked);
-    expect(one.code).toBe("recording_unsupported");
-    expect(one.message).toContain("Record sessions");
-    expect(one.message).toContain("All sessions");
+    const ticked = await rdpConnection(h, 3390, { engine: "pitika", record: true });
+    const { created, tunnel } = await openRdp(h, ticked);
+    expect(created.session).toMatchObject({ recording: true, engine: "pitika" });
+    await tunnel.until(() => tunnel.count("frameEnd") > 0, "first frame");
+    tunnel.socket.close();
+    const list = async () =>
+      (await h.admin.get("/api/v1/recordings")).json<{
+        items: { id: string; format: string; status: string; protocol: string }[];
+      }>().items;
+    const deadline = Date.now() + 10_000;
+    while ((await list()).some((r) => r.status !== "complete") || (await list()).length === 0) {
+      if (Date.now() > deadline) throw new Error(JSON.stringify(await list()));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const [recording] = await list();
+    expect(recording).toMatchObject({ format: "pitika", protocol: "rdp", status: "complete" });
+    const file = await h.admin.get(`/api/v1/recordings/${recording?.id ?? ""}/file`);
+    expect(file.statusCode, file.body).toBe(200);
+    const bytes = file.rawPayload;
+    expect(bytes.subarray(0, 11).toString()).toBe("PITIKAREC1\n");
+    // Display messages only: the clipboard summary (it carries START details) is never recorded.
+    expect(bytes.toString("latin1")).not.toContain("FAKE rdp");
+    expect(bytes.toString("latin1")).not.toContain(PASSWORD);
 
+    // "All sessions" records a connection without the tick, instead of refusing it (E3 refused).
     const plain = await rdpConnection(h, 3391, { engine: "pitika" });
     const all = await h.admin.put("/api/v1/settings", { recordings: { mode: "all" } });
     expect(all.statusCode, all.body).toBe(200);
-    expect((await refusal(h, plain)).code).toBe("recording_unsupported");
+    const second = await openRdp(h, plain);
+    expect(second.created.session).toMatchObject({ recording: true });
   });
 
-  it("refuses the File transfer drive and Security mode RDP with clear messages", async () => {
-    const h = await harness(fakeEngineBinary());
+  it("shares a drive: uploads land in the folder, Download files reach the browser, folder removed", async () => {
+    const root = tempDir("pitika-drive-");
+    const h = await harness(fakeEngineBinary(), { PITIKA_ENGINE_DRIVE_ROOT: root });
     const drive = await rdpConnection(h, 3390, { engine: "pitika", driveRedirection: true });
-    const driveError = await refusal(h, drive);
-    expect(driveError.code).toBe("drive_unsupported");
-    expect(driveError.message).toContain("File transfer drive");
+    const { created, tunnel } = await openRdp(h, drive);
+    await tunnel.until(() => tunnel.clipboard().length > 0, "fake START summary");
+    const summary = tunnel.clipboard()[0] ?? "";
+    const folder = join(root, `pitika-${created.session.id}`);
+    expect(summary).toContain(`"drive":{"path":"${folder}","name":"PitikaConsole"}`);
+    const ready = tunnel.statuses().find((s) => s.state === "ready");
+    expect(ready).toMatchObject({ drive: true });
+    expect(ready?.maxUploadBytes).toBeGreaterThan(0);
+
+    tunnel.send({ type: "fileBegin", id: 7, size: 11, name: "../notes.txt" });
+    tunnel.send({ type: "fileData", id: 7, data: new TextEncoder().encode("hello ") });
+    tunnel.send({ type: "fileData", id: 7, data: new TextEncoder().encode("drive") });
+    tunnel.send({ type: "fileEnd", id: 7 });
+    await tunnel.until(
+      () => tunnel.messages.some((m) => m.type === "fileStatus" && m.id === 7),
+      "upload status",
+    );
+    const status = tunnel.messages.find((m) => m.type === "fileStatus" && m.id === 7);
+    expect(status).toMatchObject({ code: 0 });
+    // The name was made safe: no way out of the folder.
+    expect(readdirSync(folder).sort()).toEqual(["Download", ".._notes.txt"].sort());
+    expect(readFileSync(join(folder, ".._notes.txt"), "utf8")).toBe("hello drive");
+
+    await tunnel.until(() => tunnel.count("fileEnd") > 0, "download from the Download folder");
+    const begin = tunnel.messages.find((m) => m.type === "fileBegin");
+    expect(begin).toMatchObject({ name: "from-windows.txt" });
+    const data = tunnel.messages.flatMap((m) => (m.type === "fileData" ? [m.data] : []));
+    expect(new TextDecoder().decode(Buffer.concat(data))).toBe("hello from the fake RDP server\n");
+    await tunnel.until(
+      () => !existsSync(join(folder, "Download", "from-windows.txt")),
+      "sent file removed",
+    );
+
+    tunnel.socket.close();
+    await tunnel.until(() => !existsSync(folder), "drive folder removed");
+    const audit = await h.admin.get("/api/v1/audit");
+    expect(audit.body).toContain("file.upload");
+    expect(audit.body).toContain("file.download");
+  });
+
+  it("joins image clipboard parts into one PNG for the engine", async () => {
+    const h = await harness(fakeEngineBinary());
+    const pitika = await rdpConnection(h, 3390, { engine: "pitika" });
+    const { tunnel } = await openRdp(h, pitika);
+    await tunnel.until(() => tunnel.statuses().some((s) => s.state === "ready"), "ready");
+    const png = new Uint8Array(150_000).map((_, i) => i % 251);
+    tunnel.send({
+      type: "clipboard",
+      kind: ENGINE_CLIPBOARD_PNG_PART,
+      data: png.subarray(0, 60_000),
+    });
+    tunnel.send({
+      type: "clipboard",
+      kind: ENGINE_CLIPBOARD_PNG_PART,
+      data: png.subarray(60_000, 120_000),
+    });
+    tunnel.send({ type: "clipboard", kind: ENGINE_CLIPBOARD_PNG, data: png.subarray(120_000) });
+    // The fake engine echoes clipboard messages: one whole image comes back.
+    await tunnel.until(
+      () => tunnel.messages.some((m) => m.type === "clipboard" && m.kind === ENGINE_CLIPBOARD_PNG),
+      "image echo",
+    );
+    const echoed = tunnel.messages.find(
+      (m) => m.type === "clipboard" && m.kind === ENGINE_CLIPBOARD_PNG,
+    );
+    expect(
+      echoed?.type === "clipboard" ? Buffer.from(echoed.data).equals(Buffer.from(png)) : false,
+    ).toBe(true);
+  });
+
+  it("drops images and files when the clipboard is off / the drive is off", async () => {
+    const h = await harness(fakeEngineBinary());
+    const pitika = await rdpConnection(h, 3390, { engine: "pitika", clipboard: false });
+    const { tunnel } = await openRdp(h, pitika);
+    await tunnel.until(() => tunnel.statuses().some((s) => s.state === "ready"), "ready");
+    tunnel.send({ type: "clipboard", kind: ENGINE_CLIPBOARD_PNG, data: new Uint8Array(10) });
+    tunnel.send({ type: "fileBegin", id: 1, size: 1, name: "x" });
+    tunnel.send({ type: "key", down: true, keysym: 0xffe3, code: "ControlLeft" });
+    await tunnel.until(() => tunnel.count("frameEnd") > 1, "key forwarded");
+    expect(tunnel.messages.some((m) => m.type === "clipboard" && m.kind === 1)).toBe(false);
+    expect(tunnel.count("fileStatus")).toBe(0);
+  });
+
+  it("refuses Security mode RDP with a clear message", async () => {
+    const h = await harness(fakeEngineBinary());
     const legacy = await rdpConnection(h, 3391, { engine: "pitika", security: "rdp" });
     expect((await refusal(h, legacy)).code).toBe("security_unsupported");
   });
@@ -289,7 +404,8 @@ describe.runIf(posix && realEngine !== null && rdpPort > 0 && rdpUser !== "" && 
       for (const m of tunnel.messages) {
         if (m.type === "frameEnd") tunnel.send({ type: "frameAck", frame: m.frame });
       }
-      expect(tunnel.count("rectRaw")).toBeGreaterThan(0);
+      // E4: pictures come compressed (RECT_ZLIB) when that is smaller, raw otherwise.
+      expect(tunnel.count("rectRaw") + tunnel.count("rectZlib")).toBeGreaterThan(0);
       neverLeaksPassword(tunnel, rdpPassword);
     }, 60_000);
 

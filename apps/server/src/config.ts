@@ -99,6 +99,8 @@ const EnvSchema = z.object({
   PITIKA_PITIKAENGINE_MAX_SESSIONS: z.coerce.number().int().min(1).max(1000).default(50),
   PITIKA_PITIKAENGINE_MAX_SESSIONS_PER_USER: z.coerce.number().int().min(1).max(100).default(5),
   PITIKA_PITIKAENGINE_CONNECT_TIMEOUT_SECONDS: z.coerce.number().int().min(2).max(300).default(15),
+  /** E4: lossless compressed screen updates from PitikaEngine to the browser (default on). */
+  PITIKA_PITIKAENGINE_COMPRESS: z.enum(["true", "false", "1", "0", ""]).default("true"),
   /** Folder inside the engine container for per-session RDP drives; empty turns drives off. */
   PITIKA_ENGINE_DRIVE_ROOT: z
     .string()
@@ -277,6 +279,7 @@ export interface ServerConfig {
   pitikaEngineMaxSessions: number;
   pitikaEngineMaxSessionsPerUser: number;
   pitikaEngineConnectTimeoutMs: number;
+  pitikaEngineCompress: boolean;
   /** engine-side parent folder for RDP drive redirection; null turns drives off. */
   engineDriveRoot: string | null;
   /** Server-side path of the same folder (shared volume) for cleanup; undefined = no cleanup. */
@@ -426,6 +429,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     pitikaEngineMaxSessions: parsed.PITIKA_PITIKAENGINE_MAX_SESSIONS,
     pitikaEngineMaxSessionsPerUser: parsed.PITIKA_PITIKAENGINE_MAX_SESSIONS_PER_USER,
     pitikaEngineConnectTimeoutMs: parsed.PITIKA_PITIKAENGINE_CONNECT_TIMEOUT_SECONDS * 1000,
+    pitikaEngineCompress:
+      parsed.PITIKA_PITIKAENGINE_COMPRESS !== "false" &&
+      parsed.PITIKA_PITIKAENGINE_COMPRESS !== "0",
     engineDriveRoot:
       parsed.PITIKA_ENGINE_DRIVE_ROOT === "" ? null : parsed.PITIKA_ENGINE_DRIVE_ROOT,
     engineDriveLocalDir: parsed.PITIKA_ENGINE_DRIVE_LOCAL_DIR,

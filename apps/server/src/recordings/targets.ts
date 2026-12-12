@@ -13,6 +13,7 @@ import { SmbStorage } from "./smb.js";
 import type { SmbClientDetector, SmbLogin } from "./smb.js";
 import { LocalFolderStorage, SftpStorage, StagingStorage, StorageError } from "./storage.js";
 import type { StorageAdapter } from "./storage.js";
+import type { RecordingFileFormat } from "./service.js";
 
 export interface StorageDeps {
   /** SSH recordings are written here first. */
@@ -194,7 +195,7 @@ function smbLogin(deps: StorageDeps, credentialId: string): SmbLogin {
 export function storageAdapter(
   deps: StorageDeps,
   storage: RecordingStorage,
-  options: { format?: "asciicast" | "remote"; approveFingerprint?: string } = {},
+  options: { format?: RecordingFileFormat; approveFingerprint?: string } = {},
 ): StorageAdapter {
   switch (storage.type) {
     case "staging":

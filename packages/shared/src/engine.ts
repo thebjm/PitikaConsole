@@ -27,6 +27,8 @@ export const ENGINE_OP = {
   cursor: 0x14,
   frameEnd: 0x15,
   bell: 0x16,
+  /** E4: lossless compressed pixels (zlib), see ENGINE_RECT_ZLIB_RGB_SUB. */
+  rectZlib: 0x17,
   key: 0x20,
   mouse: 0x21,
   resize: 0x22,
@@ -37,9 +39,28 @@ export const ENGINE_OP = {
   termResize: 0x32,
   ping: 0x3e,
   pong: 0x3f,
+  /** E4, server ↔ browser only (the engine never sees them): files for the RDP shared drive. */
+  fileBegin: 0x40,
+  fileData: 0x41,
+  fileEnd: 0x42,
+  fileStatus: 0x43,
+  /** E4: sound, signed 16-bit little-endian PCM. */
+  audio: 0x50,
 } as const;
 
 export const ENGINE_CLIPBOARD_TEXT = 0;
+/** A whole PNG image (E4). */
+export const ENGINE_CLIPBOARD_PNG = 1;
+/** Browser → server only: one part of a PNG image; more parts follow, the last is kind 1. */
+export const ENGINE_CLIPBOARD_PNG_PART = 2;
+/** Largest clipboard image (PNG bytes) either way. */
+export const ENGINE_MAX_CLIPBOARD_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/** RECT_ZLIB codec 1: RGB rows, each byte minus the same byte of the pixel to its left, zlib. */
+export const ENGINE_RECT_ZLIB_RGB_SUB = 1;
+
+/** FILE_STATUS codes. */
+export const ENGINE_FILE_STATUS = { done: 0, failed: 1 } as const;
 
 export const ENGINE_BUTTONS = { left: 1, middle: 2, right: 4, back: 8, forward: 16 } as const;
 
@@ -54,6 +75,14 @@ export const ENGINE_BROWSER_MAY_SEND: ReadonlySet<number> = new Set([
   ENGINE_OP.termResize,
 ]);
 
+/** Browser → server file messages (handled by the server itself, never sent to the engine). */
+export const ENGINE_BROWSER_FILE_OPS: ReadonlySet<number> = new Set([
+  ENGINE_OP.fileBegin,
+  ENGINE_OP.fileData,
+  ENGINE_OP.fileEnd,
+  ENGINE_OP.fileStatus,
+]);
+
 /** Engine → browser opcodes the server relays unchanged. */
 export const ENGINE_BROWSER_MAY_RECEIVE: ReadonlySet<number> = new Set([
   ENGINE_OP.size,
@@ -63,8 +92,22 @@ export const ENGINE_BROWSER_MAY_RECEIVE: ReadonlySet<number> = new Set([
   ENGINE_OP.cursor,
   ENGINE_OP.frameEnd,
   ENGINE_OP.bell,
+  ENGINE_OP.rectZlib,
   ENGINE_OP.clipboard,
   ENGINE_OP.termOutput,
+  ENGINE_OP.audio,
+]);
+
+/** Engine → browser opcodes that draw the screen (what a PitikaEngine recording keeps). */
+export const ENGINE_DISPLAY_OPS: ReadonlySet<number> = new Set([
+  ENGINE_OP.size,
+  ENGINE_OP.rectRaw,
+  ENGINE_OP.rectFill,
+  ENGINE_OP.rectCopy,
+  ENGINE_OP.cursor,
+  ENGINE_OP.frameEnd,
+  ENGINE_OP.bell,
+  ENGINE_OP.rectZlib,
 ]);
 
 export type EngineMessage =
@@ -91,6 +134,20 @@ export type EngineMessage =
   | { type: "cursor"; hotX: number; hotY: number; width: number; height: number; rgba: Uint8Array }
   | { type: "frameEnd"; frame: number }
   | { type: "bell" }
+  | {
+      type: "rectZlib";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      codec: number;
+      data: Uint8Array;
+    }
+  | { type: "audio"; rate: number; channels: number; pcm: Uint8Array }
+  | { type: "fileBegin"; id: number; size: number; name: string }
+  | { type: "fileData"; id: number; data: Uint8Array }
+  | { type: "fileEnd"; id: number }
+  | { type: "fileStatus"; id: number; code: number; message: string }
   | { type: "key"; down: boolean; keysym: number; code: string }
   | { type: "mouse"; x: number; y: number; buttons: number; wheelY: number; wheelX: number }
   | { type: "resize"; width: number; height: number; dpi: number }
@@ -115,6 +172,10 @@ export const EngineStatusSchema = z.object({
   message: z.string().max(500).optional(),
   /** Set with state "ready" when the session opened without something the connection asks for. */
   notice: z.string().max(500).optional(),
+  /** E4: the RDP shared drive is on (uploads allowed; Download folder files come to the browser). */
+  drive: z.boolean().optional(),
+  /** Largest upload the server accepts, in bytes (with `drive`). */
+  maxUploadBytes: z.number().int().nonnegative().optional(),
 });
 export type EngineStatus = z.infer<typeof EngineStatusSchema>;
 
@@ -240,6 +301,50 @@ export function encodeEngineMessage(message: EngineMessage): Uint8Array<ArrayBuf
     }
     case "termResize":
       return withTail(ENGINE_OP.termResize, [message.cols, message.rows], 4, new Uint8Array());
+    case "rectZlib": {
+      const { bytes, view } = header(ENGINE_OP.rectZlib, 9 + message.data.byteLength);
+      [message.x, message.y, message.width, message.height].forEach((v, i) => {
+        view.setUint16(1 + i * 2, u16(v));
+      });
+      bytes[9] = message.codec & 0xff;
+      bytes.set(message.data, 10);
+      return bytes;
+    }
+    case "audio": {
+      const { bytes, view } = header(ENGINE_OP.audio, 5 + message.pcm.byteLength);
+      view.setUint32(1, message.rate >>> 0);
+      bytes[5] = message.channels & 0xff;
+      bytes.set(message.pcm, 6);
+      return bytes;
+    }
+    case "fileBegin": {
+      const name = textEncoder.encode(message.name);
+      const { bytes, view } = header(ENGINE_OP.fileBegin, 12 + name.byteLength);
+      view.setUint32(1, message.id >>> 0);
+      view.setUint32(5, Math.floor(message.size / 0x1_0000_0000) >>> 0);
+      view.setUint32(9, message.size >>> 0);
+      bytes.set(name, 13);
+      return bytes;
+    }
+    case "fileData": {
+      const { bytes, view } = header(ENGINE_OP.fileData, 4 + message.data.byteLength);
+      view.setUint32(1, message.id >>> 0);
+      bytes.set(message.data, 5);
+      return bytes;
+    }
+    case "fileEnd": {
+      const { bytes, view } = header(ENGINE_OP.fileEnd, 4);
+      view.setUint32(1, message.id >>> 0);
+      return bytes;
+    }
+    case "fileStatus": {
+      const text = textEncoder.encode(message.message.slice(0, 300));
+      const { bytes, view } = header(ENGINE_OP.fileStatus, 5 + text.byteLength);
+      view.setUint32(1, message.id >>> 0);
+      bytes[5] = message.code & 0xff;
+      bytes.set(text, 6);
+      return bytes;
+    }
   }
 }
 
@@ -351,6 +456,47 @@ export function decodeEngineMessage(input: Uint8Array): EngineMessage {
       return { type: "ping", data: tail(0) };
     case ENGINE_OP.pong:
       return { type: "pong", data: tail(0) };
+    case ENGINE_OP.rectZlib:
+      need(9, false);
+      return {
+        type: "rectZlib",
+        x: at16(0),
+        y: at16(2),
+        width: at16(4),
+        height: at16(6),
+        codec: input[9] ?? 0,
+        data: tail(9),
+      };
+    case ENGINE_OP.audio:
+      need(5, false);
+      return { type: "audio", rate: view.getUint32(1), channels: input[5] ?? 0, pcm: tail(5) };
+    case ENGINE_OP.fileBegin: {
+      need(12, false);
+      const size = view.getUint32(5) * 0x1_0000_0000 + view.getUint32(9);
+      let name: string;
+      try {
+        name = textDecoder.decode(tail(12));
+      } catch {
+        throw new EngineDecodeError("bad file name");
+      }
+      return { type: "fileBegin", id: view.getUint32(1), size, name };
+    }
+    case ENGINE_OP.fileData:
+      need(4, false);
+      return { type: "fileData", id: view.getUint32(1), data: tail(4) };
+    case ENGINE_OP.fileEnd:
+      need(4);
+      return { type: "fileEnd", id: view.getUint32(1) };
+    case ENGINE_OP.fileStatus: {
+      need(5, false);
+      let text: string;
+      try {
+        text = textDecoder.decode(tail(5));
+      } catch {
+        throw new EngineDecodeError("bad file status");
+      }
+      return { type: "fileStatus", id: view.getUint32(1), code: input[5] ?? 0, message: text };
+    }
     default:
       throw new EngineDecodeError(`unknown opcode ${String(opcode)}`);
   }

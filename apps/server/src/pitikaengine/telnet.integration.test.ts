@@ -90,9 +90,9 @@ interface Harness {
   base: string;
 }
 
-async function harness(binary: string): Promise<Harness> {
+async function harness(binary: string, env: Record<string, string> = {}): Promise<Harness> {
   const clock = new FakeClock();
-  const app = await testApp({ now: clock.now, env: { PITIKA_PITIKAENGINE_PATH: binary } });
+  const app = await testApp({ now: clock.now, env: { PITIKA_PITIKAENGINE_PATH: binary, ...env } });
   cleanup.push(() => app.close());
   await app.listen({ host: "127.0.0.1", port: 0 });
   const port = (app.server.address() as AddressInfo).port;
@@ -328,6 +328,34 @@ describe.runIf(realEngine !== null && busybox !== null)(
         "closed by the remote side",
       );
       expect(tunnel.statuses().at(-1)?.message).toContain("closed the Telnet connection");
+    });
+
+    it('records the session as asciicast under Recordings "All sessions", without the password (E4)', async () => {
+      const port = await startTelnetd();
+      const recordingDir = tempDir("pitika-telnet-rec-");
+      const h = await harness(realEngine ?? "", { PITIKA_RECORDING_DIR: recordingDir });
+      const settings = await h.admin.put("/api/v1/settings", { recordings: { mode: "all" } });
+      expect(settings.statusCode, settings.body).toBe(200);
+      const connection = await telnetConnection(h, port, { engine: "pitika" });
+      const { tunnel } = await openTelnet(h, connection, 100, 30);
+      await tunnel.until(() => tunnel.screen().includes("pitika$ "), "shell prompt after sign-in");
+      tunnel.type("echo rec=$((6*7))\r");
+      await tunnel.until(() => tunnel.screen().includes("rec=42"), "command output");
+      tunnel.type("exit\r");
+      await tunnel.until(() => tunnel.statuses().some((s) => s.state === "closed"), "closed");
+      let item: { id: string; format: string; status: string } | undefined;
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        const list = await h.admin.get("/api/v1/recordings");
+        item = list.json<{ items: { id: string; format: string; status: string }[] }>().items[0];
+        if (item !== undefined && item.status !== "recording") break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      expect(item).toMatchObject({ format: "asciicast", status: "complete" });
+      const file = await h.admin.get(`/api/v1/recordings/${item?.id ?? ""}/file`);
+      expect(file.statusCode).toBe(200);
+      expect(file.body).toContain("rec=42");
+      expect(file.body).not.toContain(PASSWORD);
     });
 
     it("leaves sign-in to the user when the connection has no credential", async () => {
