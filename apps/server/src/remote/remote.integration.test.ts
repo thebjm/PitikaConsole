@@ -112,7 +112,7 @@ async function remoteDevice(
     name: `${protocol}-box`,
     host: "192.168.1.50",
     osType: protocol === "rdp" ? "windows" : "linux",
-    connections: [{ protocol, credentialId, options }],
+    connections: [{ protocol, credentialId, options: { engine: "classic", ...options } }],
   });
   expect(response.statusCode, response.body).toBe(201);
   return response.json<{ connections: { id: string }[] }>().connections[0]?.id ?? "";

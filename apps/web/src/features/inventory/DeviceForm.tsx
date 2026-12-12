@@ -12,11 +12,13 @@ import {
   normalizeStartPage,
   normalizeWebConnection,
   parseConnectionOptions,
+  withDefaultEngine,
 } from "@pitikaconsole/shared";
 import type {
   AdUsernameFormat,
   Credential,
   Device,
+  EngineChoice,
   Group,
   OsType,
   Protocol,
@@ -197,6 +199,11 @@ interface DeviceFormProps {
   error?: unknown;
   onSubmit: (result: DeviceFormResult) => void;
   onDelete?: () => void;
+  /**
+   * Settings → PitikaEngine → Default engine for new connections (undefined while loading; the
+   * server then applies the same setting). Only new connections get it.
+   */
+  defaultEngine?: EngineChoice | undefined;
 }
 
 /** Create/edit form for a device and its connections. Validates with the shared schemas. */
@@ -212,6 +219,7 @@ export function DeviceForm({
   error,
   onSubmit,
   onDelete,
+  defaultEngine,
 }: DeviceFormProps) {
   // Shared credentials can be picked or changed only with access and an unlocked vault.
   const canPickShared = sharedAccess && !sharedLocked;
@@ -301,6 +309,11 @@ export function DeviceForm({
           return;
         }
         options = { ...options, jumpHost: { connectionId: draft.jumpConnectionId } };
+      }
+      // A new Telnet/VNC/RDP connection is saved with the engine it shows (the default unless
+      // changed); saved connections keep exactly what they have.
+      if (draft.id === undefined && defaultEngine !== undefined) {
+        options = withDefaultEngine(draft.protocol, options, defaultEngine);
       }
       const checked = parseConnectionOptions(draft.protocol, options);
       if (!checked.success) {
@@ -612,6 +625,8 @@ export function DeviceForm({
                 credentialType={
                   credentials.find((c) => c.id === draft.credentialId)?.secretType ?? null
                 }
+                isNew={draft.id === undefined}
+                {...(defaultEngine !== undefined ? { defaultEngine } : {})}
                 onChange={(optionsJson) => {
                   patchConnection(draft.key, { optionsJson });
                 }}

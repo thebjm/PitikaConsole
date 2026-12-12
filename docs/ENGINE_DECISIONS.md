@@ -28,7 +28,8 @@ project owner, Bhaskar J Mudoi. Newest at the bottom.
 6. **Classic stays the default.** Each connection gets an **Engine** setting:
    _Classic (default)_ or _PitikaEngine (beta)_, shown only for protocols PitikaEngine can carry.
    It is stored in the connection's existing options (no database migration). `guacd` stays the
-   default until PitikaEngine reaches parity (phase E4).
+   default until PitikaEngine reaches parity (phase E4). _Superseded for new connections on
+   2026-12-12: see “PitikaEngine default for new connections” below._
 7. **Phases.** E0 foundations → E1 Telnet → E2 VNC → E3 RDP via IronRDP → E4 parity
    (file transfer, recording, audio, performance) → E5 native installers (only when asked) →
    E6 PitikaRDP. One feature branch and pull request per phase; nothing is merged without the
@@ -41,7 +42,7 @@ project owner, Bhaskar J Mudoi. Newest at the bottom.
 
 - The engine's environment variables use the prefix `PITIKA_PITIKAENGINE_` (for example
   `PITIKA_PITIKAENGINE_PATH`), because `PITIKA_ENGINE_*` already configures the Classic engine.
-- The admin-only built-in test display (Settings → PitikaEngine (beta) → Open test display)
+- The admin-only built-in test display (Settings → PitikaEngine → Open test display; “(beta)” until 2026-12-12)
   proves the whole chain — browser client, WebSocket, server manager, engine process — without a
   remote machine.
 
@@ -158,3 +159,43 @@ project owner, Bhaskar J Mudoi. Newest at the bottom.
   session. Multi-monitor and printing stay out (later), mentioned in the connection form's hint.
 - New dependencies: five Rust crates (above, plus `nix` and `cfg_aliases`, MIT), listed in
   THIRD_PARTY_NOTICES.md. No npm packages. No Dockerfile change. No database migration.
+
+## PitikaEngine default for new connections, 2026-12-12
+
+The owner chose “Make PitikaEngine the default” on 2026-12-12, after confirming E1–E4 on real
+machines (Telnet and VNC on nmsserver; RDP on a Windows Server including recording, the File
+transfer drive, picture clipboard and sound). One branch, one pull request; the version stays
+1.3.1 and nothing is released.
+
+- **New connections only.** New Telnet, VNC and RDP connections get PitikaEngine. Existing
+  connections stay on Classic: a connection without an Engine option still means Classic, exactly
+  as before. Instead of reinterpreting “no option”, every create path now writes the engine into
+  the connection's options explicitly (`engine: "pitika"` or `engine: "classic"`). Editing an
+  existing connection never adds or changes it unless the person changes the Engine field.
+- **Runtime setting, not a hard-code.** Settings → PitikaEngine → _Default engine for new
+  connections_: PitikaEngine (default) or Classic. Stored in the existing `app_settings` JSON row
+  (`engine.defaultEngine`), like the other server settings, so **no database migration**; a server
+  whose stored settings predate it reads PitikaEngine. Changing it is admin-only (like every other
+  server setting) and audited as `settings.update`. No `PITIKA_PITIKAENGINE_DEFAULT` environment
+  variable: the setting already covers fresh installs and existing ones, and a second source of
+  truth was not worth it.
+- **Every create path follows the setting.** The connection form shows the default preselected for
+  a new connection (also a connection added to an existing device) and saves it; the API
+  (`POST /devices`, `POST /devices/:id/connections`) fills it in when a request names no engine;
+  imports (CSV and the other importers) and Network discovery, which commits through the importer,
+  create devices through the same server path, so they follow the setting too. An explicit choice
+  in a request (`engine: "classic"`) is always kept. A CSV export of a connection saved before
+  this change has no Engine option, so importing it again creates it with the current default.
+- **Classic stays as the fallback.** `guacd` stays in the image and Classic stays selectable per
+  connection, labelled just “Classic” (the older bundled engine) — no third-party product name in
+  the interface, as decided for the branding.
+- **“(beta)” removed** from the PitikaEngine labels (session badge, Engine field, Settings
+  heading). The amber “Not yet on PitikaEngine” notice stays for what is still missing (the RDP
+  console session); multi-monitor and printing are still mentioned in the Engine field's hint.
+- **Opt-in bulk switch.** Settings → PitikaEngine → _Switch existing connections to
+  PitikaEngine…_ (admins): first asks the server how many Telnet/VNC/RDP connections would change,
+  shows that number in a confirm dialog, and only then switches them; never automatic. RDP
+  connections with Security mode “RDP” are skipped (PitikaEngine refuses that mode) and reported.
+  Recorded in the audit log as `engine.switch_existing` with the counts. Any connection can be set
+  back to Classic in Edit device.
+- No Dockerfile change, no new dependencies, engine (Rust) untouched.

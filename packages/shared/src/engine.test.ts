@@ -8,6 +8,11 @@ import {
   decodeEngineMessage,
   encodeEngineMessage,
   usesPitikaEngine,
+  withDefaultEngine,
+  pitikaBlocker,
+  normalizeAppSettings,
+  AppSettingsSchema,
+  DEFAULT_APP_SETTINGS,
 } from "./index.js";
 import type { EngineMessage } from "./index.js";
 
@@ -104,5 +109,48 @@ describe("engine choice", () => {
     expect(usesPitikaEngine("rdp", { engine: "pitika" })).toBe(true);
     expect(usesPitikaEngine("ssh", { engine: "pitika" })).toBe(false);
     expect(usesPitikaEngine("rdp", {})).toBe(false);
+  });
+});
+
+describe("default engine for new connections", () => {
+  it("fills in the default only for Telnet/VNC/RDP connections that name no engine", () => {
+    expect(withDefaultEngine("rdp", {}, "pitika")).toEqual({ engine: "pitika" });
+    expect(withDefaultEngine("vnc", { port: 1 }, "classic")).toEqual({
+      port: 1,
+      engine: "classic",
+    });
+    expect(withDefaultEngine("telnet", { engine: "classic" }, "pitika")).toEqual({
+      engine: "classic",
+    });
+    expect(withDefaultEngine("rdp", { engine: "pitika" }, "classic")).toEqual({
+      engine: "pitika",
+    });
+    expect(withDefaultEngine("ssh", {}, "pitika")).toEqual({});
+    expect(withDefaultEngine("web", {}, "pitika")).toEqual({});
+  });
+
+  it("an existing connection without the option still uses Classic", () => {
+    expect(usesPitikaEngine("rdp", {})).toBe(false);
+    expect(usesPitikaEngine("rdp", { engine: "classic" })).toBe(false);
+    expect(usesPitikaEngine("rdp", { engine: "pitika" })).toBe(true);
+  });
+
+  it("stored settings without the engine section default to PitikaEngine", () => {
+    expect(normalizeAppSettings({}).engine).toEqual({ defaultEngine: "pitika" });
+    expect(normalizeAppSettings({ engine: { defaultEngine: "classic" } }).engine).toEqual({
+      defaultEngine: "classic",
+    });
+    expect(normalizeAppSettings({ engine: { defaultEngine: "nope" } }).engine).toEqual({
+      defaultEngine: "pitika",
+    });
+    const old: Record<string, unknown> = { ...DEFAULT_APP_SETTINGS };
+    delete old.engine;
+    expect(AppSettingsSchema.parse(old).engine).toEqual({ defaultEngine: "pitika" });
+  });
+
+  it("blocks Security mode RDP from the bulk switch", () => {
+    expect(pitikaBlocker("rdp", { security: "rdp" })).toBe("security_rdp");
+    expect(pitikaBlocker("rdp", { security: "nla" })).toBeNull();
+    expect(pitikaBlocker("vnc", {})).toBeNull();
   });
 });

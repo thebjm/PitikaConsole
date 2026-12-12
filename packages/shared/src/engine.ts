@@ -517,6 +517,44 @@ export function usesPitikaEngine(protocol: string, options: Record<string, unkno
   );
 }
 
+/**
+ * Options for a NEW connection: when it is a Telnet/VNC/RDP connection that does not name an
+ * engine, it gets `defaultEngine` (Settings → PitikaEngine → Default engine for new connections).
+ * Classic is stored as "classic" so it is explicit. Only for creating connections: an existing
+ * connection without an Engine option stays Classic (see usesPitikaEngine).
+ */
+export function withDefaultEngine(
+  protocol: string,
+  options: Record<string, unknown>,
+  defaultEngine: "classic" | "pitika",
+): Record<string, unknown> {
+  if (!(PITIKA_ENGINE_PROTOCOLS as readonly string[]).includes(protocol)) return options;
+  if (options.engine === "pitika" || options.engine === "classic") return options;
+  return { ...options, engine: defaultEngine };
+}
+
+/** Body of POST /engine/switch-existing (admins): move existing connections to PitikaEngine. */
+export const SwitchToPitikaRequestSchema = z.object({
+  /** false = only count what would change (for the confirm dialog). */
+  apply: z.boolean(),
+});
+export type SwitchToPitikaRequest = z.infer<typeof SwitchToPitikaRequestSchema>;
+
+export const SwitchToPitikaResponseSchema = z.object({
+  /** Connections moved (or that would move) to PitikaEngine. */
+  switched: z.number().int().nonnegative(),
+  /** Connections left on Classic because PitikaEngine cannot open them (Security mode "RDP"). */
+  skipped: z.number().int().nonnegative(),
+  applied: z.boolean(),
+});
+export type SwitchToPitikaResponse = z.infer<typeof SwitchToPitikaResponseSchema>;
+
+/** Why an existing connection cannot be moved to PitikaEngine as it is, or null when it can. */
+export function pitikaBlocker(protocol: string, options: Record<string, unknown>): string | null {
+  if (protocol === "rdp" && options.security === "rdp") return "security_rdp";
+  return null;
+}
+
 /** GET /engine (admins): is the PitikaEngine program installed and what can it do. */
 export const EngineInfoSchema = z.object({
   available: z.boolean(),

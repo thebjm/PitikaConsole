@@ -7,11 +7,15 @@ import {
   parseConnectionOptions,
   resolveWebTarget,
   serviceName,
+  PITIKA_ENGINE_PROTOCOLS,
+  pitikaBlocker,
+  withDefaultEngine,
 } from "@pitikaconsole/shared";
 import type {
   Connection,
   Credential,
   Device,
+  EngineChoice,
   Group,
   ParsedConnectionInput,
   Protocol,
@@ -121,6 +125,18 @@ export class InventoryRepository {
     private readonly db: Db,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /**
+   * Engine for NEW Telnet/VNC/RDP connections that do not name one. The app wires this to
+   * Settings → PitikaEngine → Default engine for new connections; every create path (Add
+   * connection, the API, imports, discovery) goes through createDevice/createConnection.
+   * Updates never touch it, so an existing connection without an Engine option stays Classic.
+   */
+  defaultEngine: () => EngineChoice = () => "classic";
+
+  private newConnectionOptions(input: ParsedConnectionInput): Record<string, unknown> {
+    return withDefaultEngine(input.protocol, input.options, this.defaultEngine());
+  }
 
   // ───────────── Groups ─────────────
 
@@ -349,7 +365,7 @@ export class InventoryRepository {
             signIn: input.signIn,
             adUsernameFormat: input.adUsernameFormat,
             adDomain: input.adDomain,
-            optionsJson: input.options,
+            optionsJson: this.newConnectionOptions(input),
             createdAt: nowIso(this.now()),
           })
           .run();
@@ -407,7 +423,7 @@ export class InventoryRepository {
       signIn: input.signIn,
       adUsernameFormat: input.adUsernameFormat,
       adDomain: input.adDomain,
-      optionsJson: input.options,
+      optionsJson: this.newConnectionOptions(input),
       createdAt: nowIso(this.now()),
     };
     this.db.insert(connections).values(row).run();
@@ -471,6 +487,55 @@ export class InventoryRepository {
       .run();
     this.touchDevice(current.deviceId);
     return this.getConnection(id);
+  }
+
+  /**
+   * Superuser/admin bulk action (Settings → PitikaEngine): set Engine = PitikaEngine on every
+   * Telnet/VNC/RDP connection that is still on Classic (no Engine option, or "classic").
+   * Connections PitikaEngine cannot open as they are (Security mode "RDP") are left alone and
+   * counted as skipped. apply=false only counts. Only runs when an admin confirms it.
+   */
+  switchConnectionsToPitika(apply: boolean): {
+    switched: number;
+    skipped: number;
+    deviceIds: string[];
+  } {
+    const rows = this.db
+      .select()
+      .from(connections)
+      .where(inArray(connections.protocol, [...PITIKA_ENGINE_PROTOCOLS]))
+      .all();
+    let switched = 0;
+    let skipped = 0;
+    const deviceIds = new Set<string>();
+    const updates: { id: string; options: Record<string, unknown> }[] = [];
+    for (const row of rows) {
+      const options = row.optionsJson;
+      if (options.engine === "pitika") continue;
+      if (pitikaBlocker(row.protocol, options) !== null) {
+        skipped += 1;
+        continue;
+      }
+      switched += 1;
+      deviceIds.add(row.deviceId);
+      updates.push({ id: row.id, options: { ...options, engine: "pitika" } });
+    }
+    if (apply && updates.length > 0) {
+      const now = nowIso(this.now());
+      this.db.transaction((tx) => {
+        for (const update of updates) {
+          tx.update(connections)
+            .set({ optionsJson: update.options })
+            .where(eq(connections.id, update.id))
+            .run();
+        }
+        tx.update(devices)
+          .set({ updatedAt: now })
+          .where(inArray(devices.id, [...deviceIds]))
+          .run();
+      });
+    }
+    return { switched, skipped, deviceIds: [...deviceIds] };
   }
 
   deleteConnection(id: string): Connection {

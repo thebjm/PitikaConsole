@@ -341,6 +341,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
   const hostKeys = new HostKeyStore(database.db, now);
   const settings = new SettingsStore(database.db, now);
+  // New Telnet/VNC/RDP connections get the engine from Settings → PitikaEngine (default:
+  // PitikaEngine). Existing connections are never changed by this.
+  inventory.defaultEngine = () => settings.get().engine.defaultEngine;
   auth.passwordPolicies = () => {
     const security = settings.get().security;
     return { login: security.loginPasswordPolicy, master: security.masterPasswordPolicy };

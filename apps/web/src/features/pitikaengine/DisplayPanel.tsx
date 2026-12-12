@@ -103,7 +103,7 @@ function kib(bytes: number): string {
 
 /**
  * A PitikaEngine display sub-tab drawn by @pitikaconsole/display: the built-in test display
- * (Settings → PitikaEngine (beta) → Open test display) or a saved VNC or RDP connection whose
+ * (Settings → PitikaEngine → Open test display) or a saved VNC or RDP connection whose
  * Engine is PitikaEngine. The picture is scaled to fit the tab; special keys, clipboard, Focus
  * and Full screen work like the Classic remote tab. Credentials never reach the browser.
  */
@@ -390,7 +390,7 @@ export function DisplayPanel({ api, params }: IDockviewPanelProps<DisplayPanelPa
           <span className="truncate font-semibold">{label}</span>
           {demo ? null : (
             <span className="rounded bg-sky-100 px-1.5 py-0.5 text-sky-800 dark:bg-sky-900 dark:text-sky-200">
-              PitikaEngine (beta)
+              PitikaEngine
             </span>
           )}
           {recording && phase !== "closed" ? <RecBadge /> : null}

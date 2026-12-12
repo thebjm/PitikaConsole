@@ -5,7 +5,7 @@ import {
   RDP_KEYBOARD_LAYOUTS,
   TERMINAL_COLOR_SCHEMES,
 } from "@pitikaconsole/shared";
-import type { Protocol } from "@pitikaconsole/shared";
+import type { EngineChoice, Protocol } from "@pitikaconsole/shared";
 import { SelectField, TextField } from "../../components/ui";
 import { SessionContext } from "../../lib/session";
 import { hasStructuredOptions, parseOptionsText, patchOptionsText } from "./protocolOptions";
@@ -16,6 +16,10 @@ interface Props {
   onChange: (optionsJson: string) => void;
   /** Secret type of the connection's credential (SSH: decides if it can feed sudo). */
   credentialType?: "password" | "key" | "token" | null;
+  /** True while the connection has not been saved yet (it gets the default engine). */
+  isNew?: boolean;
+  /** Settings → PitikaEngine → Default engine for new connections. */
+  defaultEngine?: EngineChoice;
 }
 
 /**
@@ -27,6 +31,8 @@ export function ProtocolOptionsFields({
   optionsJson,
   onChange,
   credentialType = null,
+  isNew = false,
+  defaultEngine = "pitika",
 }: Props) {
   // Context directly (not useHasRole) so the fields also render without a signed-in session.
   const session = useContext(SessionContext);
@@ -106,46 +112,58 @@ export function ProtocolOptionsFields({
   );
 
   // Engine choice: shown only for protocols PitikaEngine can carry (or when a connection already
-  // asks for it, so it can be switched back). Unset = Classic, the default.
+  // asks for it, so it can be switched back). A saved connection without the option is Classic
+  // (that is how every connection worked before PitikaEngine became the default); a new one
+  // shows, and is saved with, the default from Settings → PitikaEngine.
+  const engineCapable = (PITIKA_ENGINE_PROTOCOLS as readonly string[]).includes(protocol);
+  const engine: EngineChoice =
+    options.engine === "pitika" || options.engine === "classic"
+      ? options.engine
+      : isNew && engineCapable
+        ? defaultEngine
+        : "classic";
   const engineSelect =
-    (PITIKA_ENGINE_PROTOCOLS as readonly string[]).includes(protocol) ||
-    options.engine === "pitika" ? (
+    engineCapable || options.engine === "pitika" ? (
       <>
         <SelectField
           label="Engine"
-          value={str("engine") === "pitika" ? "pitika" : ""}
+          value={engine}
           onChange={(e) => {
-            set("engine", e.target.value === "pitika" ? "pitika" : undefined);
+            set("engine", e.target.value === "pitika" ? "pitika" : "classic");
           }}
         >
-          <option value="">Classic (default)</option>
-          <option value="pitika">PitikaEngine (beta)</option>
+          <option value="pitika">PitikaEngine</option>
+          <option value="classic">Classic</option>
         </SelectField>
-        {str("engine") === "pitika" ? (
+        {engine === "pitika" ? (
           <p className="self-end text-xs text-slate-500 sm:col-span-2" data-testid="engine-hint">
             {protocol === "rdp" ? (
               <>
-                PitikaEngine is PitikaConsole&apos;s own engine (beta). This connection opens in
+                PitikaEngine is PitikaConsole&apos;s own engine. This connection opens in
                 PitikaConsole&apos;s own RDP viewer (TLS/NLA, keyboard, mouse, text and picture
                 clipboard, resize, sound, File transfer drive, recording). Not on PitikaEngine yet:
-                the console (admin) session, several monitors and printing. Security mode
-                &ldquo;RDP&rdquo; is not available.
+                the console (admin) session, several monitors and printing; choose Classic for
+                those. Security mode &ldquo;RDP&rdquo; is not available.
               </>
             ) : protocol === "vnc" ? (
               <>
-                PitikaEngine is PitikaConsole&apos;s own engine (beta). This connection opens in
+                PitikaEngine is PitikaConsole&apos;s own engine. This connection opens in
                 PitikaConsole&apos;s own VNC viewer, recorded like other sessions when Recordings
                 say so. The clipboard carries text only.
               </>
             ) : (
               <>
-                PitikaEngine is PitikaConsole&apos;s own engine (beta). This connection opens in the
-                same terminal as SSH, using the font and colours from Settings; font size, colour
-                scheme and scrollback below apply to Classic only.
+                PitikaEngine is PitikaConsole&apos;s own engine. This connection opens in the same
+                terminal as SSH, using the font and colours from Settings; font size, colour scheme
+                and scrollback below apply to Classic only.
               </>
             )}
           </p>
-        ) : null}
+        ) : (
+          <p className="self-end text-xs text-slate-500 sm:col-span-2" data-testid="engine-hint">
+            Classic is the older bundled engine, kept as a fallback.
+          </p>
+        )}
       </>
     ) : null;
 
@@ -535,7 +553,7 @@ export function ProtocolOptionsFields({
           <option value="UTF-16">UTF-16</option>
           <option value="CP1252">Windows-1252</option>
         </SelectField>
-        {str("engine") === "pitika" ? (
+        {engine === "pitika" ? (
           <SelectField
             label="Picture quality"
             value={num("jpegQuality")}
@@ -552,7 +570,7 @@ export function ProtocolOptionsFields({
         <div className="space-y-2 sm:col-span-3">
           {check("clipboard", "Clipboard sharing", true)}
           {check("readOnly", "View only (no keyboard or mouse)", false)}
-          {str("engine") === "pitika"
+          {engine === "pitika"
             ? check(
                 "remoteResize",
                 "Resize the remote screen to fit the tab",

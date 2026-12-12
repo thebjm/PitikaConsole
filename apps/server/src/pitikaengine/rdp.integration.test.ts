@@ -128,7 +128,9 @@ async function rdpConnection(
     name: "rdp-box",
     host: "127.0.0.1",
     osType: "windows",
-    connections: [{ protocol: "rdp", port, credentialId, options }],
+    connections: [
+      { protocol: "rdp", port, credentialId, options: { engine: "classic", ...options } },
+    ],
   });
   expect(response.statusCode, response.body).toBe(201);
   return response.json<{ connections: { id: string }[] }>().connections[0]?.id ?? "";

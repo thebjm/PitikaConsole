@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IdSchema, TimestampSchema } from "./domain.js";
+import { EngineChoiceSchema, IdSchema, TimestampSchema } from "./domain.js";
 
 // ───────────────────────────── Settings + recordings (Phase 6) ─────────────────────────────
 
@@ -169,6 +169,15 @@ export function describeStorage(storage: RecordingStorage, connectionLabel?: str
 /** Longest selectable vault auto-lock timeout (7 days); "never" is 0. */
 export const VAULT_IDLE_MAX_MINUTES = 10_080;
 
+export const EngineSettingsSchema = z.object({
+  /**
+   * Engine new Telnet/VNC/RDP connections get when they do not name one (Add connection, the
+   * API, imports and discovery). Existing connections keep what they have; a connection without
+   * an Engine option is Classic.
+   */
+  defaultEngine: EngineChoiceSchema,
+});
+
 export const AppSettingsSchema = z.object({
   recordings: z.object({
     mode: RecordingModeSchema,
@@ -195,6 +204,8 @@ export const AppSettingsSchema = z.object({
     /** Rules for vault master passwords. */
     masterPasswordPolicy: z.enum(["strong", "moderate", "weak", "none"]),
   }),
+  /** Missing from servers older than this setting; then it is PitikaEngine. */
+  engine: EngineSettingsSchema.default({ defaultEngine: "pitika" }),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 
@@ -212,6 +223,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     loginPasswordPolicy: "moderate",
     masterPasswordPolicy: "moderate",
   },
+  engine: { defaultEngine: "pitika" },
 };
 
 export const UpdateAppSettingsRequestSchema = z
@@ -219,12 +231,14 @@ export const UpdateAppSettingsRequestSchema = z
     recordings: AppSettingsSchema.shape.recordings.partial().optional(),
     discovery: AppSettingsSchema.shape.discovery.partial().optional(),
     security: AppSettingsSchema.shape.security.partial().optional(),
+    engine: EngineSettingsSchema.partial().optional(),
   })
   .refine(
     (value) =>
       value.recordings !== undefined ||
       value.discovery !== undefined ||
-      value.security !== undefined,
+      value.security !== undefined ||
+      value.engine !== undefined,
     {
       error: "Nothing to update",
     },
@@ -239,6 +253,8 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
   const recordings = record(value.recordings);
   const discovery = record(value.discovery);
   const security = record(value.security);
+  const engine = record(value.engine);
+  const defaultEngine = EngineChoiceSchema.safeParse(engine.defaultEngine);
   const vaultIdle = AppSettingsSchema.shape.security.shape.vaultIdleMinutes.safeParse(
     security.vaultIdleMinutes,
   );
@@ -271,6 +287,11 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
       vaultIdleMinutes: vaultIdle.success ? vaultIdle.data : null,
       loginPasswordPolicy: policy(security.loginPasswordPolicy),
       masterPasswordPolicy: policy(security.masterPasswordPolicy),
+    },
+    engine: {
+      defaultEngine: defaultEngine.success
+        ? defaultEngine.data
+        : DEFAULT_APP_SETTINGS.engine.defaultEngine,
     },
   };
 }

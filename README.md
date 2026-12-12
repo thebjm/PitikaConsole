@@ -104,6 +104,14 @@ offscreen caching, and the desktop experience (wallpaper, themes, font smoothing
 while dragging, desktop composition, menu animations). VNC connections can choose the clipboard
 text encoding. All are off until ticked. Details: [docs/PROTOCOLS.md](docs/PROTOCOLS.md).
 
+**PitikaEngine: own engine for Telnet, VNC and RDP (default for new connections).**
+PitikaConsole's own remote display engine (Rust, `engine/`), with recording, the RDP File transfer
+drive, picture clipboard, sound and lossless compression. New Telnet, VNC and RDP connections use
+it; connections saved before 2026-12-12 stay on Classic, the older bundled engine kept as a
+fallback, until changed. Admins choose the default (Settings → PitikaEngine → **Default engine for
+new connections**) and can switch existing connections in one confirmed step. Details:
+[docs/ENGINE_DECISIONS.md](docs/ENGINE_DECISIONS.md) and [docs/PROTOCOLS.md](docs/PROTOCOLS.md).
+
 **Device list: icon strip, pin and auto-hide.** A narrow strip left of the device list switches
 between **Devices** (every device, as before), **Web UI**, **RDP**, **VNC**, **SSH** and **Telnet**
 (only those connections, still in their groups, one click opens the tab). The pin button keeps the

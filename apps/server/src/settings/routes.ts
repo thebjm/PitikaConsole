@@ -88,6 +88,7 @@ export const settingsRoutes: FastifyPluginCallback<{ ctx: AppContext }> = (app, 
         },
         discovery: settings.discovery,
         security: settings.security,
+        engine: settings.engine,
       },
     });
     if (changed.includes("security.vaultIdleMinutes")) {

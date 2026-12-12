@@ -143,7 +143,7 @@ describe("RDP via PitikaEngine", () => {
 
   it("offers the Engine option for RDP and says what PitikaEngine leaves out", async () => {
     render(<OptionsHarness initial="{}" />);
-    expect(screen.queryByTestId("engine-hint")).toBeNull();
+    expect(screen.getByLabelText("Engine")).toHaveValue("classic");
     await userEvent.selectOptions(screen.getByLabelText("Engine"), "pitika");
     const hint = screen.getByTestId("engine-hint");
     expect(hint).toHaveTextContent("own RDP viewer");

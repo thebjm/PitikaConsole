@@ -414,6 +414,88 @@ describe("DeviceForm", () => {
     );
   });
 
+  it("saves a new RDP/VNC/Telnet connection with the default engine shown in the form", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <StrictMode>
+        <DeviceForm groups={[]} credentials={[]} onSubmit={onSubmit} defaultEngine="pitika" />
+      </StrictMode>,
+    );
+    await userEvent.type(screen.getByLabelText("Name"), "testPC");
+    await userEvent.type(screen.getByLabelText("Host"), "10.10.9.220");
+    const row = screen.getByTestId("connection-row");
+    await userEvent.selectOptions(within(row).getByLabelText("Protocol 1"), "rdp");
+    expect(within(row).getByLabelText("Engine")).toHaveValue("pitika");
+    await userEvent.click(screen.getByRole("button", { name: "Create device" }));
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+      connections: [{ protocol: "rdp", options: { engine: "pitika" } }],
+    });
+  });
+
+  it("uses Classic for new connections when that is the default, and leaves SSH alone", async () => {
+    const onSubmit = vi.fn();
+    render(<DeviceForm groups={[]} credentials={[]} onSubmit={onSubmit} defaultEngine="classic" />);
+    await userEvent.type(screen.getByLabelText("Name"), "sw");
+    await userEvent.type(screen.getByLabelText("Host"), "10.0.0.3");
+    await userEvent.click(screen.getByRole("button", { name: "Add connection" }));
+    const rows = screen.getAllByTestId("connection-row");
+    await userEvent.selectOptions(
+      within(rows[1] as HTMLElement).getByLabelText("Protocol 2"),
+      "vnc",
+    );
+    expect(within(rows[1] as HTMLElement).getByLabelText("Engine")).toHaveValue("classic");
+    await userEvent.click(screen.getByRole("button", { name: "Create device" }));
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+      connections: [
+        { protocol: "ssh", options: {} },
+        { protocol: "vnc", options: { engine: "classic" } },
+      ],
+    });
+  });
+
+  it("keeps an existing connection without the Engine option on Classic when saved", async () => {
+    const device: Device = {
+      id: "0190a0a0-0000-7000-8000-000000000202",
+      name: "old-rdp",
+      host: "10.0.0.9",
+      tags: [],
+      groupId: null,
+      osType: "windows",
+      notes: null,
+      favorite: false,
+      createdAt: "2026-11-28T10:00:00.000Z",
+      updatedAt: "2026-11-28T10:00:00.000Z",
+      connections: [
+        {
+          id: "0190a0a0-0000-7000-8000-000000000402",
+          deviceId: "0190a0a0-0000-7000-8000-000000000202",
+          protocol: "rdp",
+          port: 3389,
+          credentialId: null,
+          signIn: "shared",
+          adUsernameFormat: null,
+          adDomain: null,
+          options: {},
+          createdAt: "2026-11-28T10:00:00.000Z",
+        },
+      ],
+    };
+    const onSubmit = vi.fn();
+    render(
+      <DeviceForm
+        initial={device}
+        groups={[]}
+        credentials={[]}
+        onSubmit={onSubmit}
+        defaultEngine="pitika"
+      />,
+    );
+    expect(screen.getByLabelText("Engine")).toHaveValue("classic");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const saved = onSubmit.mock.calls[0]?.[0] as { connections: { options: object }[] };
+    expect(saved.connections[0]?.options).not.toHaveProperty("engine");
+  });
+
   it("patches option JSON without losing other keys", () => {
     expect(patchOptionsText("", "domain", "CORP")).toBe(
       JSON.stringify({ domain: "CORP" }, null, 2),

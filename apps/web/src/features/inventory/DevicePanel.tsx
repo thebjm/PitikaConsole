@@ -69,6 +69,12 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
   });
   const sharedAccess = useSharedVaultAccess();
   const credentials = useSharedCredentials(canEdit);
+  // For the Engine of new connections (Settings → PitikaEngine → Default engine).
+  const appSettings = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: ({ signal }) => apiClient.getSettings(signal),
+    enabled: canEdit,
+  });
   const allDevices = useQuery({
     queryKey: queryKeys.devices(),
     queryFn: ({ signal }) => apiClient.listDevices({}, signal),
@@ -181,6 +187,7 @@ export function DevicePanel({ params, api }: IDockviewPanelProps<DevicePanelPara
           groups={groups.data ?? []}
           credentials={credentials.data ?? []}
           jumpTargets={jumpTargets}
+          defaultEngine={appSettings.data?.settings.engine.defaultEngine}
           readOnly={!canEdit}
           sharedAccess={sharedAccess}
           sharedLocked={credentials.locked}

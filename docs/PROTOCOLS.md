@@ -3,19 +3,28 @@
 How each connection type is carried. Built so far: the control channel (Phase 0/1), SSH and
 SFTP (Phase 2), RDP/VNC/Telnet (Phase 3) and web UIs (Phase 4).
 
-| Protocol                    | Browser side                                         | Server side                                                                                   | Engine          | Phase |
-| --------------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------- | ----- |
-| Control channel             | native `WebSocket`                                   | `/api/v1/ws` (`@fastify/websocket`)                                                           | server          | **0** |
-| SSH                         | xterm.js + fit, search, web-links                    | `/api/v1/tunnels/ssh` ↔ `ssh2` shell channel                                                  | server (`ssh2`) | **2** |
-| SFTP                        | file browser panel                                   | SFTP subsystem on the same SSH connection; uploads/downloads stream through the server        | server (`ssh2`) | **2** |
-| RDP                         | the browser remote client (`packages/remote-client`) | `/api/v1/tunnels/remote` ↔ remote engine `rdp`                                                | remote engine   | **3** |
-| VNC                         | the browser remote client (`packages/remote-client`) | `/api/v1/tunnels/remote` ↔ remote engine `vnc`                                                | remote engine   | **3** |
-| Telnet                      | the browser remote client (`packages/remote-client`) | `/api/v1/tunnels/remote` ↔ remote engine `telnet`                                             | remote engine   | **3** |
-| Telnet (PitikaEngine, beta) | the SSH terminal (xterm.js)                          | `/api/v1/tunnels/engine` ↔ `pitika-engine` `telnet` (connection option Engine = PitikaEngine) | `pitika-engine` | E1    |
-| Web UI                      | `<iframe>` with address bar, back/forward, reload    | `/proxy/<connectionId>/…` reverse proxy                                                       | server          | **4** |
-| systemd                     | Services panel                                       | `systemctl` / `journalctl -f` over SSH (optional sudo: `-n`, or a one-time password via `-S`) | server (`ssh2`) | **5** |
-| Windows services            | Services panel                                       | PowerShell over OpenSSH (`-EncodedCommand`) or WinRM ([WINRM.md](WINRM.md))                   | server (`ssh2`) | **5** |
-| Docker                      | Services panel                                       | Engine API over SSH-forwarded `/var/run/docker.sock`, or TCP+TLS (2376)                       | server          | **5** |
+| Protocol              | Browser side                                         | Server side                                                                                            | Engine          | Phase |
+| --------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------- | ----- |
+| Control channel       | native `WebSocket`                                   | `/api/v1/ws` (`@fastify/websocket`)                                                                    | server          | **0** |
+| SSH                   | xterm.js + fit, search, web-links                    | `/api/v1/tunnels/ssh` ↔ `ssh2` shell channel                                                           | server (`ssh2`) | **2** |
+| SFTP                  | file browser panel                                   | SFTP subsystem on the same SSH connection; uploads/downloads stream through the server                 | server (`ssh2`) | **2** |
+| RDP (Classic)         | the browser remote client (`packages/remote-client`) | `/api/v1/tunnels/remote` ↔ remote engine `rdp` (connection option Engine = Classic)                    | remote engine   | **3** |
+| VNC (Classic)         | the browser remote client (`packages/remote-client`) | `/api/v1/tunnels/remote` ↔ remote engine `vnc` (connection option Engine = Classic)                    | remote engine   | **3** |
+| Telnet (Classic)      | the browser remote client (`packages/remote-client`) | `/api/v1/tunnels/remote` ↔ remote engine `telnet` (connection option Engine = Classic)                 | remote engine   | **3** |
+| Telnet (PitikaEngine) | the SSH terminal (xterm.js)                          | `/api/v1/tunnels/engine` ↔ `pitika-engine` `telnet` (connection option Engine = PitikaEngine)          | `pitika-engine` | E1    |
+| VNC (PitikaEngine)    | the display sub-tab (`packages/display`)             | `/api/v1/tunnels/engine` ↔ `pitika-engine` `vnc` (connection option Engine = PitikaEngine)             | `pitika-engine` | E2    |
+| RDP (PitikaEngine)    | the display sub-tab (`packages/display`)             | `/api/v1/tunnels/engine` ↔ `pitika-engine` `rdp` via IronRDP (connection option Engine = PitikaEngine) | `pitika-engine` | E3    |
+| Web UI                | `<iframe>` with address bar, back/forward, reload    | `/proxy/<connectionId>/…` reverse proxy                                                                | server          | **4** |
+| systemd               | Services panel                                       | `systemctl` / `journalctl -f` over SSH (optional sudo: `-n`, or a one-time password via `-S`)          | server (`ssh2`) | **5** |
+| Windows services      | Services panel                                       | PowerShell over OpenSSH (`-EncodedCommand`) or WinRM ([WINRM.md](WINRM.md))                            | server (`ssh2`) | **5** |
+| Docker                | Services panel                                       | Engine API over SSH-forwarded `/var/run/docker.sock`, or TCP+TLS (2376)                                | server          | **5** |
+
+**Engine per connection.** RDP, VNC and Telnet connections have an _Engine_ option:
+_PitikaEngine_ (PitikaConsole's own engine) or _Classic_ (the older bundled engine, kept as a
+fallback). New connections get the engine chosen in Settings → PitikaEngine → _Default engine for
+new connections_ (PitikaEngine unless an admin changes it), stored in the connection's options.
+Connections saved before 2026-12-12 have no Engine option and stay on Classic until changed (per
+connection, or with Settings → PitikaEngine → _Switch existing connections to PitikaEngine_).
 
 ## Control channel messages (Phase 0)
 
