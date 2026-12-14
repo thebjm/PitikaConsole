@@ -339,5 +339,27 @@ export function rewriteScript(text: string): string {
         /(?<![\w$.])(?:top|parent)(?:\.window)?\.location\.(href|pathname|search|hash|host|hostname|port|protocol|origin)\b/g,
         "__pitikaTopLocation.$1",
       )
+      // Framed checks: some logon pages render nothing at all when framed, with no
+      // error (Trend Micro DDI, 2026-12-14). Answer as if this page were top-level.
+      .replace(
+        /\b(?:window|self|globalThis)\.(?:top|parent)\s*!==?\s*(?:window|self)(?:\.self)?\b/g,
+        "false",
+      )
+      .replace(
+        /\b(?:window|self)(?:\.self)?\s*!==?\s*(?:window|self|globalThis)\.(?:top|parent)\b/g,
+        "false",
+      )
+      .replace(/(?<![\w$.])top\s*!==?\s*(?:self|window)\b/g, "false")
+      .replace(/(?<![\w$.])(?:self|window)\s*!==?\s*top\b/g, "false")
+      .replace(
+        /\b(?:window|self|globalThis)\.(?:top|parent)\s*===?\s*(?:window|self)(?:\.self)?\b/g,
+        "true",
+      )
+      .replace(
+        /\b(?:window|self)(?:\.self)?\s*===?\s*(?:window|self|globalThis)\.(?:top|parent)\b/g,
+        "true",
+      )
+      .replace(/(?<![\w$.])top\s*===?\s*(?:self|window)\b/g, "true")
+      .replace(/(?<![\w$.])(?:self|window)\s*===?\s*top\b/g, "true")
   );
 }

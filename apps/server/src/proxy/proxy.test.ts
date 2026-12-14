@@ -209,7 +209,7 @@ describe("CSS and header rewriting", () => {
   it("points frame-busting top location assignments at the shim stand-in", () => {
     // Trellix ePO splash screen and Trend Micro DDI logon bundle patterns.
     expect(rewriteScript("if(top!=self){top.location.href=self.location.href;}")).toBe(
-      "if(top!=self){__pitikaTopLocation.href=self.location.href;}",
+      "if(false){__pitikaTopLocation.href=self.location.href;}",
     );
     expect(rewriteScript('window.top.location.href="/";')).toBe(
       'window.__pitikaTopLocation.href="/";',
@@ -232,6 +232,11 @@ describe("CSS and header rewriting", () => {
       "frame.top.location.href='/x'; a.parent.location='/y';",
     );
     expect(rewriteScript("if(top.location==='/x'){}")).toBe("if(top.location==='/x'){}");
+    // Framed checks answer as if top-level (DDI renders nothing when framed).
+    expect(rewriteScript("if(window.top!==window.self)hide();")).toBe("if(false)hide();");
+    expect(rewriteScript("if(top!=self)hide();")).toBe("if(false)hide();");
+    expect(rewriteScript("var framed=self!==window.top;")).toBe("var framed=false;");
+    expect(rewriteScript("if(window.parent===window)show();")).toBe("if(true)show();");
   });
   it("rewrites frame-busting inline scripts but not JSON data blocks", () => {
     const html =
