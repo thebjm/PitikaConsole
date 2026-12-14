@@ -306,27 +306,25 @@ export function rewriteKind(contentType: string | undefined): "html" | "css" | "
  * that top navigation is blocked by the sandbox and the uncaught error stops the page
  * rendering at all. Point those assignments at the shim's stand-in instead: navigating
  * to the page already shown does nothing, and navigating elsewhere loads that device
- * page in the tab. Only assignments to the global top location (and its replace/assign
- * calls) are rewritten — reads, parent-frame navigation between a device's own frames,
- * and variables that happen to be named top or parent are left alone, because rewriting
- * those broke other UIs (Radware Cyber Controller went blank, 2026-12-14).
+ * page in the tab. Only assignments to the global top/parent location (and their
+ * replace/assign calls) are rewritten — reads and other objects are left alone.
  */
 export function rewriteScript(text: string): string {
   return text
     .replace(
-      /\b(?:window|self|globalThis)\.top(?:\.window)?\.location(?:\.href)?(?=\s*(?:\+=|=(?![=>])))/g,
+      /\b(?:window|self|globalThis)\.(?:top|parent)(?:\.window)?\.location(?:\.href)?(?=\s*(?:\+=|=(?![=>])))/g,
       "window.__pitikaTopLocation.href",
     )
     .replace(
-      /(?<![\w$.])top(?:\.window)?\.location(?:\.href)?(?=\s*(?:\+=|=(?![=>])))/g,
+      /(?<![\w$.])(?:top|parent)(?:\.window)?\.location(?:\.href)?(?=\s*(?:\+=|=(?![=>])))/g,
       "__pitikaTopLocation.href",
     )
     .replace(
-      /\b(?:window|self|globalThis)\.top(?:\.window)?\.location\.(replace|assign)\s*\(/g,
+      /\b(?:window|self|globalThis)\.(?:top|parent)(?:\.window)?\.location\.(replace|assign)\s*\(/g,
       "window.__pitikaTopLocation.$1(",
     )
     .replace(
-      /(?<![\w$.])top(?:\.window)?\.location\.(replace|assign)\s*\(/g,
+      /(?<![\w$.])(?:top|parent)(?:\.window)?\.location\.(replace|assign)\s*\(/g,
       "__pitikaTopLocation.$1(",
     );
 }

@@ -1,9 +1,8 @@
 import { request as httpRequest } from "node:http";
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { pipeline } from "node:stream";
+import { pipeline, Transform } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
-import type { Transform } from "node:stream";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import WebSocket from "ws";
 import type { RawData } from "ws";
@@ -335,6 +334,40 @@ function collect(stream: NodeJS.ReadableStream, limit: number): Promise<Buffer |
     stream.on("error", (error) => {
       if (!done) reject(error instanceof Error ? error : new Error(String(error)));
     });
+  });
+}
+
+/**
+ * Rewrite a JavaScript body as it streams. Device bundles can be far larger than the
+ * HTML/CSS rewrite limit (Radware's vendor chunk is over 8 MB decoded and failed to
+ * load when scripts were buffered under that limit, 2026-12-14), and the patterns
+ * rewritten are short, so hold back a tail that could contain a split pattern.
+ */
+function scriptRewriteStream(): Transform {
+  let tail = "";
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      const text = tail + chunk.toString("latin1");
+      if (text.length <= 512) {
+        tail = text;
+        callback();
+        return;
+      }
+      let cut = text.length - 256;
+      const token = /\b(?:window|self|globalThis|top|parent)\b/g;
+      let match: RegExpExecArray | null;
+      let last = -1;
+      while ((match = token.exec(text)) !== null) {
+        if (match.index >= cut - 64 && match.index < cut) last = match.index;
+        if (match.index >= cut) break;
+      }
+      if (last >= 0) cut = last;
+      tail = text.slice(cut);
+      callback(null, Buffer.from(rewriteScript(text.slice(0, cut)), "latin1"));
+    },
+    flush(callback) {
+      callback(null, Buffer.from(rewriteScript(tail), "latin1"));
+    },
   });
 }
 
@@ -673,6 +706,31 @@ async function respond(
   const decoder = decoderFor(upstream.headers["content-encoding"]);
   const declared = Number(upstream.headers["content-length"] ?? "NaN");
   const limit = ctx.config.webMaxRewriteBytes;
+
+  // Scripts stream through the rewriter with no size limit (see scriptRewriteStream).
+  if (
+    kind === "script" &&
+    !noBody &&
+    decoder !== "unsupported" &&
+    charsetIsAsciiCompatible(contentType)
+  ) {
+    const source = decoder === null ? upstream : upstream.pipe(decoder);
+    if (decoder !== null) {
+      upstream.on("error", (error) => {
+        decoder.destroy(error);
+      });
+    }
+    delete headers["content-encoding"];
+    delete headers["content-length"];
+    delete headers.etag;
+    res.writeHead(status, headers);
+    await new Promise<void>((resolve) => {
+      pipeline(source, scriptRewriteStream(), res, () => {
+        resolve();
+      });
+    });
+    return;
+  }
   const rewritable =
     kind !== null &&
     !noBody &&
@@ -729,8 +787,6 @@ async function respond(
       session: record.session,
     });
     output = rewriteHtml(text, record.map, shim, target);
-  } else if (kind === "script") {
-    output = rewriteScript(text);
   } else {
     output = rewriteCss(text, record.map, target);
   }

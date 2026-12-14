@@ -218,13 +218,12 @@ describe("CSS and header rewriting", () => {
     expect(rewriteScript("window.top.location.replace(url)")).toBe(
       "window.__pitikaTopLocation.replace(url)",
     );
-    // Reads, parent-frame navigation and other objects are left alone: rewriting
-    // those broke other UIs (Radware Cyber Controller blank, 2026-12-14).
+    // Parent assignments are frame-busting too; reads and other objects are not.
     expect(rewriteScript("if(window.top.location.href!==location.href)go();")).toBe(
       "if(window.top.location.href!==location.href)go();",
     );
     expect(rewriteScript("parent.location = '/login'; window.parent.location.replace(u);")).toBe(
-      "parent.location = '/login'; window.parent.location.replace(u);",
+      "__pitikaTopLocation.href = '/login'; window.__pitikaTopLocation.replace(u);",
     );
     expect(rewriteScript("frame.top.location.href='/x'; a.parent.location='/y';")).toBe(
       "frame.top.location.href='/x'; a.parent.location='/y';",

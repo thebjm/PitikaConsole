@@ -68,6 +68,15 @@ function deviceHandler(device: Device) {
       } else if (url === "/gz") {
         res.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" });
         res.end(gzipSync('<html><head></head><body><img src="/z.png"></body></html>'));
+      } else if (url === "/big.js") {
+        // A vendor bundle larger than the HTML/CSS rewrite limit once decoded
+        // (Radware Cyber Controller): scripts must stream, not fail.
+        const big = `/*${"x".repeat(9 * 1024 * 1024)}*/top.location.href=self.location.href;`;
+        res.writeHead(200, {
+          "content-type": "application/javascript",
+          "content-encoding": "gzip",
+        });
+        res.end(gzipSync(big));
       } else if (url === "/redir") {
         res.writeHead(302, { location: `${device.origin}/landing?a=1` });
         res.end();
@@ -337,6 +346,17 @@ describe("web tabs (reverse proxy)", () => {
     expect(html).toContain(`src="${p}/ada/inner"`);
     expect(html).toContain('data-pitika="shim"');
     expect(device.hits.at(-1)?.url).toBe("/ada/auth");
+  });
+
+  it("streams large JavaScript bundles through the script rewriter", async () => {
+    const device = await startDevice();
+    const h = await harness();
+    const connectionId = await webDevice(h.admin, `${device.origin}/`);
+    const tab = await openTab(h.admin, connectionId);
+    const res = await raw(h.base, `${tab.web.proxyBase}/big.js`);
+    expect(res.status).toBe(200);
+    expect(res.body.length).toBeGreaterThan(9 * 1024 * 1024);
+    expect(res.body.toString("latin1")).toContain("__pitikaTopLocation.href=self.location.href;");
   });
 
   it("rewrites redirects, keeps foreign redirects out, and isolates cookies per connection", async () => {
