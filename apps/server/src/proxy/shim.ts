@@ -256,10 +256,12 @@ const SHIM_SOURCE = String.raw`(function (C) {
   };
 
   // Frame-busting stand-in: device scripts are rewritten so top.location
-  // assignments point here (see rewriteScript). Navigating the top window is
+  // assignments and reads point here (see rewriteScript). Navigating the top window is
   // blocked by the sandbox and the error stops old UIs rendering (Trellix ePO,
-  // Trend Micro DDI). Going to the page already shown does nothing; going to another
-  // device page loads it in this tab; anything else opens in a new browser tab.
+  // Trend Micro DDI). Going to another device page loads it in this tab; going to the
+  // page already shown asks the tab to reload it once (some logon pages only render
+  // after that navigation, and the tab guards against a reload loop); anything else
+  // opens in a new browser tab.
   function topNavigate(value) {
     var u = resolve(String(value));
     if (!u) return;
@@ -268,8 +270,11 @@ const SHIM_SOURCE = String.raw`(function (C) {
       return;
     }
     var path = devicePathOf(u.href);
-    if (path === targetPath() + location.search) return;
-    if (path === targetPath() + location.search + location.hash) return;
+    var here = targetPath() + location.search;
+    if (path.indexOf(here + "#") === 0 && path !== here + location.hash) {
+      location.hash = path.slice(here.length + 1);
+      return;
+    }
     if (W.parent === W) { location.href = P + path; return; }
     try {
       W.parent.postMessage({ type: "pitika-web", kind: "navigate", path: P + path }, APP_ORIGIN);

@@ -305,8 +305,8 @@ export function rewriteKind(contentType: string | undefined): "html" | "css" | "
  * (Trellix ePO's splash screen, Trend Micro DDI's logon bundle). In a PitikaConsole tab
  * that top navigation is blocked by the sandbox and the uncaught error stops the page
  * rendering at all. Point those assignments at the shim's stand-in instead: navigating
- * to the page already shown does nothing, and navigating elsewhere loads that device
- * page in the tab. Assignments, replace/assign calls and property reads on the global
+ * to the page already shown reloads it once (tab-side loop guard), and navigating
+ * elsewhere loads that device page in the tab. Assignments, replace/assign calls and property reads on the global
  * top/parent location are rewritten; other objects are left alone.
  */
 export function rewriteScript(text: string): string {
