@@ -37,7 +37,14 @@ declare module "fastify" {
 export const PROXY_SANDBOX =
   "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads " +
   "allow-pointer-lock allow-presentation";
-export const PROXY_CSP = `${PROXY_SANDBOX}; frame-ancestors 'self'`;
+/**
+ * No frame-ancestors: a device page that frames its own pages (a frameset, an embedded
+ * login frame) has an opaque-origin ancestor once sandboxed, and no frame-ancestors value
+ * matches an opaque ancestor, so 'self' silently blanks those inner frames. Framing a
+ * proxied page still needs its unguessable per-tab token URL, and the tab ends on close,
+ * sign-out or idle.
+ */
+export const PROXY_CSP = PROXY_SANDBOX;
 
 const HOP_BY_HOP = new Set([
   "connection",
@@ -269,9 +276,13 @@ function rewriteResponseHeaders(
       const raw = Array.isArray(value) ? (value[0] ?? "") : value;
       headers[key] = redirectTarget(raw, target, record);
     } else if (key === "refresh") {
-      headers[key] = rewriteRefresh(String(value), map);
+      headers[key] = rewriteRefresh(String(value), map, target);
     } else if (key === "link") {
-      headers[key] = rewriteLinkHeader(Array.isArray(value) ? value.join(", ") : value, map);
+      headers[key] = rewriteLinkHeader(
+        Array.isArray(value) ? value.join(", ") : value,
+        map,
+        target,
+      );
     } else {
       headers[key] = value;
     }
@@ -716,9 +727,9 @@ async function respond(
       local: record.state.local,
       session: record.session,
     });
-    output = rewriteHtml(text, record.map, shim);
+    output = rewriteHtml(text, record.map, shim, target);
   } else {
-    output = rewriteCss(text, record.map);
+    output = rewriteCss(text, record.map, target);
   }
   const bytes = Buffer.from(output, "latin1");
   delete headers["content-encoding"];
@@ -867,8 +878,7 @@ export const ESCAPE_PAGE =
   "<!doctype html><meta charset=utf-8><title>Loading</title><script>" +
   "parent.postMessage({type:'pitika-web',kind:'escape',path:location.pathname+location.search+location.hash}," +
   "location.protocol+'//'+location.host);</script>";
-export const ESCAPE_CSP =
-  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; frame-ancestors 'self'";
+export const ESCAPE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'";
 
 export const webProxyRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async (app, { ctx }) => {
   // Bodies stream straight to the device: no parsing, our own size limit.

@@ -47,14 +47,21 @@
 - **Rewriting:** `Location`, `Refresh`, `Link`, `Content-Location`; HTML attributes (`href`,
   `src`, `action`, `formaction`, `srcset`, `poster`, `data`, inline `style`, meta refresh, …);
   CSS `url()` and `@import`. Root-relative and same-origin absolute URLs become
-  `/proxy/<id>/<token>/…`. gzip, deflate and br are decompressed for rewriting (limit
+  `/proxy/<id>/<token>/…`; relative subresources (script, stylesheet, image, form action, …)
+  are resolved against the document (or its device `<base href>`) and rewritten the same way,
+  while relative links stay relative. gzip, deflate and br are decompressed for rewriting (limit
   `PITIKA_WEB_MAX_REWRITE_MB`); other content (images, downloads, JS, video) streams through
   untouched.
 - **Injected shim** (small script, first in `<head>`): patches `fetch`, XHR, `WebSocket`,
-  `EventSource`, `sendBeacon`, `window.open`, `history.pushState/replaceState`, URL setters on
-  elements and new DOM nodes, and provides `document.cookie`, `localStorage` and
-  `sessionStorage` (kept server-side per connection, because the sandboxed frame has no storage
-  of its own). It reports the current location and title to the tab.
+  `EventSource`, `sendBeacon`, `window.open`, `Worker`/`SharedWorker`, URL setters on elements
+  and new DOM nodes, and provides `document.cookie`, `localStorage` and `sessionStorage` (kept
+  server-side per connection, because the sandboxed frame has no storage of its own). Inside a
+  tab it first rewrites the page's own address to the device path (`/ada/auth`, not
+  `/proxy/<id>/<token>/ada/auth`) and keeps `history.pushState/replaceState` on device paths,
+  so single-page apps that route by `location.pathname` show the right page; navigations to
+  that address come back through the escape page below. It reports the current location and
+  title to the tab. (Fix after real Underscore ADA/ELA and Trend Micro DDI pages showed
+  blank / 404 in tabs, 2026-12-14.)
 - **WebSockets** to the device are relayed (`ws` client, subprotocols passed through), with the
   same token and origin checks.
 - **Self-signed certificates:** the connection's **Ignore certificate errors** option; without
@@ -67,8 +74,12 @@
 **Isolation from the main app (same origin)**
 
 - Proxied responses carry `Content-Security-Policy: sandbox allow-scripts allow-forms
-allow-popups allow-modals allow-downloads allow-pointer-lock allow-presentation;
-frame-ancestors 'self'` and the iframe has the same `sandbox` list. Without
+allow-popups allow-modals allow-downloads allow-pointer-lock allow-presentation` and the
+  iframe has the same `sandbox` list. There is deliberately no `frame-ancestors`: a device
+  page that frames its own pages has an opaque-origin ancestor once sandboxed, and no
+  `frame-ancestors` value matches an opaque ancestor, so `'self'` silently blanked those
+  inner frames; framing a proxied page still needs its unguessable per-tab token URL.
+  Without
   `allow-same-origin` the device page runs in an opaque origin: it cannot read PitikaConsole's
   cookies, storage, DOM or call `/api` with your session, and it cannot navigate the top page.
   This also holds for **New tab**, because the sandbox comes from the response header.
@@ -131,8 +142,9 @@ README "Logo" section.
 
 ## Known gaps
 
-- Single-page apps that route by reading `location.pathname` may see `/proxy/<id>/<token>/…`
-  and show a "not found" view; most device UIs (hash routing, server pages) work.
+- A page opened with **New tab** keeps the `/proxy/<id>/<token>/…` address (so reloading it
+  works), so a single-page app that routes by `location.pathname` may still show blank /
+  "not found" there; inside the PitikaConsole tab it sees the device path and works.
 - IndexedDB, service workers and `document.domain` are not available in the sandboxed frame;
   the device's own CSP is removed.
 - Cookie jars and stored `localStorage` live in memory: a server restart signs you out of the

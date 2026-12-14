@@ -54,6 +54,14 @@ function deviceHandler(device: Device) {
             `<a href="//evil.example/x">evil</a><form action="/login" method="post"></form>` +
             `</body></html>`,
         );
+      } else if (url === "/ada/auth" || url === "/signin") {
+        // A single-page app like Underscore ADA/ELA: it routes by location.pathname and
+        // loads relative assets; through the proxy both used to break (blank / 404).
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(
+          `<html><head><title>SPA</title><script src="assets/app.js"></script></head>` +
+            `<body><div id="app"></div><iframe src="inner"></iframe></body></html>`,
+        );
       } else if (url === "/s.css") {
         res.writeHead(200, { "content-type": "text/css" });
         res.end("body{background:url(/bg.png)}");
@@ -278,7 +286,9 @@ describe("web tabs (reverse proxy)", () => {
     expect(page.headers["access-control-allow-origin"]).toBeUndefined();
     expect(page.headers["content-security-policy"]).toContain("sandbox allow-scripts");
     expect(page.headers["content-security-policy"]).not.toContain("allow-same-origin");
-    expect(page.headers["content-security-policy"]).toContain("frame-ancestors 'self'");
+    // No frame-ancestors: it would blank frames a device page embeds in itself, because a
+    // sandboxed page is an opaque-origin ancestor and no value matches that.
+    expect(page.headers["content-security-policy"]).not.toContain("frame-ancestors");
     expect(page.headers["referrer-policy"]).toBe("no-referrer");
     const html = page.body.toString("utf8");
     expect(html).toContain('data-pitika="shim"');
@@ -308,6 +318,25 @@ describe("web tabs (reverse proxy)", () => {
       items: { action: string; protocol: string | null }[];
     }>();
     expect(audit.items.some((e) => e.action === "web.open" && e.protocol === "web")).toBe(true);
+  });
+
+  it("serves a single-page app start page with its relative assets inside the proxy", async () => {
+    const device = await startDevice();
+    const h = await harness();
+    const connectionId = await webDevice(h.admin, `${device.origin}/ada/auth`);
+    const tab = await openTab(h.admin, connectionId);
+    const p = tab.web.proxyBase;
+    const page = await raw(h.base, `${p}/ada/auth`, {
+      headers: { "sec-fetch-dest": "iframe" },
+    });
+    expect(page.status).toBe(200);
+    const html = page.body.toString("utf8");
+    // Relative assets are resolved against the device document, so they stay in the proxy
+    // even though the framed page's address is the device path (the shim strips the prefix).
+    expect(html).toContain(`src="${p}/ada/assets/app.js"`);
+    expect(html).toContain(`src="${p}/ada/inner"`);
+    expect(html).toContain('data-pitika="shim"');
+    expect(device.hits.at(-1)?.url).toBe("/ada/auth");
   });
 
   it("rewrites redirects, keeps foreign redirects out, and isolates cookies per connection", async () => {

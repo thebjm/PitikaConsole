@@ -45,6 +45,17 @@ describe("ProxyUrlMapper", () => {
     }
   });
 
+  it("resolves relative URLs against the document when its device URL is known", () => {
+    const doc = new URL("http://192.168.1.1:8080/ada/auth");
+    expect(map.toProxy("assets/app.js", doc)).toBe(`${PREFIX}/ada/assets/app.js`);
+    expect(map.toProxy("../shared/x.css?v=2", doc)).toBe(`${PREFIX}/shared/x.css?v=2`);
+    expect(map.toProxy("./here", doc)).toBe(`${PREFIX}/ada/here`);
+    expect(map.toProxy("?page=2", doc)).toBe(`${PREFIX}/ada/auth?page=2`);
+    expect(map.toProxy("#route", doc)).toBe("#route");
+    const root = new URL("http://192.168.1.1:8080/signin");
+    expect(map.toProxy("assets/app.js", root)).toBe(`${PREFIX}/assets/app.js`);
+  });
+
   it("maps request paths to the target origin only", () => {
     const cases: [string, string][] = [
       ["", "http://192.168.1.1:8080/"],
@@ -109,6 +120,47 @@ describe("rewriteHtml", () => {
     expect(out).toContain("<a href='/commented'>");
   });
 
+  it("rewrites relative subresources against the document, keeping relative links relative", () => {
+    const doc = new URL("http://192.168.1.1:8080/ada/auth");
+    const html =
+      '<html><head><script src="assets/app.js"></script>' +
+      '<link href="assets/app.css" rel="stylesheet">' +
+      "<style>a{background:url(img/bg.png)}</style></head>" +
+      '<body><img src="img/logo.png" srcset="img/s.png 1x">' +
+      '<a href="dashboard">relative link</a><a href="#/route">hash link</a>' +
+      '<form action="login" method="post"></form><iframe src="inner"></iframe></body></html>';
+    const out = rewriteHtml(html, map, "", doc);
+    expect(out).toContain(`src="${PREFIX}/ada/assets/app.js"`);
+    expect(out).toContain(`href="${PREFIX}/ada/assets/app.css"`);
+    expect(out).toContain(`url(${PREFIX}/ada/img/bg.png)`);
+    expect(out).toContain(`src="${PREFIX}/ada/img/logo.png"`);
+    expect(out).toContain(`srcset="${PREFIX}/ada/img/s.png 1x"`);
+    expect(out).toContain('href="dashboard"');
+    expect(out).toContain('href="#/route"');
+    expect(out).toContain(`action="${PREFIX}/ada/login"`);
+    expect(out).toContain(`src="${PREFIX}/ada/inner"`);
+  });
+
+  it("resolves relative URLs against a device <base href>, and leaves a foreign base alone", () => {
+    const doc = new URL("http://192.168.1.1:8080/ada/auth");
+    const withBase = rewriteHtml(
+      '<html><head><base href="/ada/"><script src="assets/app.js"></script></head></html>',
+      map,
+      "",
+      doc,
+    );
+    expect(withBase).toContain(`<base href="${PREFIX}/ada/">`);
+    expect(withBase).toContain(`src="${PREFIX}/ada/assets/app.js"`);
+    const foreign = rewriteHtml(
+      '<html><head><base href="https://cdn.example/app/"><script src="app.js"></script></head></html>',
+      map,
+      "",
+      doc,
+    );
+    expect(foreign).toContain('<base href="https://cdn.example/app/">');
+    expect(foreign).toContain('<script src="app.js">');
+  });
+
   it("injects into documents without a head and keeps bytes intact", () => {
     expect(rewriteHtml("<p>hi</p>", map, "<i>S</i>")).toBe("<i>S</i><p>hi</p>");
     expect(rewriteHtml("<html><body>x</body></html>", map, "<i>S</i>")).toBe(
@@ -134,6 +186,9 @@ describe("CSS and header rewriting", () => {
     expect(rewriteCss('@import "/base.css"; a{b:url("/i.png")} c{d:url(img.png)}', map)).toBe(
       `@import "${PREFIX}/base.css"; a{b:url("${PREFIX}/i.png")} c{d:url(img.png)}`,
     );
+    expect(
+      rewriteCss("a{b:url(img.png)}", map, new URL("http://192.168.1.1:8080/ada/assets/app.css")),
+    ).toBe(`a{b:url(${PREFIX}/ada/assets/img.png)}`);
   });
   it("rewrites srcset, Refresh and Link", () => {
     expect(rewriteSrcset("/a.png 1x,b.png 2x", map)).toBe(`${PREFIX}/a.png 1x,b.png 2x`);
