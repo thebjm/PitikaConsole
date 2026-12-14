@@ -255,8 +255,8 @@ const SHIM_SOURCE = String.raw`(function (C) {
     return origWinOpen.apply(W, args);
   };
 
-  // Frame-busting stand-in: device scripts are rewritten so top.location and
-  // parent.location point here (see rewriteScript). Navigating the top window is
+  // Frame-busting stand-in: device scripts are rewritten so top.location
+  // assignments point here (see rewriteScript). Navigating the top window is
   // blocked by the sandbox and the error stops old UIs rendering (Trellix ePO,
   // Trend Micro DDI). Going to the page already shown does nothing; going to another
   // device page loads it in this tab; anything else opens in a new browser tab.

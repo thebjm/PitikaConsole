@@ -304,23 +304,29 @@ export function rewriteKind(contentType: string | undefined): "html" | "css" | "
  * Old appliance UIs frame-bust: `if (top != self) top.location.href = self.location.href`
  * (Trellix ePO's splash screen, Trend Micro DDI's logon bundle). In a PitikaConsole tab
  * that top navigation is blocked by the sandbox and the uncaught error stops the page
- * rendering at all. Point top/parent location at the shim's stand-in instead: navigating
+ * rendering at all. Point those assignments at the shim's stand-in instead: navigating
  * to the page already shown does nothing, and navigating elsewhere loads that device
- * page in the tab. Only the global top/parent are matched, never `something.top`.
+ * page in the tab. Only assignments to the global top location (and its replace/assign
+ * calls) are rewritten — reads, parent-frame navigation between a device's own frames,
+ * and variables that happen to be named top or parent are left alone, because rewriting
+ * those broke other UIs (Radware Cyber Controller went blank, 2026-12-14).
  */
 export function rewriteScript(text: string): string {
   return text
     .replace(
-      /\b(?:window|self|globalThis)\.(?:top|parent)(?:\.window)?\.location(?=\s*(?:\+=|=(?![=>])))/g,
+      /\b(?:window|self|globalThis)\.top(?:\.window)?\.location(?:\.href)?(?=\s*(?:\+=|=(?![=>])))/g,
       "window.__pitikaTopLocation.href",
     )
     .replace(
-      /(?<![\w$.])(?:top|parent)(?:\.window)?\.location(?=\s*(?:\+=|=(?![=>])))/g,
+      /(?<![\w$.])top(?:\.window)?\.location(?:\.href)?(?=\s*(?:\+=|=(?![=>])))/g,
       "__pitikaTopLocation.href",
     )
     .replace(
-      /\b(?:window|self|globalThis)\.(?:top|parent)(?:\.window)?\.location\b/g,
-      "window.__pitikaTopLocation",
+      /\b(?:window|self|globalThis)\.top(?:\.window)?\.location\.(replace|assign)\s*\(/g,
+      "window.__pitikaTopLocation.$1(",
     )
-    .replace(/(?<![\w$.])(?:top|parent)(?:\.window)?\.location\b/g, "__pitikaTopLocation");
+    .replace(
+      /(?<![\w$.])top(?:\.window)?\.location\.(replace|assign)\s*\(/g,
+      "__pitikaTopLocation.$1(",
+    );
 }

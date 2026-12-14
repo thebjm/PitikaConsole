@@ -61,8 +61,8 @@
   so single-page apps that route by `location.pathname` show the right page; navigations to
   that address come back through the escape page below. It reports the current location and
   title to the tab. (Fix after real Underscore ADA/ELA and Trend Micro DDI pages showed
-  blank / 404 in tabs, 2026-12-14.) It also stands in for `top.location`/`parent.location`
-  (device scripts are rewritten to point there): old UIs frame-bust with
+  blank / 404 in tabs, 2026-12-14.) It also stands in for `top.location`
+  assignments (device scripts are rewritten to point there): old UIs frame-bust with
   `top.location.href = self.location.href` (Trellix ePO, Trend Micro DDI), which the
   sandbox blocks with an uncaught error that stops rendering; going to the page already
   shown does nothing, going elsewhere loads that device page in the tab. Dojo's

@@ -206,7 +206,7 @@ describe("CSS and header rewriting", () => {
     expect(rewriteKind("application/json")).toBeNull();
     expect(rewriteKind(undefined)).toBeNull();
   });
-  it("points frame-busting top/parent location at the shim stand-in", () => {
+  it("points frame-busting top location assignments at the shim stand-in", () => {
     // Trellix ePO splash screen and Trend Micro DDI logon bundle patterns.
     expect(rewriteScript("if(top!=self){top.location.href=self.location.href;}")).toBe(
       "if(top!=self){__pitikaTopLocation.href=self.location.href;}",
@@ -214,20 +214,22 @@ describe("CSS and header rewriting", () => {
     expect(rewriteScript('window.top.location.href="/";')).toBe(
       'window.__pitikaTopLocation.href="/";',
     );
-    expect(rewriteScript("parent.location = '/login';")).toBe(
-      "__pitikaTopLocation.href = '/login';",
-    );
-    expect(rewriteScript("window.parent.location.replace(url)")).toBe(
+    expect(rewriteScript("top.location = '/login';")).toBe("__pitikaTopLocation.href = '/login';");
+    expect(rewriteScript("window.top.location.replace(url)")).toBe(
       "window.__pitikaTopLocation.replace(url)",
     );
+    // Reads, parent-frame navigation and other objects are left alone: rewriting
+    // those broke other UIs (Radware Cyber Controller blank, 2026-12-14).
     expect(rewriteScript("if(window.top.location.href!==location.href)go();")).toBe(
-      "if(window.__pitikaTopLocation.href!==location.href)go();",
+      "if(window.top.location.href!==location.href)go();",
     );
-    // Not the global top/parent: leave other objects and comparisons alone.
+    expect(rewriteScript("parent.location = '/login'; window.parent.location.replace(u);")).toBe(
+      "parent.location = '/login'; window.parent.location.replace(u);",
+    );
     expect(rewriteScript("frame.top.location.href='/x'; a.parent.location='/y';")).toBe(
       "frame.top.location.href='/x'; a.parent.location='/y';",
     );
-    expect(rewriteScript("if(top.location==='/x'){}")).toBe("if(__pitikaTopLocation==='/x'){}");
+    expect(rewriteScript("if(top.location==='/x'){}")).toBe("if(top.location==='/x'){}");
   });
   it("rewrites frame-busting inline scripts but not JSON data blocks", () => {
     const html =
