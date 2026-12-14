@@ -17,6 +17,7 @@ import {
   rewriteKind,
   rewriteLinkHeader,
   rewriteRefresh,
+  rewriteScript,
 } from "./rewrite.js";
 import { MAX_STORAGE_BYTES } from "./session-manager.js";
 import type { WebSessionRecord } from "./session-manager.js";
@@ -728,6 +729,8 @@ async function respond(
       session: record.session,
     });
     output = rewriteHtml(text, record.map, shim, target);
+  } else if (kind === "script") {
+    output = rewriteScript(text);
   } else {
     output = rewriteCss(text, record.map, target);
   }

@@ -178,6 +178,19 @@ function effectiveBase(
   return documentUrl;
 }
 
+/** True for a <script> tag that runs JavaScript (not JSON data blocks and the like). */
+function isScriptTag(tag: string): boolean {
+  const type = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+  if (type === null) return true;
+  const value = (type[1] ?? type[2] ?? type[3] ?? "").trim().toLowerCase();
+  return (
+    value === "" ||
+    value === "module" ||
+    value.includes("javascript") ||
+    value.includes("ecmascript")
+  );
+}
+
 /**
  * Rewrite an HTML document and insert `inject` (PitikaConsole's helper script) as early as
  * possible: right after `<head>`, else after `<html>`, else at the very start. `documentUrl`
@@ -257,7 +270,9 @@ export function rewriteHtml(
       const endTag = html.toLowerCase().indexOf(`</${name}`, i);
       const end = endTag === -1 ? n : endTag;
       const content = html.slice(i, end);
-      out.push(name === "style" ? rewriteCss(content, map, base) : content);
+      if (name === "style") out.push(rewriteCss(content, map, base));
+      else if (name === "script" && isScriptTag(tag)) out.push(rewriteScript(content));
+      else out.push(content);
       i = end;
     }
   }
@@ -269,9 +284,43 @@ export function rewriteHtml(
 }
 
 /** Content types the proxy rewrites; everything else streams through unchanged. */
-export function rewriteKind(contentType: string | undefined): "html" | "css" | null {
+export function rewriteKind(contentType: string | undefined): "html" | "css" | "script" | null {
   const type = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   if (type === "text/html" || type === "application/xhtml+xml") return "html";
   if (type === "text/css") return "css";
+  if (
+    type === "text/javascript" ||
+    type === "application/javascript" ||
+    type === "application/x-javascript" ||
+    type === "text/ecmascript" ||
+    type === "application/ecmascript"
+  ) {
+    return "script";
+  }
   return null;
+}
+
+/**
+ * Old appliance UIs frame-bust: `if (top != self) top.location.href = self.location.href`
+ * (Trellix ePO's splash screen, Trend Micro DDI's logon bundle). In a PitikaConsole tab
+ * that top navigation is blocked by the sandbox and the uncaught error stops the page
+ * rendering at all. Point top/parent location at the shim's stand-in instead: navigating
+ * to the page already shown does nothing, and navigating elsewhere loads that device
+ * page in the tab. Only the global top/parent are matched, never `something.top`.
+ */
+export function rewriteScript(text: string): string {
+  return text
+    .replace(
+      /\b(?:window|self|globalThis)\.(?:top|parent)(?:\.window)?\.location(?=\s*(?:\+=|=(?![=>])))/g,
+      "window.__pitikaTopLocation.href",
+    )
+    .replace(
+      /(?<![\w$.])(?:top|parent)(?:\.window)?\.location(?=\s*(?:\+=|=(?![=>])))/g,
+      "__pitikaTopLocation.href",
+    )
+    .replace(
+      /\b(?:window|self|globalThis)\.(?:top|parent)(?:\.window)?\.location\b/g,
+      "window.__pitikaTopLocation",
+    )
+    .replace(/(?<![\w$.])(?:top|parent)(?:\.window)?\.location\b/g, "__pitikaTopLocation");
 }

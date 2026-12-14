@@ -255,6 +255,40 @@ const SHIM_SOURCE = String.raw`(function (C) {
     return origWinOpen.apply(W, args);
   };
 
+  // Frame-busting stand-in: device scripts are rewritten so top.location and
+  // parent.location point here (see rewriteScript). Navigating the top window is
+  // blocked by the sandbox and the error stops old UIs rendering (Trellix ePO,
+  // Trend Micro DDI). Going to the page already shown does nothing; going to another
+  // device page loads it in this tab; anything else opens in a new browser tab.
+  function topNavigate(value) {
+    var u = resolve(String(value));
+    if (!u) return;
+    if (u.host !== T.host && u.host !== APP_HOST) {
+      try { origWinOpen.call(W, u.href, "_blank"); } catch (e) {}
+      return;
+    }
+    var path = devicePathOf(u.href);
+    if (path === targetPath() + location.search) return;
+    if (path === targetPath() + location.search + location.hash) return;
+    if (W.parent === W) { location.href = P + path; return; }
+    try {
+      W.parent.postMessage({ type: "pitika-web", kind: "navigate", path: P + path }, APP_ORIGIN);
+    } catch (e) {}
+  }
+  var topLocation = {
+    assign: topNavigate,
+    replace: topNavigate,
+    reload: function () { location.reload(); },
+    toString: function () { return location.href; }
+  };
+  ["href", "pathname", "search", "hash", "origin", "host", "hostname", "port", "protocol"]
+    .forEach(function (name) {
+      var def = { get: function () { return name === "origin" ? T.origin : location[name]; } };
+      if (name === "href") def.set = topNavigate;
+      Object.defineProperty(topLocation, name, def);
+    });
+  W.__pitikaTopLocation = topLocation;
+
   // ---------- history + address bar ----------
   function report() {
     try {

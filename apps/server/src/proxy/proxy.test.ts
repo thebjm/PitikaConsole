@@ -6,6 +6,7 @@ import {
   rewriteKind,
   rewriteLinkHeader,
   rewriteRefresh,
+  rewriteScript,
   rewriteSrcset,
 } from "./rewrite.js";
 import { scriptJson, shimTag } from "./shim.js";
@@ -197,11 +198,44 @@ describe("CSS and header rewriting", () => {
       `<${PREFIX}/app.css>; rel=preload`,
     );
   });
-  it("only rewrites HTML and CSS", () => {
+  it("only rewrites HTML, CSS and JavaScript", () => {
     expect(rewriteKind("text/html; charset=utf-8")).toBe("html");
     expect(rewriteKind("text/css")).toBe("css");
-    expect(rewriteKind("application/javascript")).toBeNull();
+    expect(rewriteKind("application/javascript")).toBe("script");
+    expect(rewriteKind("text/javascript; charset=utf-8")).toBe("script");
+    expect(rewriteKind("application/json")).toBeNull();
     expect(rewriteKind(undefined)).toBeNull();
+  });
+  it("points frame-busting top/parent location at the shim stand-in", () => {
+    // Trellix ePO splash screen and Trend Micro DDI logon bundle patterns.
+    expect(rewriteScript("if(top!=self){top.location.href=self.location.href;}")).toBe(
+      "if(top!=self){__pitikaTopLocation.href=self.location.href;}",
+    );
+    expect(rewriteScript('window.top.location.href="/";')).toBe(
+      'window.__pitikaTopLocation.href="/";',
+    );
+    expect(rewriteScript("parent.location = '/login';")).toBe(
+      "__pitikaTopLocation.href = '/login';",
+    );
+    expect(rewriteScript("window.parent.location.replace(url)")).toBe(
+      "window.__pitikaTopLocation.replace(url)",
+    );
+    expect(rewriteScript("if(window.top.location.href!==location.href)go();")).toBe(
+      "if(window.__pitikaTopLocation.href!==location.href)go();",
+    );
+    // Not the global top/parent: leave other objects and comparisons alone.
+    expect(rewriteScript("frame.top.location.href='/x'; a.parent.location='/y';")).toBe(
+      "frame.top.location.href='/x'; a.parent.location='/y';",
+    );
+    expect(rewriteScript("if(top.location==='/x'){}")).toBe("if(__pitikaTopLocation==='/x'){}");
+  });
+  it("rewrites frame-busting inline scripts but not JSON data blocks", () => {
+    const html =
+      "<script>top.location.href=self.location.href;</script>" +
+      '<script type="application/json">{"x":"top.location"}</script>';
+    const out = rewriteHtml(html, map, "", new URL("http://192.168.1.1:8080/"));
+    expect(out).toContain("__pitikaTopLocation.href=self.location.href;");
+    expect(out).toContain('{"x":"top.location"}');
   });
 });
 
@@ -262,9 +296,10 @@ describe("shim", () => {
     expect(tag.match(/<\/script>/g)?.length).toBe(1);
     // Pure ASCII, so it survives the byte-preserving latin1 round trip.
     expect(/^[\x20-\x7e\n\r\t]*$/.test(tag)).toBe(true);
-    // Dojo's iframe_history.html helper is replaced by a same-origin srcdoc stand-in, so
+    // Dojo's iframe_history.html helper is replaced by a quiet srcdoc stand-in, so
     // old Dojo UIs (Trellix DAM) do not alert about cross-origin parent access on load.
     expect(tag).toContain("iframe_history");
     expect(tag).toContain("_iframeLoaded");
+    expect(tag).toContain("__pitikaTopLocation");
   });
 });
