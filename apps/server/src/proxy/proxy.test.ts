@@ -218,9 +218,12 @@ describe("CSS and header rewriting", () => {
     expect(rewriteScript("window.top.location.replace(url)")).toBe(
       "window.__pitikaTopLocation.replace(url)",
     );
-    // Parent assignments are frame-busting too; reads and other objects are not.
+    // Parent assignments are frame-busting too, and property reads throw cross-origin.
     expect(rewriteScript("if(window.top.location.href!==location.href)go();")).toBe(
-      "if(window.top.location.href!==location.href)go();",
+      "if(window.__pitikaTopLocation.href!==location.href)go();",
+    );
+    expect(rewriteScript("var p=parent.location.pathname;")).toBe(
+      "var p=__pitikaTopLocation.pathname;",
     );
     expect(rewriteScript("parent.location = '/login'; window.parent.location.replace(u);")).toBe(
       "__pitikaTopLocation.href = '/login'; window.__pitikaTopLocation.replace(u);",

@@ -306,25 +306,38 @@ export function rewriteKind(contentType: string | undefined): "html" | "css" | "
  * that top navigation is blocked by the sandbox and the uncaught error stops the page
  * rendering at all. Point those assignments at the shim's stand-in instead: navigating
  * to the page already shown does nothing, and navigating elsewhere loads that device
- * page in the tab. Only assignments to the global top/parent location (and their
- * replace/assign calls) are rewritten — reads and other objects are left alone.
+ * page in the tab. Assignments, replace/assign calls and property reads on the global
+ * top/parent location are rewritten; other objects are left alone.
  */
 export function rewriteScript(text: string): string {
-  return text
-    .replace(
-      /\b(?:window|self|globalThis)\.(?:top|parent)(?:\.window)?\.location(?:\.href)?(?=\s*(?:\+=|=(?![=>])))/g,
-      "window.__pitikaTopLocation.href",
-    )
-    .replace(
-      /(?<![\w$.])(?:top|parent)(?:\.window)?\.location(?:\.href)?(?=\s*(?:\+=|=(?![=>])))/g,
-      "__pitikaTopLocation.href",
-    )
-    .replace(
-      /\b(?:window|self|globalThis)\.(?:top|parent)(?:\.window)?\.location\.(replace|assign)\s*\(/g,
-      "window.__pitikaTopLocation.$1(",
-    )
-    .replace(
-      /(?<![\w$.])(?:top|parent)(?:\.window)?\.location\.(replace|assign)\s*\(/g,
-      "__pitikaTopLocation.$1(",
-    );
+  return (
+    text
+      .replace(
+        /\b(?:window|self|globalThis)\.(?:top|parent)(?:\.window)?\.location(?:\.href)?(?=\s*(?:\+=|=(?![=>])))/g,
+        "window.__pitikaTopLocation.href",
+      )
+      .replace(
+        /(?<![\w$.])(?:top|parent)(?:\.window)?\.location(?:\.href)?(?=\s*(?:\+=|=(?![=>])))/g,
+        "__pitikaTopLocation.href",
+      )
+      .replace(
+        /\b(?:window|self|globalThis)\.(?:top|parent)(?:\.window)?\.location\.(replace|assign)\s*\(/g,
+        "window.__pitikaTopLocation.$1(",
+      )
+      .replace(
+        /(?<![\w$.])(?:top|parent)(?:\.window)?\.location\.(replace|assign)\s*\(/g,
+        "__pitikaTopLocation.$1(",
+      )
+      // Reads too: cross-origin top.location.href throws ("Unsafe attempt to load URL
+      // from frame..."), which blanked ePO again when only assignments were rewritten
+      // (2026-12-14). The stand-in reports this page's own device address.
+      .replace(
+        /\b(?:window|self|globalThis)\.(?:top|parent)(?:\.window)?\.location\.(href|pathname|search|hash|host|hostname|port|protocol|origin)\b/g,
+        "window.__pitikaTopLocation.$1",
+      )
+      .replace(
+        /(?<![\w$.])(?:top|parent)(?:\.window)?\.location\.(href|pathname|search|hash|host|hostname|port|protocol|origin)\b/g,
+        "__pitikaTopLocation.$1",
+      )
+  );
 }
