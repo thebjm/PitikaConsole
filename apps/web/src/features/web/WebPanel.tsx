@@ -228,7 +228,7 @@ export function WebPanel({ params, api }: IDockviewPanelProps<WebPanelParams>) {
   // Status bar session count and Sessions panel.
   useEffect(() => {
     const mapped: TunnelPhase = phase === "requesting" ? "requesting" : phase;
-    upsertTerminal({ panelId: api.id, title: label, phase: mapped, sessionId });
+    upsertTerminal({ panelId: api.id, kind: "web", title: label, phase: mapped, sessionId });
   }, [api.id, label, phase, sessionId, upsertTerminal]);
   useEffect(
     () => () => {

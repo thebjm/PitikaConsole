@@ -8,6 +8,7 @@ import { Sidebar } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
 import { ThemeToggle } from "./ThemeToggle";
 import { useControlChannelStore } from "../stores/controlChannel";
+import { useTerminalsStore } from "../stores/terminals";
 import { useThemeStore } from "../stores/theme";
 import { useSessionViewStore } from "../stores/sessionView";
 import { useDeviceStatusStore } from "../stores/deviceStatus";
@@ -96,6 +97,28 @@ describe("StatusBar", () => {
       // StatusBar retries once (1 s back-off) before giving up.
       { timeout: 4000 },
     );
+  });
+
+  it("labels active sessions by kind, not always SSH", () => {
+    useTerminalsStore.setState({
+      byPanel: {
+        p1: { panelId: "p1", kind: "web", title: "Web: DDI", phase: "ready", sessionId: "s1" },
+      },
+    });
+    render(withQuery(<StatusBar />));
+    expect(screen.getByTestId("session-count")).toHaveTextContent("1 active web session");
+    act(() => {
+      useTerminalsStore.setState({
+        byPanel: {
+          p1: { panelId: "p1", kind: "web", title: "Web: DDI", phase: "ready", sessionId: "s1" },
+          p2: { panelId: "p2", kind: "ssh", title: "SSH: srv", phase: "ready", sessionId: "s2" },
+        },
+      });
+    });
+    expect(screen.getByTestId("session-count")).toHaveTextContent(
+      "2 active sessions (1 web, 1 SSH)",
+    );
+    useTerminalsStore.setState({ byPanel: {} });
   });
 
   it("shows live channel state and latency", () => {
