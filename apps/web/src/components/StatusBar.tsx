@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiClient, queryKeys } from "../lib/api";
 import { useControlChannelStore } from "../stores/controlChannel";
-import { countActive, useTerminalsStore } from "../stores/terminals";
+import { activeSessionsLabel, useTerminalsStore } from "../stores/terminals";
 import type { ControlChannelStatus } from "../stores/controlChannel";
 
 const CHANNEL_LABEL: Record<ControlChannelStatus, string> = {
@@ -25,7 +25,7 @@ export function StatusBar() {
   });
   const channel = useControlChannelStore((state) => state.status);
   const latency = useControlChannelStore((state) => state.latencyMs);
-  const active = useTerminalsStore((state) => countActive(state.byPanel));
+  const sessionsLabel = useTerminalsStore((state) => activeSessionsLabel(state.byPanel));
 
   const serverOk = health.isPending ? null : health.isSuccess;
   const serverText = health.isPending
@@ -50,9 +50,7 @@ export function StatusBar() {
         {channel === "open" && latency !== null ? ` · ${latency} ms` : ""}
       </span>
       <span className="ml-auto" data-testid="session-count">
-        {active === 0
-          ? "No active sessions"
-          : `${String(active)} active SSH session${active === 1 ? "" : "s"}`}
+        {sessionsLabel}
       </span>
     </footer>
   );

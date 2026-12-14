@@ -278,6 +278,7 @@ export function TerminalPanel({ params, api }: IDockviewPanelProps<TerminalPanel
   useEffect(() => {
     upsertTerminal({
       panelId: api.id,
+      kind: "ssh",
       title: label,
       phase: state.phase,
       sessionId: state.sessionId,

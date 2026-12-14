@@ -452,8 +452,14 @@ export function RemotePanel({ params, api }: IDockviewPanelProps<RemotePanelPara
   // Status bar session count.
   useEffect(() => {
     const mapped: TunnelPhase = phase;
-    upsertTerminal({ panelId: api.id, title: label, phase: mapped, sessionId });
-  }, [api.id, label, phase, sessionId, upsertTerminal]);
+    upsertTerminal({
+      panelId: api.id,
+      kind: protocol === "vnc" ? "vnc" : protocol === "telnet" ? "telnet" : "rdp",
+      title: label,
+      phase: mapped,
+      sessionId,
+    });
+  }, [api.id, protocol, label, phase, sessionId, upsertTerminal]);
   useEffect(
     () => () => {
       removeTerminal(api.id);
