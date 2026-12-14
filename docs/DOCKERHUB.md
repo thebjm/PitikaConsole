@@ -69,6 +69,7 @@ Docker Compose file, backup/restore scripts and full guides: **https://github.co
 
 ## Tags
 
+- `1.4.1`: device web UIs that refused to open in a tab now work (single-page apps, frame-busting and framed-check logon pages, very large script bundles, Dojo history alerts); company logo as the Welcome background
 - `1.4.0`: PitikaEngine, our own engine for RDP, VNC and Telnet, now the default for new connections (recording, RDP file drive, picture clipboard, sound, admin console session, much lighter bandwidth); existing connections keep the Classic engine
 - `1.3.1`: device-list icon strip (Devices, Web UI, RDP, VNC, SSH, Telnet; one click opens a connection), pin button with auto-hide, collapsed groups kept after a reload
 - `1.3.0`: up/down dots for every service, Notifications bell, e-mail alerts with Ignore/Resume (admin Alerts page), resizable devices sidebar, empty-tabs watermark with Alt+Shift+H to reopen Welcome
