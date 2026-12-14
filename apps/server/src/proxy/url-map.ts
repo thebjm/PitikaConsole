@@ -42,9 +42,12 @@ export class ProxyUrlMapper {
 
   /**
    * Rewrite a URL found in a page, header or script so it goes through the proxy. Relative URLs
-   * ("img/a.png", "?q", "#x") already resolve under the proxied page and stay as they are.
+   * ("img/a.png", "?q") are only rewritten when `base` (the device URL of the document or
+   * stylesheet they were found in) is given: the framed page's own address is the device path
+   * (the shim strips the proxy prefix, so single-page apps route correctly), which means a
+   * relative subresource would otherwise resolve outside the proxy. "#x" always stays.
    */
-  toProxy(raw: string): string {
+  toProxy(raw: string, base?: URL): string {
     const value = raw.trim();
     if (value === "" || value.startsWith("#") || SKIP_SCHEMES.test(value)) return raw;
     if (value.startsWith(this.prefix + "/") || value === this.prefix) return raw;
@@ -53,7 +56,26 @@ export class ProxyUrlMapper {
     }
     if (value.startsWith("/")) return `${this.prefix}${value}`;
     if (HAS_SCHEME.test(value)) return this.absoluteToProxy(value, raw);
-    return raw;
+    if (base === undefined) return raw;
+    // Resolve against the base by hand, not with URL, so non-ASCII bytes (the document is
+    // handled as latin1) survive exactly as the device sent them.
+    const suffixAt = value.search(/[?#]/);
+    const pathPart = (suffixAt === -1 ? value : value.slice(0, suffixAt)).replace(/\\/g, "/");
+    const suffix = suffixAt === -1 ? "" : value.slice(suffixAt);
+    if (pathPart === "") return `${this.prefix}${base.pathname}${suffix}`;
+    const merged = pathPart.startsWith("/")
+      ? pathPart
+      : `${base.pathname.slice(0, base.pathname.lastIndexOf("/") + 1)}${pathPart}`;
+    const segments: string[] = [];
+    for (const segment of merged.split("/")) {
+      if (segment === ".") continue;
+      if (segment === "..") segments.pop();
+      else segments.push(segment);
+    }
+    let path = segments.join("/");
+    if (!path.startsWith("/")) path = `/${path}`;
+    if ((merged.endsWith("/.") || merged.endsWith("/..")) && !path.endsWith("/")) path += "/";
+    return `${this.prefix}${path}${suffix}`;
   }
 
   private absoluteToProxy(value: string, raw: string): string {

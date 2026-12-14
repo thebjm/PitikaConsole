@@ -49,6 +49,7 @@ export function WebPanel({ params, api }: IDockviewPanelProps<WebPanelParams>) {
   const infoRef = useRef<WebSessionInfo | null>(null);
   const historyRef = useRef<NavHistory>(EMPTY_HISTORY);
   const expectedRef = useRef<string | null>(null);
+  const lastSelfNavigateRef = useRef<{ path: string; at: number } | null>(null);
 
   const [phase, setPhase] = useState<Phase>("requesting");
   const [error, setError] = useState<string | null>(null);
@@ -160,7 +161,20 @@ export function WebPanel({ params, api }: IDockviewPanelProps<WebPanelParams>) {
         setPageTitle(message.title !== undefined && message.title !== "" ? message.title : null);
         setAddressError(null);
       } else {
-        go(devicePath(web.proxyBase, message.path));
+        const path = devicePath(web.proxyBase, message.path);
+        const current = historyRef.current.entries[historyRef.current.index];
+        if (path === current) {
+          // A frame-busting page navigating the top window to itself: reload it once,
+          // because some logon pages only render after that navigation, but ignore
+          // repeats for a while so it cannot loop.
+          const now = Date.now();
+          const last = lastSelfNavigateRef.current;
+          if (last !== null && last.path === path && now - last.at < 10_000) return;
+          lastSelfNavigateRef.current = { path, at: now };
+          go(path, path);
+        } else {
+          go(path);
+        }
       }
     };
     window.addEventListener("message", onMessage);

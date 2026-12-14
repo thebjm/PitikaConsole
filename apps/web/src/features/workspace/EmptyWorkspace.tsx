@@ -1,5 +1,5 @@
 import type { IWatermarkPanelProps } from "dockview-react";
-import { DEFAULT_LOGO } from "../../lib/branding";
+import { DEFAULT_LOGO, logoSrc, useBranding } from "../../lib/branding";
 import { showWelcome, WELCOME_SHORTCUT, WELCOME_SHORTCUT_MAC } from "./welcomeShortcut";
 
 function Key({ children }: { children: string }) {
@@ -12,6 +12,7 @@ function Key({ children }: { children: string }) {
 
 /** What the tab area shows when every tab is closed: the logo watermark and how to get back. */
 export function EmptyWorkspace({ containerApi }: IWatermarkPanelProps) {
+  const orgLogo = logoSrc(useBranding());
   return (
     <div
       data-testid="empty-workspace"
@@ -22,12 +23,14 @@ export function EmptyWorkspace({ containerApi }: IWatermarkPanelProps) {
         className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 select-none"
       >
         <img
-          src={DEFAULT_LOGO}
+          src={orgLogo ?? DEFAULT_LOGO}
           alt=""
           width={720}
           height={480}
           draggable={false}
-          className="welcome-watermark h-auto max-h-full w-full max-w-3xl object-contain"
+          className={`welcome-watermark h-auto max-h-full w-full max-w-3xl object-contain${
+            orgLogo === null ? " welcome-watermark-default" : ""
+          }`}
         />
       </div>
       <div className="relative flex max-w-md flex-col items-center gap-3 p-6 text-center text-sm">

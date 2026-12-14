@@ -5,8 +5,13 @@
  * PitikaConsole's own API or cookies). The helper makes ordinary device UIs work there anyway:
  *
  * - URLs built at runtime (fetch, XHR, WebSocket, EventSource, sendBeacon, window.open,
- *   history.pushState, element src/href/action) that point at the device or at "/..." are
- *   sent through the proxy prefix.
+ *   element src/href/action) that point at the device or at "/..." are sent through the
+ *   proxy prefix.
+ * - Inside a web tab the page's own address is rewritten to the device path ("/ada/auth",
+ *   not "/proxy/<id>/<token>/ada/auth") before any device script runs, and pushState /
+ *   replaceState keep it that way, so single-page apps that route by location.pathname
+ *   show the right page instead of blank / "not found". Navigations to that address are
+ *   handed back to the tab by the server's escape page, which reloads them via the proxy.
  * - document.cookie and localStorage / sessionStorage, which throw in an opaque origin, are
  *   replaced by versions backed by the server-side cookie jar and a small server-side store.
  * - The page's address and title are reported to the web tab (for its address bar), and the
@@ -63,6 +68,31 @@ const SHIM_SOURCE = String.raw`(function (C) {
     return null;
   }
   function toProxy(s) { var p = proxied(s); return p === null ? s : p; }
+  // The device path for a URL the page navigates to with pushState/replaceState, so the
+  // address the app routes by never contains the proxy prefix. Foreign URLs pass through
+  // unchanged (the browser then throws, exactly as it would on the device itself).
+  function devicePathOf(s) {
+    if (s == null || s === "") return s;
+    s = String(s);
+    if (s.charAt(0) === "#" || SKIP.test(s)) return s;
+    var u = resolve(s);
+    if (!u) return s;
+    if (u.host === APP_HOST) {
+      var p = u.pathname;
+      if (p === P) p = "/";
+      else if (p.indexOf(P + "/") === 0) p = p.slice(P.length);
+      return p + u.search + u.hash;
+    }
+    if (u.host === T.host && sameTargetScheme(u)) return u.pathname + u.search + u.hash;
+    return s;
+  }
+  // Show the device path in the framed page's address from the start. Only when framed:
+  // a proxy page opened in its own browser tab keeps the prefix, so reloading it works.
+  if (W.parent !== W && (location.pathname === P || location.pathname.indexOf(P + "/") === 0)) {
+    try {
+      history.replaceState(history.state, "", targetPath() + location.search + location.hash);
+    } catch (e) {}
+  }
   function toWs(s) {
     var p = proxied(s);
     if (p === null) {
@@ -209,12 +239,60 @@ const SHIM_SOURCE = String.raw`(function (C) {
     var origBeacon = navigator.sendBeacon.bind(navigator);
     navigator.sendBeacon = function (url, data) { return origBeacon(toProxy(String(url)), data); };
   }
+  [["Worker"], ["SharedWorker"]].forEach(function (pair) {
+    var Orig = W[pair[0]];
+    if (!Orig) return;
+    var Patched = function (url, opts) {
+      return opts === undefined ? new Orig(toProxy(String(url))) : new Orig(toProxy(String(url)), opts);
+    };
+    Patched.prototype = Orig.prototype;
+    W[pair[0]] = Patched;
+  });
   var origWinOpen = W.open;
   W.open = function (url) {
     var args = Array.prototype.slice.call(arguments);
     if (url != null && url !== "") args[0] = toProxy(String(url));
     return origWinOpen.apply(W, args);
   };
+
+  // Frame-busting stand-in: device scripts are rewritten so top.location
+  // assignments and reads point here (see rewriteScript). Navigating the top window is
+  // blocked by the sandbox and the error stops old UIs rendering (Trellix ePO,
+  // Trend Micro DDI). Going to another device page loads it in this tab; going to the
+  // page already shown asks the tab to reload it once (some logon pages only render
+  // after that navigation, and the tab guards against a reload loop); anything else
+  // opens in a new browser tab.
+  function topNavigate(value) {
+    var u = resolve(String(value));
+    if (!u) return;
+    if (u.host !== T.host && u.host !== APP_HOST) {
+      try { origWinOpen.call(W, u.href, "_blank"); } catch (e) {}
+      return;
+    }
+    var path = devicePathOf(u.href);
+    var here = targetPath() + location.search;
+    if (path.indexOf(here + "#") === 0 && path !== here + location.hash) {
+      location.hash = path.slice(here.length + 1);
+      return;
+    }
+    if (W.parent === W) { location.href = P + path; return; }
+    try {
+      W.parent.postMessage({ type: "pitika-web", kind: "navigate", path: P + path }, APP_ORIGIN);
+    } catch (e) {}
+  }
+  var topLocation = {
+    assign: topNavigate,
+    replace: topNavigate,
+    reload: function () { location.reload(); },
+    toString: function () { return location.href; }
+  };
+  ["href", "pathname", "search", "hash", "origin", "host", "hostname", "port", "protocol"]
+    .forEach(function (name) {
+      var def = { get: function () { return name === "origin" ? T.origin : location[name]; } };
+      if (name === "href") def.set = topNavigate;
+      Object.defineProperty(topLocation, name, def);
+    });
+  W.__pitikaTopLocation = topLocation;
 
   // ---------- history + address bar ----------
   function report() {
@@ -226,7 +304,7 @@ const SHIM_SOURCE = String.raw`(function (C) {
   ["pushState", "replaceState"].forEach(function (name) {
     var orig = history[name];
     history[name] = function (state, title, url) {
-      var result = url == null ? orig.call(history, state, title) : orig.call(history, state, title, toProxy(String(url)));
+      var result = url == null ? orig.call(history, state, title) : orig.call(history, state, title, devicePathOf(url));
       report();
       return result;
     };
@@ -247,8 +325,46 @@ const SHIM_SOURCE = String.raw`(function (C) {
   // ---------- elements ----------
   var URL_ATTRS = { src: 1, href: 1, action: 1, formaction: 1, poster: 1, data: 1 };
   var origSetAttr = Element.prototype.setAttribute;
+  // Dojo's back-button helper (Trellix DAM and other old Dojo UIs): the page frames
+  // iframe_history.html and that page reads window.parent.dojo. Two sandboxed documents
+  // have different opaque origins, so the read is blocked and Dojo alerts twice on every
+  // load. Give it a tiny srcdoc stand-in instead: its script tries the same
+  // notification, the blocked access is caught, and nothing alerts.
+  var HISTORY_SRCDOC = "<script>try{var p=window.parent;" +
+    "if(p&&p!==window&&p.dojo&&p.dojo.back&&p.dojo.back._iframeLoaded){" +
+    "document.title=p.document.title;p.dojo.back._iframeLoaded(null,window.location);}}" +
+    "catch(e){}<\/script>";
+  function isHistoryFrame(el, value) {
+    return !!el && el.tagName === "IFRAME" &&
+      /iframe_history\.html(?:[?#]|$)/i.test(String(value));
+  }
+  function useHistorySrcdoc(el) {
+    origSetAttr.call(el, "srcdoc", HISTORY_SRCDOC);
+    el.removeAttribute("src");
+  }
+  // Dojo writes that iframe with document.write, which the parser loads before any
+  // observer can swap it, so rewrite the markup on its way in.
+  ["write", "writeln"].forEach(function (name) {
+    var orig = D[name];
+    if (!orig) return;
+    D[name] = function () {
+      var args = Array.prototype.map.call(arguments, function (part) {
+        return String(part).replace(
+          /<iframe\b[^>]*iframe_history\.html[^>]*>/gi,
+          function (tag) {
+            return tag.replace(
+              /\ssrc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i,
+              ' srcdoc="' + HISTORY_SRCDOC.replace(/"/g, "&quot;") + '"',
+            );
+          },
+        );
+      });
+      return orig.apply(D, args);
+    };
+  });
   Element.prototype.setAttribute = function (name, value) {
     var n = String(name).toLowerCase();
+    if (n === "src" && isHistoryFrame(this, value)) { useHistorySrcdoc(this); return; }
     if (URL_ATTRS[n] && this.namespaceURI === "http://www.w3.org/1999/xhtml") {
       return origSetAttr.call(this, name, toProxy(String(value)));
     }
@@ -266,11 +382,18 @@ const SHIM_SOURCE = String.raw`(function (C) {
     if (!desc || !desc.set) return;
     Object.defineProperty(proto, pair[1], {
       configurable: true, enumerable: desc.enumerable, get: desc.get,
-      set: function (value) { desc.set.call(this, toProxy(String(value))); }
+      set: function (value) {
+        if (pair[0] === "HTMLIFrameElement" && isHistoryFrame(this, value)) {
+          useHistorySrcdoc(this);
+          return;
+        }
+        desc.set.call(this, toProxy(String(value)));
+      }
     });
   });
   function fixElement(el) {
     if (!el || el.nodeType !== 1 || !el.getAttribute) return;
+    if (isHistoryFrame(el, el.getAttribute("src") || "")) { useHistorySrcdoc(el); return; }
     for (var name in URL_ATTRS) {
       var v = el.getAttribute(name);
       if (v !== null) {

@@ -6,6 +6,7 @@ import {
   rewriteKind,
   rewriteLinkHeader,
   rewriteRefresh,
+  rewriteScript,
   rewriteSrcset,
 } from "./rewrite.js";
 import { scriptJson, shimTag } from "./shim.js";
@@ -43,6 +44,17 @@ describe("ProxyUrlMapper", () => {
     ]) {
       expect(map.toProxy(value)).toBe(value);
     }
+  });
+
+  it("resolves relative URLs against the document when its device URL is known", () => {
+    const doc = new URL("http://192.168.1.1:8080/ada/auth");
+    expect(map.toProxy("assets/app.js", doc)).toBe(`${PREFIX}/ada/assets/app.js`);
+    expect(map.toProxy("../shared/x.css?v=2", doc)).toBe(`${PREFIX}/shared/x.css?v=2`);
+    expect(map.toProxy("./here", doc)).toBe(`${PREFIX}/ada/here`);
+    expect(map.toProxy("?page=2", doc)).toBe(`${PREFIX}/ada/auth?page=2`);
+    expect(map.toProxy("#route", doc)).toBe("#route");
+    const root = new URL("http://192.168.1.1:8080/signin");
+    expect(map.toProxy("assets/app.js", root)).toBe(`${PREFIX}/assets/app.js`);
   });
 
   it("maps request paths to the target origin only", () => {
@@ -109,6 +121,47 @@ describe("rewriteHtml", () => {
     expect(out).toContain("<a href='/commented'>");
   });
 
+  it("rewrites relative subresources against the document, keeping relative links relative", () => {
+    const doc = new URL("http://192.168.1.1:8080/ada/auth");
+    const html =
+      '<html><head><script src="assets/app.js"></script>' +
+      '<link href="assets/app.css" rel="stylesheet">' +
+      "<style>a{background:url(img/bg.png)}</style></head>" +
+      '<body><img src="img/logo.png" srcset="img/s.png 1x">' +
+      '<a href="dashboard">relative link</a><a href="#/route">hash link</a>' +
+      '<form action="login" method="post"></form><iframe src="inner"></iframe></body></html>';
+    const out = rewriteHtml(html, map, "", doc);
+    expect(out).toContain(`src="${PREFIX}/ada/assets/app.js"`);
+    expect(out).toContain(`href="${PREFIX}/ada/assets/app.css"`);
+    expect(out).toContain(`url(${PREFIX}/ada/img/bg.png)`);
+    expect(out).toContain(`src="${PREFIX}/ada/img/logo.png"`);
+    expect(out).toContain(`srcset="${PREFIX}/ada/img/s.png 1x"`);
+    expect(out).toContain('href="dashboard"');
+    expect(out).toContain('href="#/route"');
+    expect(out).toContain(`action="${PREFIX}/ada/login"`);
+    expect(out).toContain(`src="${PREFIX}/ada/inner"`);
+  });
+
+  it("resolves relative URLs against a device <base href>, and leaves a foreign base alone", () => {
+    const doc = new URL("http://192.168.1.1:8080/ada/auth");
+    const withBase = rewriteHtml(
+      '<html><head><base href="/ada/"><script src="assets/app.js"></script></head></html>',
+      map,
+      "",
+      doc,
+    );
+    expect(withBase).toContain(`<base href="${PREFIX}/ada/">`);
+    expect(withBase).toContain(`src="${PREFIX}/ada/assets/app.js"`);
+    const foreign = rewriteHtml(
+      '<html><head><base href="https://cdn.example/app/"><script src="app.js"></script></head></html>',
+      map,
+      "",
+      doc,
+    );
+    expect(foreign).toContain('<base href="https://cdn.example/app/">');
+    expect(foreign).toContain('<script src="app.js">');
+  });
+
   it("injects into documents without a head and keeps bytes intact", () => {
     expect(rewriteHtml("<p>hi</p>", map, "<i>S</i>")).toBe("<i>S</i><p>hi</p>");
     expect(rewriteHtml("<html><body>x</body></html>", map, "<i>S</i>")).toBe(
@@ -134,6 +187,9 @@ describe("CSS and header rewriting", () => {
     expect(rewriteCss('@import "/base.css"; a{b:url("/i.png")} c{d:url(img.png)}', map)).toBe(
       `@import "${PREFIX}/base.css"; a{b:url("${PREFIX}/i.png")} c{d:url(img.png)}`,
     );
+    expect(
+      rewriteCss("a{b:url(img.png)}", map, new URL("http://192.168.1.1:8080/ada/assets/app.css")),
+    ).toBe(`a{b:url(${PREFIX}/ada/assets/img.png)}`);
   });
   it("rewrites srcset, Refresh and Link", () => {
     expect(rewriteSrcset("/a.png 1x,b.png 2x", map)).toBe(`${PREFIX}/a.png 1x,b.png 2x`);
@@ -142,11 +198,53 @@ describe("CSS and header rewriting", () => {
       `<${PREFIX}/app.css>; rel=preload`,
     );
   });
-  it("only rewrites HTML and CSS", () => {
+  it("only rewrites HTML, CSS and JavaScript", () => {
     expect(rewriteKind("text/html; charset=utf-8")).toBe("html");
     expect(rewriteKind("text/css")).toBe("css");
-    expect(rewriteKind("application/javascript")).toBeNull();
+    expect(rewriteKind("application/javascript")).toBe("script");
+    expect(rewriteKind("text/javascript; charset=utf-8")).toBe("script");
+    expect(rewriteKind("application/json")).toBeNull();
     expect(rewriteKind(undefined)).toBeNull();
+  });
+  it("points frame-busting top location assignments at the shim stand-in", () => {
+    // Trellix ePO splash screen and Trend Micro DDI logon bundle patterns.
+    expect(rewriteScript("if(top!=self){top.location.href=self.location.href;}")).toBe(
+      "if(false){__pitikaTopLocation.href=self.location.href;}",
+    );
+    expect(rewriteScript('window.top.location.href="/";')).toBe(
+      'window.__pitikaTopLocation.href="/";',
+    );
+    expect(rewriteScript("top.location = '/login';")).toBe("__pitikaTopLocation.href = '/login';");
+    expect(rewriteScript("window.top.location.replace(url)")).toBe(
+      "window.__pitikaTopLocation.replace(url)",
+    );
+    // Parent assignments are frame-busting too, and property reads throw cross-origin.
+    expect(rewriteScript("if(window.top.location.href!==location.href)go();")).toBe(
+      "if(window.__pitikaTopLocation.href!==location.href)go();",
+    );
+    expect(rewriteScript("var p=parent.location.pathname;")).toBe(
+      "var p=__pitikaTopLocation.pathname;",
+    );
+    expect(rewriteScript("parent.location = '/login'; window.parent.location.replace(u);")).toBe(
+      "__pitikaTopLocation.href = '/login'; window.__pitikaTopLocation.replace(u);",
+    );
+    expect(rewriteScript("frame.top.location.href='/x'; a.parent.location='/y';")).toBe(
+      "frame.top.location.href='/x'; a.parent.location='/y';",
+    );
+    expect(rewriteScript("if(top.location==='/x'){}")).toBe("if(top.location==='/x'){}");
+    // Framed checks answer as if top-level (DDI renders nothing when framed).
+    expect(rewriteScript("if(window.top!==window.self)hide();")).toBe("if(false)hide();");
+    expect(rewriteScript("if(top!=self)hide();")).toBe("if(false)hide();");
+    expect(rewriteScript("var framed=self!==window.top;")).toBe("var framed=false;");
+    expect(rewriteScript("if(window.parent===window)show();")).toBe("if(true)show();");
+  });
+  it("rewrites frame-busting inline scripts but not JSON data blocks", () => {
+    const html =
+      "<script>top.location.href=self.location.href;</script>" +
+      '<script type="application/json">{"x":"top.location"}</script>';
+    const out = rewriteHtml(html, map, "", new URL("http://192.168.1.1:8080/"));
+    expect(out).toContain("__pitikaTopLocation.href=self.location.href;");
+    expect(out).toContain('{"x":"top.location"}');
   });
 });
 
@@ -207,5 +305,10 @@ describe("shim", () => {
     expect(tag.match(/<\/script>/g)?.length).toBe(1);
     // Pure ASCII, so it survives the byte-preserving latin1 round trip.
     expect(/^[\x20-\x7e\n\r\t]*$/.test(tag)).toBe(true);
+    // Dojo's iframe_history.html helper is replaced by a quiet srcdoc stand-in, so
+    // old Dojo UIs (Trellix DAM) do not alert about cross-origin parent access on load.
+    expect(tag).toContain("iframe_history");
+    expect(tag).toContain("_iframeLoaded");
+    expect(tag).toContain("__pitikaTopLocation");
   });
 });

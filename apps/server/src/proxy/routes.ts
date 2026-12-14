@@ -1,9 +1,8 @@
 import { request as httpRequest } from "node:http";
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { pipeline } from "node:stream";
+import { pipeline, Transform } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
-import type { Transform } from "node:stream";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import WebSocket from "ws";
 import type { RawData } from "ws";
@@ -17,6 +16,7 @@ import {
   rewriteKind,
   rewriteLinkHeader,
   rewriteRefresh,
+  rewriteScript,
 } from "./rewrite.js";
 import { MAX_STORAGE_BYTES } from "./session-manager.js";
 import type { WebSessionRecord } from "./session-manager.js";
@@ -37,7 +37,14 @@ declare module "fastify" {
 export const PROXY_SANDBOX =
   "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads " +
   "allow-pointer-lock allow-presentation";
-export const PROXY_CSP = `${PROXY_SANDBOX}; frame-ancestors 'self'`;
+/**
+ * No frame-ancestors: a device page that frames its own pages (a frameset, an embedded
+ * login frame) has an opaque-origin ancestor once sandboxed, and no frame-ancestors value
+ * matches an opaque ancestor, so 'self' silently blanks those inner frames. Framing a
+ * proxied page still needs its unguessable per-tab token URL, and the tab ends on close,
+ * sign-out or idle.
+ */
+export const PROXY_CSP = PROXY_SANDBOX;
 
 const HOP_BY_HOP = new Set([
   "connection",
@@ -269,9 +276,13 @@ function rewriteResponseHeaders(
       const raw = Array.isArray(value) ? (value[0] ?? "") : value;
       headers[key] = redirectTarget(raw, target, record);
     } else if (key === "refresh") {
-      headers[key] = rewriteRefresh(String(value), map);
+      headers[key] = rewriteRefresh(String(value), map, target);
     } else if (key === "link") {
-      headers[key] = rewriteLinkHeader(Array.isArray(value) ? value.join(", ") : value, map);
+      headers[key] = rewriteLinkHeader(
+        Array.isArray(value) ? value.join(", ") : value,
+        map,
+        target,
+      );
     } else {
       headers[key] = value;
     }
@@ -323,6 +334,40 @@ function collect(stream: NodeJS.ReadableStream, limit: number): Promise<Buffer |
     stream.on("error", (error) => {
       if (!done) reject(error instanceof Error ? error : new Error(String(error)));
     });
+  });
+}
+
+/**
+ * Rewrite a JavaScript body as it streams. Device bundles can be far larger than the
+ * HTML/CSS rewrite limit (Radware's vendor chunk is over 8 MB decoded and failed to
+ * load when scripts were buffered under that limit, 2026-12-14), and the patterns
+ * rewritten are short, so hold back a tail that could contain a split pattern.
+ */
+function scriptRewriteStream(): Transform {
+  let tail = "";
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      const text = tail + chunk.toString("latin1");
+      if (text.length <= 512) {
+        tail = text;
+        callback();
+        return;
+      }
+      let cut = text.length - 256;
+      const token = /\b(?:window|self|globalThis|top|parent)\b/g;
+      let match: RegExpExecArray | null;
+      let last = -1;
+      while ((match = token.exec(text)) !== null) {
+        if (match.index >= cut - 64 && match.index < cut) last = match.index;
+        if (match.index >= cut) break;
+      }
+      if (last >= 0) cut = last;
+      tail = text.slice(cut);
+      callback(null, Buffer.from(rewriteScript(text.slice(0, cut)), "latin1"));
+    },
+    flush(callback) {
+      callback(null, Buffer.from(rewriteScript(tail), "latin1"));
+    },
   });
 }
 
@@ -661,6 +706,31 @@ async function respond(
   const decoder = decoderFor(upstream.headers["content-encoding"]);
   const declared = Number(upstream.headers["content-length"] ?? "NaN");
   const limit = ctx.config.webMaxRewriteBytes;
+
+  // Scripts stream through the rewriter with no size limit (see scriptRewriteStream).
+  if (
+    kind === "script" &&
+    !noBody &&
+    decoder !== "unsupported" &&
+    charsetIsAsciiCompatible(contentType)
+  ) {
+    const source = decoder === null ? upstream : upstream.pipe(decoder);
+    if (decoder !== null) {
+      upstream.on("error", (error) => {
+        decoder.destroy(error);
+      });
+    }
+    delete headers["content-encoding"];
+    delete headers["content-length"];
+    delete headers.etag;
+    res.writeHead(status, headers);
+    await new Promise<void>((resolve) => {
+      pipeline(source, scriptRewriteStream(), res, () => {
+        resolve();
+      });
+    });
+    return;
+  }
   const rewritable =
     kind !== null &&
     !noBody &&
@@ -716,9 +786,9 @@ async function respond(
       local: record.state.local,
       session: record.session,
     });
-    output = rewriteHtml(text, record.map, shim);
+    output = rewriteHtml(text, record.map, shim, target);
   } else {
-    output = rewriteCss(text, record.map);
+    output = rewriteCss(text, record.map, target);
   }
   const bytes = Buffer.from(output, "latin1");
   delete headers["content-encoding"];
@@ -867,8 +937,7 @@ export const ESCAPE_PAGE =
   "<!doctype html><meta charset=utf-8><title>Loading</title><script>" +
   "parent.postMessage({type:'pitika-web',kind:'escape',path:location.pathname+location.search+location.hash}," +
   "location.protocol+'//'+location.host);</script>";
-export const ESCAPE_CSP =
-  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; frame-ancestors 'self'";
+export const ESCAPE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'";
 
 export const webProxyRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async (app, { ctx }) => {
   // Bodies stream straight to the device: no parsing, our own size limit.

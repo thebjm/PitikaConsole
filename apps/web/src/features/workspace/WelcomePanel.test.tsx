@@ -70,7 +70,7 @@ describe("WelcomePanel", () => {
     expect(screen.queryByRole("img", { name: "PitikaConsole" })).toBeNull();
   });
 
-  it("keeps the PitikaConsole watermark when an organisation logo is set", async () => {
+  it("uses the organisation logo as the watermark when one is set", async () => {
     mockApi({
       "GET /api/v1/branding": {
         ...brandingBody,
@@ -90,9 +90,8 @@ describe("WelcomePanel", () => {
         "/api/v1/branding/logo",
       );
     });
-    expect(screen.getByTestId("welcome-watermark").querySelector("img")).toHaveAttribute(
-      "src",
-      DEFAULT_LOGO,
-    );
+    expect(
+      screen.getByTestId("welcome-watermark").querySelector("img")?.getAttribute("src"),
+    ).toContain("/api/v1/branding/logo");
   });
 });

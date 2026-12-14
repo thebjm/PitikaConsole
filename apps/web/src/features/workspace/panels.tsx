@@ -51,20 +51,23 @@ export function WelcomePanel() {
   const orgLogo = logoSrc(branding);
   return (
     <div className="relative h-full overflow-hidden text-slate-700 dark:text-slate-300">
-      {/* Watermark: always the PitikaConsole logo, fixed behind the content (it does not scroll).
-          Its strength is the --pitika-watermark-opacity value in styles.css. */}
+      {/* Watermark: the organisation logo when the superuser set one, else the PitikaConsole
+          logo, fixed behind the content (it does not scroll). Its strength is the
+          --pitika-watermark-opacity value in styles.css. */}
       <div
         aria-hidden="true"
         data-testid="welcome-watermark"
         className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 select-none"
       >
         <img
-          src={DEFAULT_LOGO}
+          src={orgLogo ?? DEFAULT_LOGO}
           alt=""
           width={720}
           height={480}
           draggable={false}
-          className="welcome-watermark h-auto max-h-full w-full max-w-3xl object-contain"
+          className={`welcome-watermark h-auto max-h-full w-full max-w-3xl object-contain${
+            orgLogo === null ? " welcome-watermark-default" : ""
+          }`}
         />
       </div>
       <div className="relative h-full overflow-y-auto p-4 sm:p-6">
