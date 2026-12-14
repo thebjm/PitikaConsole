@@ -140,7 +140,8 @@ html.dark {
   -webkit-mask-image: radial-gradient(ellipse 60% 60% at center, #000 45%, transparent 100%);
   mask-image: radial-gradient(ellipse 60% 60% at center, #000 45%, transparent 100%);
 }
-/* Light theme: flip the navy background to a pale tone (colours keep their hue). */
-html:not(.dark) .welcome-watermark {
+/* Light theme: flip the default logo's navy background to a pale tone (colours keep their
+   hue). An organisation logo is shown as-is. */
+html:not(.dark) .welcome-watermark-default {
   filter: invert(1) hue-rotate(180deg);
 }
