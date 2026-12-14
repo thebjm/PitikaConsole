@@ -286,8 +286,46 @@ const SHIM_SOURCE = String.raw`(function (C) {
   // ---------- elements ----------
   var URL_ATTRS = { src: 1, href: 1, action: 1, formaction: 1, poster: 1, data: 1 };
   var origSetAttr = Element.prototype.setAttribute;
+  // Dojo's back-button helper (Trellix DAM and other old Dojo UIs): the page frames
+  // iframe_history.html and that page reads window.parent.dojo. Two sandboxed documents
+  // have different opaque origins, so the read is blocked and Dojo alerts twice on every
+  // load. Give it a tiny srcdoc stand-in instead: its script tries the same
+  // notification, the blocked access is caught, and nothing alerts.
+  var HISTORY_SRCDOC = "<script>try{var p=window.parent;" +
+    "if(p&&p!==window&&p.dojo&&p.dojo.back&&p.dojo.back._iframeLoaded){" +
+    "document.title=p.document.title;p.dojo.back._iframeLoaded(null,window.location);}}" +
+    "catch(e){}<\/script>";
+  function isHistoryFrame(el, value) {
+    return !!el && el.tagName === "IFRAME" &&
+      /iframe_history\.html(?:[?#]|$)/i.test(String(value));
+  }
+  function useHistorySrcdoc(el) {
+    origSetAttr.call(el, "srcdoc", HISTORY_SRCDOC);
+    el.removeAttribute("src");
+  }
+  // Dojo writes that iframe with document.write, which the parser loads before any
+  // observer can swap it, so rewrite the markup on its way in.
+  ["write", "writeln"].forEach(function (name) {
+    var orig = D[name];
+    if (!orig) return;
+    D[name] = function () {
+      var args = Array.prototype.map.call(arguments, function (part) {
+        return String(part).replace(
+          /<iframe\b[^>]*iframe_history\.html[^>]*>/gi,
+          function (tag) {
+            return tag.replace(
+              /\ssrc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i,
+              ' srcdoc="' + HISTORY_SRCDOC.replace(/"/g, "&quot;") + '"',
+            );
+          },
+        );
+      });
+      return orig.apply(D, args);
+    };
+  });
   Element.prototype.setAttribute = function (name, value) {
     var n = String(name).toLowerCase();
+    if (n === "src" && isHistoryFrame(this, value)) { useHistorySrcdoc(this); return; }
     if (URL_ATTRS[n] && this.namespaceURI === "http://www.w3.org/1999/xhtml") {
       return origSetAttr.call(this, name, toProxy(String(value)));
     }
@@ -305,11 +343,18 @@ const SHIM_SOURCE = String.raw`(function (C) {
     if (!desc || !desc.set) return;
     Object.defineProperty(proto, pair[1], {
       configurable: true, enumerable: desc.enumerable, get: desc.get,
-      set: function (value) { desc.set.call(this, toProxy(String(value))); }
+      set: function (value) {
+        if (pair[0] === "HTMLIFrameElement" && isHistoryFrame(this, value)) {
+          useHistorySrcdoc(this);
+          return;
+        }
+        desc.set.call(this, toProxy(String(value)));
+      }
     });
   });
   function fixElement(el) {
     if (!el || el.nodeType !== 1 || !el.getAttribute) return;
+    if (isHistoryFrame(el, el.getAttribute("src") || "")) { useHistorySrcdoc(el); return; }
     for (var name in URL_ATTRS) {
       var v = el.getAttribute(name);
       if (v !== null) {

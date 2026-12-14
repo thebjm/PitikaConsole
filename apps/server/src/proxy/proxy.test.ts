@@ -262,5 +262,9 @@ describe("shim", () => {
     expect(tag.match(/<\/script>/g)?.length).toBe(1);
     // Pure ASCII, so it survives the byte-preserving latin1 round trip.
     expect(/^[\x20-\x7e\n\r\t]*$/.test(tag)).toBe(true);
+    // Dojo's iframe_history.html helper is replaced by a same-origin srcdoc stand-in, so
+    // old Dojo UIs (Trellix DAM) do not alert about cross-origin parent access on load.
+    expect(tag).toContain("iframe_history");
+    expect(tag).toContain("_iframeLoaded");
   });
 });
