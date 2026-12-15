@@ -93,7 +93,7 @@ describe("user preferences", () => {
       sidebarWidth: 300,
     });
     expect(normalizePreferences({ sidebarView: "winrm" }).sidebarView).toBe("devices");
-    expect(UpdatePreferencesRequestSchema.safeParse({ sidebarView: "docker" }).success).toBe(false);
+    expect(UpdatePreferencesRequestSchema.safeParse({ sidebarView: "docker" }).success).toBe(true);
     expect(
       UpdatePreferencesRequestSchema.safeParse({ collapsedGroups: Array(501).fill("x") }).success,
     ).toBe(false);

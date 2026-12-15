@@ -49,7 +49,7 @@ const SidebarWidthSchema = z.number().int().min(SIDEBAR_WIDTH.min).max(SIDEBAR_W
  * What the devices sidebar lists: every device ("devices"), or only the connections of one
  * protocol (one row per connection, one click opens it).
  */
-export const SIDEBAR_VIEWS = ["devices", "web", "rdp", "vnc", "ssh", "telnet"] as const;
+export const SIDEBAR_VIEWS = ["devices", "web", "rdp", "vnc", "ssh", "telnet", "docker"] as const;
 export const SidebarViewSchema = z.enum(SIDEBAR_VIEWS);
 export type SidebarView = z.infer<typeof SidebarViewSchema>;
 

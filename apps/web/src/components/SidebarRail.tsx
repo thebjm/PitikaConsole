@@ -3,7 +3,7 @@ import type { HTMLAttributes } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { SidebarView } from "@pitikaconsole/shared";
 import { apiClient, queryKeys } from "../lib/api";
-import { SIDEBAR_VIEW_LIST, sidebarViewCount } from "../lib/sidebarViews";
+import { SIDEBAR_VIEW_LIST, sidebarViewCount, visibleSidebarViews } from "../lib/sidebarViews";
 
 interface SidebarRailProps extends Omit<HTMLAttributes<HTMLElement>, "onSelect"> {
   view: SidebarView;
@@ -14,7 +14,8 @@ interface SidebarRailProps extends Omit<HTMLAttributes<HTMLElement>, "onSelect">
 
 /**
  * Narrow strip left of the device panel: one button per list (Devices, Web UI, RDP, VNC, SSH,
- * Telnet) with the label written bottom-to-top and a count under it.
+ * Telnet, Docker) with the label written bottom-to-top and a count under it. A protocol
+ * button appears only when a connection of that type exists.
  */
 export const SidebarRail = forwardRef<HTMLElement, SidebarRailProps>(function SidebarRail(
   { view, panelShown, onSelect, className = "", ...rest },
@@ -25,6 +26,7 @@ export const SidebarRail = forwardRef<HTMLElement, SidebarRailProps>(function Si
     queryFn: ({ signal }) => apiClient.listDevices({}, signal),
   });
   const all = useMemo(() => devices.data ?? [], [devices.data]);
+  const items = devices.isPending ? SIDEBAR_VIEW_LIST : visibleSidebarViews(all);
 
   return (
     <nav
@@ -34,7 +36,7 @@ export const SidebarRail = forwardRef<HTMLElement, SidebarRailProps>(function Si
       className={`z-30 flex w-10 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-slate-200 bg-slate-50 py-1.5 dark:border-slate-800 dark:bg-slate-950 ${className}`}
       {...rest}
     >
-      {SIDEBAR_VIEW_LIST.map((item) => {
+      {items.map((item) => {
         const count = sidebarViewCount(all, item.view);
         const selected = item.view === view;
         const highlighted = selected && panelShown;

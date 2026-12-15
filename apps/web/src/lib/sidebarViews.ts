@@ -1,4 +1,4 @@
-// Plain helpers for the sidebar's icon strip (Devices / Web UI / RDP / VNC / SSH / Telnet).
+// Plain helpers for the sidebar's icon strip (Devices / Web UI / RDP / VNC / SSH / Telnet / Docker).
 import { MAX_COLLAPSED_GROUPS } from "@pitikaconsole/shared";
 import type { ConnectionStatus, Device, SidebarView } from "@pitikaconsole/shared";
 
@@ -13,6 +13,7 @@ export const SIDEBAR_VIEW_LIST: readonly { view: SidebarView; label: string }[] 
   { view: "vnc", label: "VNC" },
   { view: "ssh", label: "SSH" },
   { view: "telnet", label: "Telnet" },
+  { view: "docker", label: "Docker" },
 ];
 
 export function sidebarViewLabel(view: SidebarView): string {
@@ -55,4 +56,16 @@ export function toggleCollapsed(
 ): string[] {
   if (current.includes(groupId)) return current.filter((id) => id !== groupId);
   return [...current.filter((id) => knownGroupIds.has(id)), groupId].slice(-MAX_COLLAPSED_GROUPS);
+}
+
+/**
+ * Strip buttons to show: Devices always; a protocol button only when at least one
+ * connection of that type exists (no Docker connections, no Docker tab).
+ */
+export function visibleSidebarViews(
+  devices: readonly Device[],
+): readonly { view: SidebarView; label: string }[] {
+  return SIDEBAR_VIEW_LIST.filter(
+    (item) => item.view === "devices" || sidebarViewCount(devices, item.view) > 0,
+  );
 }

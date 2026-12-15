@@ -19,6 +19,7 @@ import {
 import { useLayoutMode } from "../lib/layoutMode";
 import {
   connectionsOfView,
+  sidebarViewCount,
   sidebarViewLabel,
   statusOfConnection,
   toggleCollapsed,
@@ -458,8 +459,7 @@ export function Sidebar({
   const savedView = usePreferencesStore((s) => s.prefs.sidebarView);
   const pinned = usePreferencesStore((s) => s.prefs.sidebarPinned);
   // The phone drawer keeps today's device list.
-  const view: SidebarView = layoutMode === "phone" ? "devices" : savedView;
-  const viewLabel = sidebarViewLabel(view);
+  const chosenView: SidebarView = layoutMode === "phone" ? "devices" : savedView;
   const openPanel = useWorkspaceStore((s) => s.openPanel);
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState<string | null>(null);
@@ -476,6 +476,12 @@ export function Sidebar({
   });
 
   const allDevices = useMemo(() => devices.data ?? [], [devices.data]);
+  // A protocol list with no connections has no rail button; fall back to Devices.
+  const view: SidebarView =
+    chosenView !== "devices" && !devices.isPending && sidebarViewCount(allDevices, chosenView) === 0
+      ? "devices"
+      : chosenView;
+  const viewLabel = sidebarViewLabel(view);
   const allGroups = useMemo(() => groups.data ?? [], [groups.data]);
   const tags = useMemo(() => [...new Set(allDevices.flatMap((d) => d.tags))].sort(), [allDevices]);
   const trimmed = query.trim();

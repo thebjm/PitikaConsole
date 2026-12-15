@@ -14,6 +14,7 @@ import { SessionContext } from "../../lib/session";
 import { adminSession, mockApi } from "../../test/fakeApi";
 import { ProtocolOptionsFields } from "../inventory/ProtocolOptionsFields";
 import { DisplayPanel } from "./DisplayPanel";
+import { activeSessionsLabel, useTerminalsStore } from "../../stores/terminals";
 import type { DisplayPanelParams } from "./DisplayPanel";
 
 const CONNECTION_ID = "11111111-1111-4111-8111-111111111111";
@@ -196,6 +197,8 @@ describe("RDP via PitikaEngine", () => {
       deliver({ type: "frameEnd", frame: 1 });
     });
     expect(await screen.findByText("Connected")).toBeVisible();
+    // PitikaEngine tabs count in the status bar like Classic ones.
+    expect(activeSessionsLabel(useTerminalsStore.getState().byPanel)).toBe("1 active RDP session");
     expect(screen.getByText("RDP · desk-01")).toBeVisible();
     expect(screen.getByTestId("engine-notice")).toHaveTextContent("an example option");
     await userEvent.click(screen.getByRole("button", { name: "Ctrl+Alt+Del" }));
