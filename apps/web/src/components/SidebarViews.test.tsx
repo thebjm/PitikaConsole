@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import { Sidebar } from "./Sidebar";
 import { AUTO_HIDE_DELAY_MS } from "../lib/autoHidePanel";
-import { toggleCollapsed } from "../lib/sidebarViews";
+import { toggleCollapsed, visibleSidebarViews } from "../lib/sidebarViews";
+import type { Device } from "@pitikaconsole/shared";
 import { SessionContext } from "../lib/session";
 import { useDeviceStatusStore } from "../stores/deviceStatus";
 import { usePreferencesStore } from "../stores/preferences";
@@ -213,10 +214,28 @@ describe("Sidebar views", () => {
     expect(within(row).getByRole("img", { name: "offline" })).toBeInTheDocument();
   });
 
-  it("says so when no connection has that type", async () => {
+  it("falls back to Devices when the saved type has no connections", async () => {
     await loadPrefs({ sidebarView: "vnc" });
     render(withSession(<Sidebar open onClose={() => undefined} />));
-    expect(await screen.findByText("No connections of this type")).toBeInTheDocument();
+    expect((await screen.findAllByRole("button", { name: /core-switch/ })).length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.queryByText("No connections of this type")).toBeNull();
+  });
+
+  it("rail lists Docker only when a Docker connection exists", () => {
+    const devices = [SWITCH, APEX] as unknown as Device[];
+    expect(visibleSidebarViews(devices).map((v) => v.view)).toEqual([
+      "devices",
+      "rdp",
+      "ssh",
+      "telnet",
+    ]);
+    const withDocker = [
+      ...devices,
+      device(13, "nas", VMS.id, [conn(105, id(13), "docker", 2375)]),
+    ] as unknown as Device[];
+    expect(visibleSidebarViews(withDocker).map((v) => v.view)).toContain("docker");
   });
 });
 
@@ -234,7 +253,10 @@ describe("Icon strip and pin", () => {
       "true",
     );
     expect(within(rail).getByRole("button", { name: "Telnet (1)" })).toBeInTheDocument();
-    expect(within(rail).getByRole("button", { name: "Web UI (0)" })).toBeInTheDocument();
+    // No Web UI / VNC / Docker connections in the fixture: those buttons do not appear.
+    expect(within(rail).queryByRole("button", { name: /^Web UI/ })).toBeNull();
+    expect(within(rail).queryByRole("button", { name: /^VNC/ })).toBeNull();
+    expect(within(rail).queryByRole("button", { name: /^Docker/ })).toBeNull();
     await userEvent.click(within(rail).getByRole("button", { name: "Telnet (1)" }));
     expect(usePreferencesStore.getState().prefs.sidebarView).toBe("telnet");
     expect(await screen.findByRole("tree", { name: "Telnet connections" })).toHaveTextContent(

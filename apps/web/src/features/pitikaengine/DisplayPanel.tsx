@@ -13,6 +13,9 @@ import { RecBadge } from "../recordings/RecBadge";
 import { SessionFloatingBar, SessionViewButtons } from "../session-view/SessionView";
 import { isViewShortcut, useSessionView } from "../session-view/useSessionView";
 import { EngineAudio } from "./engineAudio";
+import { useTerminalsStore } from "../../stores/terminals";
+import type { SessionKind } from "../../stores/terminals";
+import type { TunnelPhase } from "../ssh/tunnel";
 
 /** The built-in PitikaEngine test display (admins, E0). */
 export interface DemoDisplayParams {
@@ -118,6 +121,9 @@ export function DisplayPanel({ api, params }: IDockviewPanelProps<DisplayPanelPa
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const clientRef = useRef<DisplayClient | null>(null);
   const [phase, setPhase] = useState<Phase>("starting");
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const upsertTerminal = useTerminalsStore((s) => s.upsert);
+  const removeTerminal = useTerminalsStore((s) => s.remove);
   const [message, setMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [remoteClipboard, setRemoteClipboard] = useState<string | null>(null);
@@ -172,6 +178,7 @@ export function DisplayPanel({ api, params }: IDockviewPanelProps<DisplayPanelPa
           return;
         }
         setRecording(created.recording);
+        setSessionId(created.sessionId);
         const url = new URL(apiClient.wsUrl(API_ROUTES.engineTunnel, platform.getPageOrigin()));
         url.searchParams.set("token", created.token);
         url.searchParams.set("width", String(size.width));
@@ -259,6 +266,21 @@ export function DisplayPanel({ api, params }: IDockviewPanelProps<DisplayPanelPa
     // params are fixed for the life of the tab; `attempt` reconnects.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
+
+  // Status bar session count (PitikaEngine tabs count like Classic ones).
+  useEffect(() => {
+    if (demo) return;
+    const kind: SessionKind =
+      params.protocol === "vnc" ? "vnc" : params.protocol === "telnet" ? "telnet" : "rdp";
+    const mapped: TunnelPhase = phase === "starting" ? "requesting" : phase;
+    upsertTerminal({ panelId: api.id, kind, title: label, phase: mapped, sessionId });
+  }, [api.id, demo, label, params, phase, sessionId, upsertTerminal]);
+  useEffect(
+    () => () => {
+      removeTerminal(api.id);
+    },
+    [api.id, removeTerminal],
+  );
 
   const ready = phase === "ready";
   const statusText =
