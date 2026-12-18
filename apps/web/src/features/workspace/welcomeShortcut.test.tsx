@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { DockviewApi } from "dockview-react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EmptyWorkspace } from "./EmptyWorkspace";
 import { isWelcomeShortcut } from "./welcomeShortcut";
 
@@ -29,7 +30,13 @@ describe("Welcome shortcut", () => {
       panels.set(opts.id, { api: { setActive } });
     });
     const api = { getPanel: (id: string) => panels.get(id), addPanel } as unknown as DockviewApi;
-    render(<EmptyWorkspace containerApi={api} />);
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <EmptyWorkspace containerApi={api} />
+      </QueryClientProvider>,
+    );
     expect(screen.getByText("Alt+Shift+H")).toBeInTheDocument();
     const img = screen.getByTestId("empty-workspace").querySelector("img");
     expect(img).toHaveClass("welcome-watermark");
