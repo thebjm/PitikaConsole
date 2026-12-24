@@ -71,7 +71,7 @@ pub fn windows_line_endings(text: &str) -> String {
 /// Decode a format data answer. Unicode text is UTF-16LE with a trailing NUL; plain text is
 /// treated as Latin-1 (the Windows ANSI code page differs per locale; this is the safe subset).
 pub fn decode_text(format: ClipboardFormatId, data: &[u8]) -> String {
-    let mut text = if format == ClipboardFormatId::CF_UNICODETEXT {
+    let text = if format == ClipboardFormatId::CF_UNICODETEXT {
         let units: Vec<u16> = data
             .as_chunks::<2>()
             .0
