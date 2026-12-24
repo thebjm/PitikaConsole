@@ -61,6 +61,13 @@ impl QueueBackend {
 
 ironrdp_core::impl_as_any!(QueueBackend);
 
+/// Browser text with Windows (CRLF) line endings, as CF_UNICODETEXT/CF_TEXT expect.
+/// Browsers hand us LF only, and Windows apps (cmd, PowerShell, older Notepad) paste
+/// LF-only text as one line, so multi-line commands collapse together.
+pub fn windows_line_endings(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
 /// Decode a format data answer. Unicode text is UTF-16LE with a trailing NUL; plain text is
 /// treated as Latin-1 (the Windows ANSI code page differs per locale; this is the safe subset).
 pub fn decode_text(format: ClipboardFormatId, data: &[u8]) -> String {
@@ -79,6 +86,8 @@ pub fn decode_text(format: ClipboardFormatId, data: &[u8]) -> String {
             .map(|b| char::from(*b))
             .collect()
     };
+    // The browser side works in LF; Windows clipboard text arrives as CRLF.
+    let mut text = text.replace("\r\n", "\n");
     if text.len() > MAX_TEXT {
         let mut cut = MAX_TEXT;
         while !text.is_char_boundary(cut) {
@@ -193,6 +202,24 @@ mod tests {
         assert_eq!(
             decode_text(ClipboardFormatId::CF_TEXT, b"caf\xe9\0x"),
             "café"
+        );
+    }
+
+    #[test]
+    fn line_endings_round_trip() {
+        // Browser LF becomes Windows CRLF on the way out (no doubling existing CRLF)…
+        assert_eq!(
+            windows_line_endings("ipconfig\nping 10.0.0.1\r\nroute print"),
+            "ipconfig\r\nping 10.0.0.1\r\nroute print"
+        );
+        // …and remote CRLF comes back as LF.
+        let utf16: Vec<u8> = "one\r\ntwo\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(
+            decode_text(ClipboardFormatId::CF_UNICODETEXT, &utf16),
+            "one\ntwo"
         );
     }
 

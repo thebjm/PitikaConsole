@@ -1178,13 +1178,15 @@ impl Session {
                 ClipEvent::DataRequest(format) => {
                     let response = match (&self.local, format) {
                         (Some(LocalClip::Text(text)), ClipboardFormatId::CF_UNICODETEXT) => {
-                            FormatDataResponse::new_unicode_string(text)
+                            FormatDataResponse::new_unicode_string(
+                                &clipboard::windows_line_endings(text),
+                            )
                         }
                         (Some(LocalClip::Image(dib)), ClipboardFormatId::CF_DIB) => {
                             FormatDataResponse::new_data(dib.clone())
                         }
                         (Some(LocalClip::Text(text)), ClipboardFormatId::CF_TEXT) => {
-                            let latin: String = text
+                            let latin: String = clipboard::windows_line_endings(text)
                                 .chars()
                                 .map(|c| if u32::from(c) < 256 { c } else { '?' })
                                 .collect();
