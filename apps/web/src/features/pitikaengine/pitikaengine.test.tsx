@@ -314,8 +314,16 @@ describe("Test display tab", () => {
     expect(drawn).toContain("fill");
     // The frame was acknowledged.
     expect(socket.sent.some((bytes) => bytes[0] === 0x23)).toBe(true);
-    await userEvent.type(screen.getByLabelText("Clipboard text to send"), "hello");
+    // Multi-line text keeps its line breaks (a single-line input would collapse them).
+    await userEvent.type(
+      screen.getByLabelText("Clipboard text to send"),
+      "ipconfig{enter}ping 10.10.9.1",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Send clipboard" }));
-    expect(socket.sent.some((bytes) => bytes[0] === 0x24)).toBe(true);
+    expect(
+      socket.sent.some((bytes) =>
+        new TextDecoder().decode(bytes).includes("ipconfig\nping 10.10.9.1"),
+      ),
+    ).toBe(true);
   });
 });

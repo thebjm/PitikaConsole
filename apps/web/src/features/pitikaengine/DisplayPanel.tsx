@@ -442,9 +442,10 @@ export function DisplayPanel({ api, params }: IDockviewPanelProps<DisplayPanelPa
             {demo ? null : <SessionViewButtons view={view} className={button} />}
             {viewOnly ? null : (
               <>
-                <input
+                <textarea
                   aria-label="Clipboard text to send"
-                  className="w-40 rounded border border-slate-300 bg-transparent px-1.5 py-0.5 dark:border-slate-700"
+                  rows={1}
+                  className="w-40 resize-y rounded border border-slate-300 bg-transparent px-1.5 py-0.5 dark:border-slate-700"
                   value={clipText}
                   onChange={(event) => {
                     setClipText(event.target.value);
