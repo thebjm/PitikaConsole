@@ -10,8 +10,8 @@ export const PRODUCT_NAME = "PitikaConsole";
 
 /** Copyright holder of PitikaConsole's own code, exactly as the owner asked for it. */
 export const COPYRIGHT_HOLDER = "Bhaskar J Mudoi";
-export const COPYRIGHT_YEAR = 2026;
-export const COPYRIGHT_NOTICE = `© ${String(COPYRIGHT_YEAR)} ${COPYRIGHT_HOLDER}`;
+export const COPYRIGHT_YEARS = "2026–2027";
+export const COPYRIGHT_NOTICE = `© ${COPYRIGHT_YEARS} ${COPYRIGHT_HOLDER}`;
 export const POWERED_BY = `Powered by ${PRODUCT_NAME}`;
 
 /**
