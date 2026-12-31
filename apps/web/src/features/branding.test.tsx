@@ -12,7 +12,7 @@ import { SessionContext } from "../lib/session";
 import { useAboutStore } from "../stores/about";
 import { adminSession, brandingBody, mockApi } from "../test/fakeApi";
 
-const NOTICE = "© 2026 Bhaskar J Mudoi · Licensed under Apache-2.0";
+const NOTICE = "© 2026–2027 Bhaskar J Mudoi · Licensed under Apache-2.0";
 
 const orgBranding = {
   ...brandingBody,
@@ -59,7 +59,7 @@ describe("copyright footer and About", () => {
     });
     await userEvent.click(within(footer).getByRole("button", { name: "About" }));
     const about = await screen.findByTestId("about-dialog");
-    expect(about).toHaveTextContent("© 2026 Bhaskar J Mudoi");
+    expect(about).toHaveTextContent("© 2026–2027 Bhaskar J Mudoi");
     expect(about).not.toHaveTextContent("All rights reserved.");
     // Licence: Apache-2.0, linked to its canonical text, with LICENSE + NOTICE viewable.
     const licence = within(about).getByRole("link", { name: "Apache License 2.0 (Apache-2.0)" });
@@ -69,7 +69,7 @@ describe("copyright footer and About", () => {
     await waitFor(
       () => {
         const text = screen.getByTestId("licence-text");
-        expect(text).toHaveTextContent("Copyright 2026 Bhaskar J Mudoi");
+        expect(text).toHaveTextContent("Copyright 2026–2027 Bhaskar J Mudoi");
         expect(text).toHaveTextContent(/Apache License\s+Version 2\.0, January 2004/);
       },
       { timeout: 5000 },

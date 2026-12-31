@@ -10,7 +10,7 @@ PitikaConsole server to your devices.
 > **Only use PitikaConsole for devices you own or are authorized to manage.** See
 > [Authorized use](#authorized-use).
 
-© 2026 Bhaskar J Mudoi · Licensed under the [Apache License 2.0](LICENSE).
+© 2026–2027 Bhaskar J Mudoi · Licensed under the [Apache License 2.0](LICENSE).
 
 ## Status
 
@@ -301,10 +301,10 @@ so you can review what was done and by whom.
 
 ## Copyright and branding
 
-PitikaConsole © 2026 Bhaskar J Mudoi, licensed under Apache-2.0 (see [Licence](#licence)).
+PitikaConsole © 2026–2027 Bhaskar J Mudoi, licensed under Apache-2.0 (see [Licence](#licence)).
 
 An organisation running PitikaConsole can show its own logo and name (Settings → Organisation
-branding, superuser only). The footer "Powered by PitikaConsole · © 2026 Bhaskar J Mudoi ·
+branding, superuser only). The footer "Powered by PitikaConsole · © 2026–2027 Bhaskar J Mudoi ·
 Licensed under Apache-2.0" and Help → About stay on every screen; no setting, role or environment
 variable changes or hides them. See [docs/BRANDING.md](docs/BRANDING.md).
 
@@ -319,7 +319,7 @@ modify and redistribute it, including commercially, as long as you keep the copy
 notices. See [LICENSE](LICENSE) for the full text and [NOTICE](NOTICE) for the attribution that
 must travel with copies and derivative works (section 4 of the licence).
 
-    Copyright 2026 Bhaskar J Mudoi
+    Copyright 2026–2027 Bhaskar J Mudoi
 
     Licensed under the Apache License, Version 2.0 (the "License");
     you may not use this project except in compliance with the License.

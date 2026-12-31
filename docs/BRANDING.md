@@ -1,6 +1,6 @@
 # Organisation branding and the copyright notice
 
-© 2026 Bhaskar J Mudoi · Licensed under the Apache License 2.0 (see `LICENSE` and `NOTICE`).
+© 2026–2027 Bhaskar J Mudoi · Licensed under the Apache License 2.0 (see `LICENSE` and `NOTICE`).
 
 PitikaConsole can carry the logo and name of the organisation that runs it, while the product's
 own copyright notice stays fixed on every screen.
@@ -37,7 +37,7 @@ and logs `access.denied`):
 
 A slim footer at the bottom of every screen, including setup and sign-in:
 
-> [PitikaConsole mark] Powered by PitikaConsole v<version> · © 2026 Bhaskar J Mudoi · Licensed under Apache-2.0 · About
+> [PitikaConsole mark] Powered by PitikaConsole v<version> · © 2026–2027 Bhaskar J Mudoi · Licensed under Apache-2.0 · About
 
 - It always uses the **default PitikaConsole mark**, never the organisation logo.
 - There is no setting, role or environment variable that hides or edits it; the text is a

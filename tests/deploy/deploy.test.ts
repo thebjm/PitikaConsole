@@ -229,7 +229,7 @@ describe("Dockerfile (all-in-one image)", () => {
     expect(dockerfile).toContain('org.opencontainers.image.licenses="Apache-2.0"');
     expect(exists("LICENSE")).toBe(true);
     expect(read("LICENSE")).toContain("Version 2.0, January 2004");
-    expect(read("NOTICE")).toContain("Copyright 2026 Bhaskar J Mudoi");
+    expect(read("NOTICE")).toContain("Copyright 2026–2027 Bhaskar J Mudoi");
     // Section 4(d): the bundled Apache Guacamole NOTICE travels with ours.
     expect(read("NOTICE")).toContain("Copyright 2020 The Apache Software Foundation");
     const pkg = JSON.parse(read("package.json")) as { license?: string };

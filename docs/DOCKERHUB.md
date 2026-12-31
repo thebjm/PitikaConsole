@@ -84,7 +84,7 @@ Platform: `linux/amd64`.
 
 ## Licence
 
-PitikaConsole is © 2026 Bhaskar J Mudoi and licensed under the **Apache License 2.0**. The PitikaConsole name and logo are not covered by the licence.
+PitikaConsole is © 2026–2027 Bhaskar J Mudoi and licensed under the **Apache License 2.0**. The PitikaConsole name and logo are not covered by the licence.
 
 The image also contains third-party open-source software under its own licences (Apache-2.0, MIT, GPL and others), including the Classic remote desktop engine, the IronRDP library used by PitikaEngine and the Nuclei scanner. Licence texts and the written source offer for the GPL parts are inside the image under `/licenses` and in `THIRD_PARTY_NOTICES.md` on GitHub.
 

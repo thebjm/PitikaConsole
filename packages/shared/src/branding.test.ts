@@ -72,7 +72,7 @@ function webpVp8x(width: number, height: number): Uint8Array {
 
 describe("copyright notice", () => {
   it("names the owner exactly", () => {
-    expect(COPYRIGHT_NOTICE).toBe("© 2026 Bhaskar J Mudoi");
+    expect(COPYRIGHT_NOTICE).toBe("© 2026–2027 Bhaskar J Mudoi");
   });
 
   it("is licensed under Apache-2.0", () => {
@@ -82,7 +82,7 @@ describe("copyright notice", () => {
       url: "https://www.apache.org/licenses/LICENSE-2.0",
     });
     expect(LICENCE_LINE).toBe("Licensed under Apache-2.0");
-    expect(FOOTER_NOTICE).toBe("© 2026 Bhaskar J Mudoi · Licensed under Apache-2.0");
+    expect(FOOTER_NOTICE).toBe("© 2026–2027 Bhaskar J Mudoi · Licensed under Apache-2.0");
   });
 });
 
